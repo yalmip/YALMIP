@@ -3,7 +3,7 @@ function output = call_highsmex(interfacedata)
 options = interfacedata.options;
 model = yalmip2quadprog(interfacedata);
 
-% callhighs expects dense double vectors/matrices (or empty arrays)
+% Vectors must be dense; callhighs also accepts sparse constraint matrices.
 c = full(double(model.c(:)));
 
 if options.savedebug
@@ -22,7 +22,7 @@ if isempty(model.Aeq) && isempty(model.A)
     L = [];
     U = [];
 else
-    A = full(double([model.Aeq;model.A]));
+    A = double([model.Aeq;model.A]);
     L = full(double([model.beq(:); -inf(length(model.b),1)]));
     U = full(double([model.beq(:); model.b(:)]));
 end
@@ -155,6 +155,16 @@ else
 end
 
 output = createOutputStructure(Primal,Dual,[],problem,infostr,solverinput,solveroutput,solvertime);
+% An incumbent objective is not a valid lower bound for a gap-limited MIP.
+% Export the bound even when savesolveroutput is disabled.
+output.lowerbound = -inf;
+if isMixedInteger
+    if isfield(info,'mip_dual_bound') && isfield(info,'valid') && info.valid
+        output.lowerbound = interfacedata.f + info.mip_dual_bound;
+    end
+elseif problem == 0 && all(isfinite(Primal))
+    output.lowerbound = interfacedata.f + interfacedata.c'*Primal + Primal'*interfacedata.Q*Primal;
+end
 
 
 function problem = map_highsmex_status(info)
@@ -166,7 +176,7 @@ end
 
 status = lower(char(info.model_status_string));
 
-if ~isempty(strfind(status,'optimal')) || ~isempty(strfind(status,'objective target'))
+if ~isempty(strfind(status,'optimal'))
     problem = 0;
 elseif ~isempty(strfind(status,'infeasible')) && ~isempty(strfind(status,'unbounded'))
     problem = 12;
@@ -174,7 +184,7 @@ elseif ~isempty(strfind(status,'infeasible'))
     problem = 1;
 elseif ~isempty(strfind(status,'unbounded'))
     problem = 2;
-elseif ~isempty(strfind(status,'time limit')) || ~isempty(strfind(status,'iteration limit')) || ~isempty(strfind(status,'solution limit')) || ~isempty(strfind(status,'objective bound'))
+elseif ~isempty(strfind(status,'time limit')) || ~isempty(strfind(status,'iteration limit')) || ~isempty(strfind(status,'solution limit')) || ~isempty(strfind(status,'objective bound')) || ~isempty(strfind(status,'objective target'))
     problem = 3;
 elseif ~isempty(strfind(status,'interrupt'))
     problem = 16;

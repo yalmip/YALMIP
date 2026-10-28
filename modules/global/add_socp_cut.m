@@ -9,11 +9,11 @@ if ~p.solver.lower.constraint.inequalities.secondordercone.linear
             n = p.K.q(i);
             X = p.F_struc(top:top+n-1,:)*[1;x];
             X = [X(1) X(2:end)';X(2:end) eye(n-1)*X(1)];
-            Y = randn(n,n);
             newcuts = 1;
-            newF = zeros(n,size(p.F_struc,2));
             [d,v] = eig(X);
-            infeasibility = min(infeasibility,min(diag(v)));
+            violation = min(diag(v));
+            infeasibility = min(infeasibility,violation);
+            infeasible_socp_cones(i) = violation < p.options.cutsdp.feastol;
             dummy=[];
             newF = [];
             if infeasibility<0
@@ -26,13 +26,14 @@ if ~p.solver.lower.constraint.inequalities.secondordercone.linear
                     end
                 end
             end
-            newF(abs(newF)<1e-12) = 0;
-            keep= any(newF(:,2:end),2);
+            keep = [];
+            if ~isempty(newF)
+                keep = any(newF(:,2:end),2) | newF(:,1)<0;
+            end
             newF = newF(keep,:);
             if size(newF,1)>0
                 p_lp.F_struc = [p_lp.F_struc;newF];
                 p_lp.K.l = p_lp.K.l + size(newF,1);
-                [i,j] = sort(p_lp.F_struc*[1;x]);
             end
             top = top+n;
         end

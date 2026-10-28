@@ -1,45 +1,43 @@
 function [V,D,permutation,failure] = dmpermblockeig(X,switchtosparse)
     
-[permutation,aux1,aux2,blocks] = dmperm(X+speye(length(X)));
+[permutation,aux1,aux2,blocks] = dmperm(spones(X)+speye(length(X)));
 Xpermuted = X(permutation,permutation);
 
-V = [];
 D = [];
-V = zeros(size(X,1),1);
+V = zeros(size(X,1),0);
 top = 1;
 left = 1;
-anycholfail = 0;
 failure = 0;
 
 for i = 1:length(blocks)-1
     Xi = Xpermuted(blocks(i):blocks(i+1)-1,blocks(i):blocks(i+1)-1);
     [R,fail] = chol(Xi);
-    anycholfail = anycholfail | fail;
     if fail && nnz(Xi)>0
-        if length(Xi) >= switchtosparse           
-            [vi,di,eigfail] = eigs(Xi,5,'SA');            
-            if eigfail || isempty(di)
-                res = 0;
-                for j = 1:size(vi,2)
-                    res(j) = norm(Xi*vi(:,j)-vi(:,j)*di(j,j));
-                end
-                % We only trust these
-                notfailed = abs(res) <= 1e-12;
-                vi = vi(:,notfailed);
-                di = di(notfailed,notfailed);
-                if length(vi) == 0
-                    [vi,di,eigfail] = eigs(sparse(Xi),25,'SA');                    
-                    if eigfail
-                        res = 0;
-                        for j = 1:size(vi,2)
-                            res(j) = norm(Xi*vi(:,j)-vi(:,j)*di(j,j));
-                        end
-                        % We only trust these
-                        notfailed = abs(res) <= 1e-12;
-                        vi = vi(:,notfailed);
-                        di = di(notfailed,notfailed);
+        if length(Xi) > max(switchtosparse,5)
+            vi = [];
+            di = [];
+            for requested = [5 25]
+                try
+                    [vi,di] = eigs(sparse(Xi),min(requested,length(Xi)-1),'SA');
+                    residual = zeros(1,size(vi,2));
+                    for j = 1:size(vi,2)
+                        residual(j) = norm(Xi*vi(:,j)-vi(:,j)*di(j,j));
                     end
+                    trusted = residual <= 1e-10*max(1,norm(Xi,1));
+                    vi = vi(:,trusted);
+                    di = di(trusted,trusted);
+                catch
+                    vi = [];
+                    di = [];
                 end
+                if any(diag(di)<0)
+                    break
+                end
+            end
+            if ~any(diag(di)<0)
+                % No negative eigenpair does not by itself prove PSDness.
+                [~,unresolved] = chol(Xi + 1e-12*max(1,norm(Xi,1))*speye(length(Xi)));
+                failure = failure || unresolved ~= 0;
             end
         else
             [vi,di] = eig(full(Xi));
@@ -53,12 +51,4 @@ for i = 1:length(blocks)-1
         end
     end
     top = top + length(Xi);
-end
-
-
-if (anycholfail && isempty(V)) || (anycholfail && all(diag(D)>0)) 
-    % OK, we have a problem. The Cholesky factorization failed for some of
-    % the matrices, but yet no eigenvalue decomposition revealed a negative
-    % eigenvalue (due to convergence issues in the sparse eigs)
-    failure = 1;
 end

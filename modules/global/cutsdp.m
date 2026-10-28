@@ -53,9 +53,10 @@ p.options = pruneOptions(p.options);
 %% Always try to warm-start
 % ********************************
 p.options.warmstart = 1;
+p.options.usex0 = 1;
 
 % Arg, new format
-p.options.cutsdp.feastol = -p.options.cutsdp.feastol;
+p.options.cutsdp.feastol = -abs(p.options.cutsdp.feastol);
 
 % *************************************************************************
 %% If we want duals, we may not extract bounds. However, bounds must be
@@ -103,6 +104,9 @@ end
 p.nonlinear = [];
 [p,negated_binary] = detect_negated_binary(p);
 p.integral_variables = union(p.binary_variables,p.integer_variables);
+p.isbinary = ismember(1:length(p.c),p.binary_variables);
+p.isinteger = ismember(1:length(p.c),p.integer_variables);
+p.isintegral = p.isbinary | p.isinteger;
 
 % *************************************************************************
 %% PRE-SOLVE (nothing fancy coded)
@@ -154,7 +158,7 @@ p = addSDPextendable(p);
 %% START CUTTING
 % *************************************************************************
 cutsdpsolvertime = clock;
-[x_min,solved_nodes,lower,feasible,D_struc,interrupted,stalling] = cutting(p);
+[x_min,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper] = cutting(p);
 
 % Map back in weird models with negated binary
 if ~isempty(x_min) && ~isempty(negated_binary)
@@ -164,21 +168,7 @@ end
 % *************************************************************************
 %% CREATE SOLUTION
 % *************************************************************************
-if interrupted
-    output.problem = 16;
-elseif stalling
-    output.problem = 4;
-else
-    output.problem = 0;
-    if ~feasible
-        output.problem = 1;
-    end
-    if solved_nodes == p.options.cutsdp.maxiter
-        output.problem = 3;
-    elseif etime(clock,cutsdpsolvertime) > p.options.cutsdp.maxtime
-        output.problem = 3;
-    end
-end
+output.problem = problem;
 output.solved_nodes = solved_nodes;
 output.Primal       = x_min;
 output.Dual = D_struc;
@@ -186,15 +176,25 @@ output.Slack = [];
 output.solverinput  = 0;
 if optionsIn.savesolveroutput
     output.solveroutput.solved_nodes =solved_nodes;
+    output.solveroutput.lowerbound = lower;
+    output.solveroutput.upperbound = upper;
 else
     output.solveroutput =[];
 end
 output.solvertime   = etime(clock,bnbsolvertime);
 %% --
 
-function [x,solved_nodes,lower,feasible,D_struc,interrupted,stalling] = cutting(p)
+function [x,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper] = cutting(p)
 
 interrupted = 0;
+stalling = 0;
+problem = 0;
+upper = inf;
+x = nan(length(p.c),1);
+solved_nodes = 0;
+lower = -inf;
+feasible = 1;
+D_struc = [];
 % *************************************************************************
 %% Sanity check
 % *************************************************************************
@@ -203,6 +203,7 @@ if any(p.lb>p.ub)
     solved_nodes = 0;
     lower = inf;
     feasible = 0;
+    problem = 1;
     D_struc = [];
     return
 end
@@ -238,6 +239,19 @@ p = presolve_implied_binaryproduct(p);
 p = detectAndAdd3x3SymmetryGroups(p);
 p = detectAndAdd3x3SDPGUBGroups(p);
 p = cross_binary_product_cardinality(p);
+p.integral_variables = union(p.binary_variables,p.integer_variables);
+p.noninteger_variables = setdiff(1:length(p.c),[p.integral_variables p.semicont_variables]);
+p.isbinary = ismember(1:length(p.c),p.binary_variables);
+p.isinteger = ismember(1:length(p.c),p.integer_variables);
+p.isintegral = p.isbinary | p.isinteger;
+p.all_integers = length(p.integral_variables)==length(p.c);
+p = addSDPextendable(p);
+if ~p.feasible || any(p.lb>p.ub)
+    feasible = 0;
+    lower = inf;
+    problem = 1;
+    return
+end
 
 % Some tricks and strategies are performed for certain objectives
 p = detect_special_objectives(p);
@@ -341,236 +355,248 @@ else
     integerPhase = 1;
 end
 
-% Some structures for keeping a pool of cuts
-% silly but we include equalities for simplicity, always active of course)
-activity = zeros(p_lp.K.f + p_lp.K.l,1);
-prevRem = [];
-
-%% Initialize
+% Keep the best feasible point separately from the current relaxation point.
 x = [];
-saveduals = 1;
-infeasibility = -inf;
-solved_nodes = 0;
-feasible = 1;
+best_x = [];
 lower = -inf;
 upper = inf;
-lowerHistory = -inf;
-phaseHistory = [];
-goon = 1;
-x_found_by_sdp_pump = [];
+lowerHistory = [];
+solved_nodes = 0;
+feasible = 1;
+D_struc = [];
 p_original.sdpPumpData = [];
-p_lp_unused = p_lp;
-p_lp_unused.F_struc = [];
-p_lp_unused.K.f = 0;
-p_lp_unused.K.l = 0;
 starting_cuts = p_lp.K.l;
-stalling = 0;
 last_solution = [];
-while goon
+strengthened = false;
+tolerance = -p.options.cutsdp.feastol;
+problem = 3;
 
-    % Keep history of what we have been doing. Used for some diagnostics
-    phaseHistory = [phaseHistory integerPhase ];
-       
-    % Basic presolve etc (currently not used)
+while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) < p.options.cutsdp.maxtime
     p_lp = nodeTight(p,p_lp);
     p_lp = nodeFix(p,p_lp);
-        
-    % Add upper bound constraint, speeds up the MILP solver slightly somtimes    
-    if ~isinf(upper) && (nnz(p_lp.Q)==0)
-        p_lp = addInequality(p_lp,[upper -p_lp.c']);     
+    if any(p_lp.lb > p_lp.ub)
+        if isempty(best_x)
+            problem = 1;
+        else
+            lower = upper;
+            problem = 0;
+        end
+        break
     end
-    
-    p_lp.options = standard_options;
-    
-    % Solve relaxed problem
+
     ptemp = p_lp;
-    ptemp.x0 = x;
+    ptemp.options = standard_options;
+    if isfinite(upper) && nnz(ptemp.Q)==0
+        ptemp = addInequality(ptemp,[upper-p.f -p.c']);
+    end
     if p.solver.lower.constraint.inequalities.secondordercone.linear
-        ptemp = p_lp;
-        ptemp.F_struc = [p_lp.F_struc;p.F_struc(1+p.K.f+p.K.l:p.K.f+p.K.l+sum(p.K.q),:)];
+        ptemp.F_struc = [ptemp.F_struc;p.F_struc(1+p.K.f+p.K.l:p.K.f+p.K.l+sum(p.K.q),:)];
         ptemp.K.q = p.K.q;
     end
-    ptemp = adjustMaxTime(ptemp,ptemp.options.cutsdp.maxtime,etime(clock,cutsdpsolvertime));
-    if integerPhase
-        output = feval(cutsolver,ptemp);
-        % Check for stalling
-        % This can happen in numerically horrible models where the
-        % eigenvalue computations basically fails, so it adds a cut based
-        % on a negative eigenvalue, but that cut is already satisfied, so
-        % next iteration returns same solution
-        if output.problem == 0       
-            if ~isempty(last_solution)
-                if norm(output.Primal-last_solution)<=1e-16
-                    stalling = stalling + 1;
-                else
-                    stalling = 0;
-                end
-            end
-            last_solution = output.Primal;            
-        end
-        if output.problem == 12            
-            output = feval(cutsolver,remove_objective(ptemp));
-            if output.problem == 0
-                output.problem = 2;
-            end
-        end
-        if min(ptemp.F_struc*[1;output.Primal]) < -abs(p.options.cutsdp.feastol)
-            % Ugly hack
-            ptemp.F_struc = 1000*ptemp.F_struc;
-            output = feval(cutsolver,ptemp);
-            ptemp.F_struc = 0.001*ptemp.F_struc;
-        end
-    else
+    ptemp.x0 = x;
+    currentPhase = integerPhase;
+    if ~integerPhase
         ptemp = integer_relax(ptemp);
-        output = feval(cutsolver,ptemp);
-        if output.problem == 12                       
-            output = feval(cutsolver,remove_objective(ptemp));
-            if output.problem == 0
-                output.problem = 2;
+    elseif strcmpi(p.solver.lower.tag,'highsmex')
+        % The master must not stop at a gap larger than the outer tolerance.
+        ptemp.options.highsmex.mip_rel_gap = min(ptemp.options.highsmex.mip_rel_gap,p.options.cutsdp.gaptol);
+        ptemp.options.highsmex.mip_abs_gap = min(ptemp.options.highsmex.mip_abs_gap,1e-3*p.options.cutsdp.gaptol);
+    end
+    ptemp = adjustMaxTime(ptemp,p.options.cutsdp.maxtime,etime(clock,cutsdpsolvertime));
+    output = feval(cutsolver,ptemp);
+    solved_nodes = solved_nodes + 1;
+
+    if output.problem == 12
+        % Distinguish infeasibility from an unbounded outer approximation.
+        ptest = adjustMaxTime(remove_objective(ptemp),p.options.cutsdp.maxtime,etime(clock,cutsdpsolvertime));
+        output = feval(cutsolver,ptest);
+        if output.problem == 0
+            output.problem = 2;
+        end
+    end
+
+    sdpInfeasibility = nan;
+    integerInfeasibility = nan;
+    message = '';
+    if output.problem == 1
+        if isempty(best_x)
+            lower = inf;
+            problem = 1;
+        else
+            % No better point remains below the incumbent cutoff.
+            lower = upper;
+            problem = 0;
+        end
+        break
+    elseif output.problem == 2
+        if ~strengthened && (any(p.K.s) || any(p.K.q))
+            % Diagonal cuts alone can leave even a bounded SDP unbounded.
+            p_lp = addInitialPairCuts(p,p_lp);
+            strengthened = true;
+            continue
+        end
+        if any(p.K.s) || (any(p.K.q) && ~p.solver.lower.constraint.inequalities.secondordercone.linear)
+            % An unbounded outer approximation does not prove the SDP unbounded.
+            problem = 4;
+        else
+            problem = 2;
+        end
+        break
+    elseif ~ismember(output.problem,[0 3 16])
+        problem = output.problem;
+        break
+    end
+
+    hasPrimal = numel(output.Primal)==length(p.c) && all(isfinite(output.Primal(:)));
+    if ~hasPrimal
+        problem = output.problem;
+        if problem == 0
+            problem = 4;
+        end
+        break
+    end
+    x = output.Primal(:);
+    cost = p.f+p.c'*x+x'*p.Q*x;
+    if isfield(output,'lowerbound') && ~isnan(output.lowerbound)
+        lower = max(lower,output.lowerbound);
+    elseif output.problem == 0
+        lower = max(lower,cost);
+    end
+
+    was_lp_really_feasible = checkfeasiblefast(ptemp,x,tolerance);
+    integerInfeasibility = max([0;abs(x(integer_variables)-round(x(integer_variables)))]);
+    integral = integerInfeasibility <= tolerance;
+    if was_lp_really_feasible && integral && checkfeasiblefast(p_original,x,tolerance)
+        if cost < upper
+            upper = cost;
+            best_x = x;
+        end
+    end
+    if output.problem == 16
+        problem = 16;
+        break
+    end
+    if ~was_lp_really_feasible
+        problem = 4;
+        break
+    end
+
+    if p.options.cutsdp.sdppump && p.sdpextendable && integerPhase && integral
+        [xtemp,upptemp,~,p_original] = sdpPump(p_original,x,tolerance);
+        if upptemp < upper
+            upper = upptemp;
+            best_x = xtemp;
+        end
+    end
+
+    infeasibility = 0;
+    [p_lp,infeasibility] = add_socp_cut(p,p_lp,x,infeasibility);
+    [p_lp,infeasibility,~,eig_failure] = add_sdp_cut(p,p_lp,x,infeasibility,p_original);
+    sdpInfeasibility = infeasibility;
+    if eig_failure
+        problem = 4;
+        break
+    end
+
+    % A failed continuous-variable heuristic does not certify that an
+    % integer assignment is impossible. Only exclude fully discrete points.
+    if integerPhase && integral && p.all_integers && output.problem == 0 && infeasibility < -tolerance
+        rounded = round(x);
+        if ~checkfeasiblefast(p_original,rounded,tolerance)
+            p_lp = add_nogood_cut(p,p_lp,rounded,infeasibility);
+        else
+            roundedCost = p.f+p.c'*rounded+rounded'*p.Q*rounded;
+            if roundedCost < upper
+                upper = roundedCost;
+                best_x = rounded;
             end
         end
     end
-     
-    % Remove upper bounds if we added those (avoid accumulating them)   
-    if ~isinf(upper) && (nnz(p_lp.Q)==0)
-        p_lp.K.l = p_lp.K.l - 1;
-        p_lp.F_struc = p_lp.F_struc(1:end-1,:);
+
+    if p.options.cutsdp.plot
+        plotP(p_lp);drawnow
     end
-       
-    % Detect inactive cuts during integer-relaxed phase. Drop these, but
-    % same them in a pool to add them later if required
-    % [p_lp,activity,prevRem] = handleCutPool(p_lp,activity,prevRem,output,integerPhase,15);
-    
-    infeasible_socp_cones = ones(1,length(p.K.q));
-    infeasible_sdp_cones = ones(1,length(p.K.s));
-    
-    eig_failure = 0;
-    currentPhase = integerPhase ;
-    if output.problem == 1 || output.problem == 12
-        % LP relaxation was infeasible, hence problem is infeasible
-        feasible = 0;
-        lower = inf;
-        goon = 0;
-        x = zeros(length(p.c),1);
-        lower = inf;
-        cost = inf;
+    lowerHistory = [lowerHistory lower];
+    noprogress = false;
+    if length(lowerHistory)>10 && all(isfinite(lowerHistory(end-10:end)))
+        previous = mean(lowerHistory(end-10:end-1));
+        noprogress = lower <= previous+0.01*abs(previous);
+    end
+    switched = false;
+    if ~isempty(integer_variables) && ~integerPhase && (infeasibility >= -tolerance || solved_nodes>2000 || noprogress || p.options.cutsdp.cutlimit==0)
+        integerPhase = 1;
+        switched = true;
+        last_solution = [];
+    end
+
+    if isfinite(upper) && isfinite(lower)
+        gap = max(0,upper-lower)/(1e-3+abs(upper)+abs(lower));
     else
-        % Relaxed solution
-        x = output.Primal;
-        cost = p.f+p.c'*x+x'*p.Q*x;
-        if output.problem == 0
-            lower = cost;
-        end
-        
-        was_lp_really_feasible = checkfeasiblefast(ptemp,x,-p.options.cutsdp.feastol);               
-        
-        if p.sdpextendable && integerPhase
-          [xtemp,upptemp,pumpPossible,p_original,pumpSuccess] = sdpPump(p_original,x,-p.options.cutsdp.feastol);                                               
-        else
-            upptemp = inf;
-        end
-        
-        infeasibility = 0;
-        [p_lp,infeasibility,infeasible_socp_cones] = add_socp_cut(p,p_lp,x,infeasibility);        
-        [p_lp,infeasibility,infeasible_sdp_cones,eig_failure] = add_sdp_cut(p,p_lp,x,infeasibility,p_original); 
-                        
-        % Don't add no-good if we time out etc, for purely integer problems
-        % or problems where we analytically can compute the continuous from
-        % given integers
-        if was_lp_really_feasible && isinf(upptemp) && (output.problem == 0 && ((integerPhase && p.sdpextendable) || (integerPhase && (length(p.integer_variables)==length(p.c)) && output.problem == 0))            )
-            p_lp = add_nogood_cut(p,p_lp,x,infeasibility);
-        end
-        
-        if upptemp < upper
-             upper = upptemp;
-             x_found_by_sdp_pump = xtemp;
-         end
-                    
-        if p.options.cutsdp.plot
-            plotP(p_lp);drawnow
-        end
-        
-        % Track improvement in lower bound. We terminate the
-        % integrality-relaxed phase if no objective improvement
-        lowerHistory = [lowerHistory lower];
-        if length(lowerHistory) > 10
-            b =  mean(lowerHistory(end-10:end-1))+0.01*abs(mean(lowerHistory(end-10:end-1)))            ;
-            noprogress = lower <= b;
-        else
-            noprogress = 0;
-        end
-               
-        sdpInfeasibility = infeasibility;
-        % We terminate integrality-relaxed phase if solution is close to
-        % SDP-feasible, or no progress in objective, or too many nodes
-        if ~isempty(integer_variables) && (infeasibility >= p.options.cutsdp.feastol || solved_nodes > 2000 || noprogress) && ~integerPhase
-            integerPhase = 1;
-            infeasibility = infeasibility  - inf;
-            feasible = 1;          
-        elseif infeasibility >= p.options.cutsdp.feastol && integerPhase
-            feasible = 1;
-            upper = cost;
-        end
-        
-        goon = infeasibility <= p.options.cutsdp.feastol || output.problem ==3 || output.problem == 2;
-        
-        if length(lowerHistory)>1 && phaseHistory(end)==0
-            % We made a massive jump when turning on integrality. This
-            % solution is not affected by the possible numerical problems
-            % asscociated with adding a lower bound to the relaxed problem
-            bigImprovementbyInteger = phaseHistory(end)==1 && phaseHistory(end-1)==0 && lowerHistory(end) >= lowerHistory(end-1) + 0.01*(1e-3 + lowerHistory(end-1));
-        elseif length(lowerHistory)==1
-            bigImprovementbyInteger = 1;
-        else
-            bigImprovementbyInteger = 0;
-        end
-                              
-        goon = goon & feasible;
-        goon = goon || eig_failure;% not psd, but no interesting eigenvalue correctly computed
-        goon = goon & (solved_nodes < p.options.cutsdp.maxiter-1);
-        goon = goon & ~(upper <=lower);      
-        goon = goon && lower < upper;                       
-        goon = goon && stalling < 1;
-        if ~isinf(upper) && ~isinf(lower)
-            gap = abs((upper-lower)/(1e-3+abs(upper)+abs(lower)));
-        else
-            gap = inf;
-        end
-        goon = goon && gap >= p.options.cutsdp.gaptol;        
-        goon = goon && (etime(clock,cutsdpsolvertime) < p.options.cutsdp.maxtime);
-        goon = goon && ~(output.problem == 16);
+        gap = inf;
     end
-    
-    solved_nodes = solved_nodes + 1;
-    if eig_failure
-        infeasibility = nan;
+    done = false;
+    if ~isempty(best_x) && gap <= p.options.cutsdp.gaptol
+        problem = 0;
+        done = true;
+    elseif output.problem == 3 && infeasibility >= -tolerance && ~switched
+        problem = 3;
+        done = true;
+    elseif ~switched && (currentPhase || isempty(integer_variables)) && ~isempty(last_solution) && norm(x-last_solution)<=1e-16
+        stalling = 1;
+        problem = 4;
+        message = 'Stall';
+        done = true;
     end
-    
-    phaseString = {'Continuous','Integer   '};
-    integerInfeasibility = sum(abs(x(p.integer_variables)-round(x(p.integer_variables)))) + sum(abs(x(p.binary_variables)-round(x(p.binary_variables))));
-    if stalling
-        message = 'Stall (must be very bad numerics in model)';
-    else
-        message = '';
+    if ~switched
+        last_solution = x;
     end
+
     if p.options.cutsdp.verbose
-        if mod(solved_nodes-1,p.options.print_interval)==0 || goon == 0
+        if mod(solved_nodes-1,p.options.print_interval)==0 || done
+            phaseString = {'Continuous','Integer   '};
             fprintf(' %4.0f :  %s  %11.3E %12.3E      %14.3E   %11.3E     %3.0f     %5.1f   %s\n',solved_nodes,phaseString{currentPhase+1},sdpInfeasibility,integerInfeasibility,lower,upper,p_lp.K.l-starting_cuts,etime(clock,cutsdpsolvertime),message);
         end
     end
-end
-% We perhaps terminated before the LP problems found a feasible solution,
-% but the SDP pump found a solution along the way, so return that feasible
-% solution.
-if ~checkfeasiblefast(p_lp,x,-p.options.cutsdp.feastol)
-    if ~isempty(x_found_by_sdp_pump)
-        x = x_found_by_sdp_pump;
+    if done
+        break
     end
 end
-D_struc = [];
-if output.problem == 16
-    interrupted = 1;
+if ~isempty(best_x)
+    x = best_x;
+else
+    x = nan(length(p.c),1);
 end
+feasible = problem ~= 1;
+interrupted = problem == 16;
+
+function p_lp = addInitialPairCuts(p,p_lp)
+% Strengthen an unbounded master using necessary two-coordinate conditions.
+newF = sparse(0,length(p.c)+1);
+for block = 1:length(p.K.s)
+    n = p.K.s(block);
+    F = p.semidefinite{block}.F_struc;
+    for i = 1:n
+        for j = i+1:n
+            off = F(i+(j-1)*n,:) + F(j+(i-1)*n,:);
+            if any(off)
+                diagonal = F(i+(i-1)*n,:) + F(j+(j-1)*n,:);
+                newF = [newF;diagonal+off;diagonal-off];
+            end
+        end
+    end
+end
+if ~p.solver.lower.constraint.inequalities.secondordercone.linear
+    top = startofSOCPCone(p.K);
+    for block = 1:length(p.K.q)
+        n = p.K.q(block);
+        for i = 1:n-1
+            newF = [newF;p.F_struc(top,:)+p.F_struc(top+i,:);p.F_struc(top,:)-p.F_struc(top+i,:)];
+        end
+        top = top+n;
+    end
+end
+p_lp = addInequality(p_lp,newF);
+p_lp = removeRedundant(p_lp);
 
 function [p_lp,worstinfeasibility,infeasible_sdp_cones,eig_computation_failure] = add_sdp_cut(p,p_lp,x,infeasibility_in,p_original);
 
@@ -581,14 +607,14 @@ if any(p.K.s)
     % Solution found by MILP solver
     xsave = x;
     infeasibility = -1;
-    eig_computation_failure = 1;
+    eig_computation_failure = 0;
     for i = 1:1:length(p.K.s)
         x = xsave;
         iter = 1;
         keep_projecting = 1;
         infeasibility = 0;                
         psave = p_lp;
-        while iter <= p.options.cutsdp.maxprojections+1 & (infeasibility(end) < -p.options.cutsdp.feastol) && keep_projecting
+        while iter <= p.options.cutsdp.maxprojections+1 && keep_projecting
             % Add cuts b + a'*x >= 0 (if x infeasible)            
             before = p_lp.K.l;
             [X,p_lp,infeasibility(iter),a,b,failure] = add_one_sdp_cut(p,p_lp,x,i,p_original);
@@ -609,12 +635,14 @@ if any(p.K.s)
                 % relax slightly
                 row(1) = row(1) + 1e-8;                
                 cut = knapsack_create_cover_cut(-row(2:end),row(1),x*0+1,'gu');                
-                if ~isempty(cut) && cut*[1;x] < row*[1;x]
-                    p_lp.F_struc(p_lp.K.f+before+k,:) = cut;                                                        
+                if ~isempty(cut) && cut*[1;xsave] < p.options.cutsdp.feastol
+                    % Continuous-variable elimination can weaken a cut.
+                    % Keep the original eigenvector cut as well as the cover.
+                    p_lp = addInequality(p_lp,cut);
                 end               
             end                   
-            eig_computation_failure = eig_computation_failure & failure;
-            if ~isempty(a) && infeasibility(iter) < p_lp.options.cutsdp.feastol && p.options.cutsdp.cutlimit > 0
+            eig_computation_failure = eig_computation_failure || failure;
+            if ~failure && ~isempty(a) && isfinite(a'*a) && a'*a>0 && infeasibility(iter) < p_lp.options.cutsdp.feastol && p.options.cutsdp.cutlimit > 0
                 % Project current point on the hyper-plane associated with
                 % the most negative eigenvalue and move towards the SDP
                 % feasible region, and then iterate a couple of iterations
@@ -627,7 +655,9 @@ if any(p.K.s)
             else
                 keep_projecting = 0;
             end
-            worstinfeasibility = min(worstinfeasibility,infeasibility(iter));
+            if iter == 1
+                worstinfeasibility = min(worstinfeasibility,infeasibility(iter));
+            end
             iter = iter + 1;
         end
         infeasible_sdp_cones(i) =  infeasibility(1) < p_lp.options.cutsdp.feastol;
@@ -666,17 +696,15 @@ if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) ==
         added = 0; % Avoid adding more than 2*n cuts (we hope for sparse model...)
         while row <= p.K.s(k)-1 && added <= 2*p.K.s(k)            
             j = find(F0(row,:));
-            if min(eig(F0(j,j)))<0
-                [ii,jj] = find(F0(j,j));
-                ii = j(ii);
-                jj = j(jj);
-                index = sub2ind([p.K.s(k),p.K.s(k)],ii,jj);
-                p.F_struc(top + index-1,2:end);
-                S = p.F_struc(top + index-1,2:end);
+            if ~isempty(j) && min(eig(full(F0(j,j))))<0
+                index = reshape(1:p.K.s(k)^2,p.K.s(k),p.K.s(k));
+                index = index(j,j);
+                S = p.F_struc(top + index(:)-1,2:end);
                 S = S | S;S = sum(S,1);S = S | S;
                 % Some of these have to be different from 0
                 p_lp.F_struc = [p_lp.F_struc;-1 S];
                 p_lp.K.l = p_lp.K.l + 1;
+                added = added + 1;
                 
             end            
             j = find(F0(row,:));
@@ -695,6 +723,7 @@ if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) ==
             end
             row = row + 1;
         end
+        top = top + p.K.s(k)^2;
     end
 end
 
@@ -728,9 +757,11 @@ if any(p.K.s)
                 nouse = [nouse m];
             end
         end
-        % Clean
-        newF(abs(newF)<1e-12) = 0;
-        keep=find(any(newF(:,2:end),2));
+        % Retain negative constant rows as infeasibility certificates.
+        keep = [];
+        if ~isempty(newF)
+            keep=find(any(newF(:,2:end),2) | newF(:,1)<0);
+        end
         newF = newF(keep,:);
         
         p_lp.F_struc = [p_lp.F_struc;newF];
@@ -746,9 +777,11 @@ if any(p.K.q)
         n = p.K.q(i);
         newF = p.F_struc(top,:);
         
-        % Clean
-        newF(abs(newF)<1e-12) = 0;
-        keep=find(any(newF(:,2:end),2));
+        % Retain negative constant rows as infeasibility certificates.
+        keep = [];
+        if ~isempty(newF)
+            keep=find(any(newF(:,2:end),2) | newF(:,1)<0);
+        end
         newF = newF(keep,:);
         
         p_lp.F_struc = [p_lp.F_struc;newF];
@@ -772,23 +805,25 @@ if p.options.cutsdp.nodetight
 end
 
 function p_lp = nodeFix(p,p_lp);
-if p.options.cutsdp.nodefix
-    % Try to find variables to fix w.l.o.g
-    [fix_up,fix_down] = presolve_fixvariables(A,b,c,p_lp.lb,p_lp.ub,sdpmonotinicity);
-    p_lp.lb(fix_up)   = p_lp.ub(fix_up);
-    p_lp.ub(fix_down) = p_lp.lb(fix_down);
-    while ~(isempty(fix_up) & isempty(fix_down))
+if p.options.cutsdp.nodefix && ~isempty(p.sdpmonotinicity) && nnz(p.Q)==0 && ~any(p.K.q)
+    while true
+        A = -p_lp.F_struc(p_lp.K.f+(1:p_lp.K.l),2:end);
+        b = p_lp.F_struc(p_lp.K.f+(1:p_lp.K.l),1);
+        Aeq = p_lp.F_struc(1:p_lp.K.f,2:end);
+        beq = -p_lp.F_struc(1:p_lp.K.f,1);
+        % A variable entering an equality cannot be moved freely.
+        [fix_up,fix_down] = presolve_fixvariables([A;Aeq;-Aeq],[b;beq;-beq],p.c,p_lp.lb,p_lp.ub,p.sdpmonotinicity);
+        if isempty(fix_up) && isempty(fix_down)
+            break
+        end
+        p_lp.lb(fix_up) = p_lp.ub(fix_up);
+        p_lp.ub(fix_down) = p_lp.lb(fix_down);
         [p_lp.lb,p_lp.ub,redundant,pss] = milppresolve(A,b,p_lp.lb,p_lp.ub,p.integer_variables,p.binary_variables,ones(length(p.lb),1));
-        A(redundant,:) = [];
-        b(redundant) = [];
         p_lp.F_struc(p_lp.K.f+redundant,:) = [];
         p_lp.K.l = p_lp.K.l-length(redundant);
-        fix_up = [];
-        fix_down = [];
-        % Try to find variables to fix w.l.o.g
-        [fix_up,fix_down] = presolve_fixvariables(A,b,c,p_lp.lb,p_lp.ub,sdpmonotinicity);
-        p_lp.lb(fix_up)   = p_lp.ub(fix_up);
-        p_lp.ub(fix_down) = p_lp.lb(fix_down);
+        if any(p_lp.lb>p_lp.ub)
+            break
+        end
     end
 end
 

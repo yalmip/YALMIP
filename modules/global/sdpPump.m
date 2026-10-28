@@ -15,21 +15,32 @@ if length(convars)==1 && length(p.K.s)==1 && p.K.s(1)>0 && sum(p.K.q)==0
         p.sdpPumpData.Hz = p.sdpPumpData.H(:,1 + intvars);if nnz(p.sdpPumpData.Hz)/numel(p.sdpPumpData.Hz)>0.5;p.sdpPumpData.Hz = full(p.sdpPumpData.Hz);end    
     end
     Hy = p.sdpPumpData.H0 + reshape(p.sdpPumpData.Hz*x(intvars),p.K.s(1),p.K.s(1));
-    s = eig(full(p.sdpPumpData.Hx),full(Hy));
-    s(isinf(s))=[];
-    s(isnan(s))=[];
-    if any(s)
-        x(convars) = min(-1./s(s~=0));
-        if ~isnan(x(convars))
-            x(convars) = max(x(convars),p.lb(convars));
-            x(convars) = min(x(convars),p.ub(convars));
-            if checkfeasiblefast(p,x,tolerance)
-                upper = computecost(p.f,p.c,p.Q,x,p);
-                successful = 1;
-            else
-                upper = inf;
-                successful = 0;
-            end
+    % The feasible endpoint depends on the sign of Hx and the objective.
+    % Direct pencil eigenvalues also retain a possible endpoint at zero.
+    s = eig(-full(Hy),full(p.sdpPumpData.Hx));
+    s = real(s(isfinite(s) & abs(imag(s))<=tolerance));
+    candidates = [s(:);p.lb(convars);p.ub(convars);x(convars)];
+    if p.Q(convars,convars)>0
+        slope = p.c(convars)+p.Q(convars,:)*x+x'*p.Q(:,convars)-2*p.Q(convars,convars)*x(convars);
+        candidates(end+1) = -slope/(2*p.Q(convars,convars));
+    end
+    candidates = unique(max(p.lb(convars),min(p.ub(convars),candidates)));
+    candidates = candidates(isfinite(candidates));
+    costs = zeros(length(candidates),1);
+    for i = 1:length(candidates)
+        trial = x;
+        trial(convars) = candidates(i);
+        costs(i) = computecost(p.f,p.c,p.Q,trial,p);
+    end
+    [~,order] = sort(costs);
+    for i = order(:)'
+        trial = x;
+        trial(convars) = candidates(i);
+        if checkfeasiblefast(p,trial,tolerance)
+            x = trial;
+            upper = costs(i);
+            successful = 1;
+            break
         end
     end
 end

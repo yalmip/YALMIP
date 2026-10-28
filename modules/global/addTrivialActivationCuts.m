@@ -5,7 +5,10 @@ if any(p.K.s)
         index = top:top+p.K.s(k)^2-1;
         F0 = p.F_struc(top:top+p.K.s(k)^2-1,1);
         for col = 1:p.K.s(k)
-            for row = 2:p.K.s(k)
+            for row = 1:p.K.s(k)
+                if row == col
+                    continue
+                end
                 pos = (col-1)*p.K.s(k) + row - 1 + top;
                 if p.F_struc(pos,1) ~= 0
                     if ~any(p.F_struc(pos,2:end))
@@ -13,7 +16,9 @@ if any(p.K.s)
                         pos = p.K.s(k)*(row-1)+row-1+top;
                         if p.F_struc(pos,1)==0
                             used = find(p.F_struc(pos,2:end));
-                            if all(ismember(used,p.binary_variables))
+                            if isempty(used)
+                                p_lp = addInequality(p_lp,[-1 zeros(1,length(p.c))]);
+                            elseif all(ismember(used,p.binary_variables))
                             elseif all(ismember(used,p.integer_variables))
                                 if all(p.lb(used)>=0)
                                 elseif all(p.ub(used)<=0)
@@ -29,5 +34,6 @@ if any(p.K.s)
                 end
             end                                       
         end
+        top = top + p.K.s(k)^2;
     end
 end
