@@ -958,7 +958,7 @@ end
 
 function highsmex = setup_highsmex_options
 try
-    highsmex = callhighs('defopts');
+    highsmex = callhighs(string('defopts'));
 catch
     highsmex = [];
 end

@@ -86,8 +86,10 @@ if isempty(highsops)
     highsops = struct;
 end
 if isstruct(highsops) && options.verbose == 0
+    highsops.output_flag = false;
     highsops.log_to_console = false;
 elseif isstruct(highsops) && options.verbose > 0
+    highsops.output_flag = true;
     highsops.log_to_console = true;
 end
 
