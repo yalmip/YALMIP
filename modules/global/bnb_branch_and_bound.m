@@ -15,6 +15,15 @@ p.fixdir = '';
 diagnostics = 0;
 bnbsolvertime = clock;
 profile.local_solver_time = 0;
+profile.dualcompress_attempts = 0;
+profile.dualcompress_direct = 0;
+profile.dualcompress_direct_finite = 0;
+profile.dualcompress_prunes = 0;
+profile.dualcompress_branches = 0;
+profile.dualcompress_failures = 0;
+profile.dualcompress_seconds = 0;
+profile.dualcompress_finite = 0;
+profile.dualcompress_last_reason = '';
 lower = NaN;
 solved_nodes = 0;
 gap = inf;
@@ -60,6 +69,9 @@ oldp = p;
 
 % Remember if pure integer or mixed
 p.all_integers  = (length(p.integral_variables) == length(p.c));
+dualCompressionAvailable = p.options.bnb.dualcompress && ...
+    ~isempty(p.oneHotLevelGroups) && ...
+    strcmp(p.solver.lower.call,'callmosek');
 
 % Resuse some code from cutsdp to add simple cuts required for SDP
 % feasibility for problems with some trivial symmetries
@@ -130,6 +142,8 @@ AddedCoverCuts = 0;
 globalcuts = [];
 p.cutactivate  = [];% This is global information
 p.cutredundant = [];% Local node copied to children
+gramAdaptiveCuts = false;
+gramPropagation = {};
 
 % Some simple trial solutions
 [x_min,upper] = root_node_heuristics(p,x_min,upper);
@@ -148,6 +162,14 @@ end
 % Save the root node to keep data which does not have to
 % be copied to every node, and to keep global information
 poriginal = p;
+objectiveSpectrumModel = p;
+objectiveSpectrum = [];
+objectiveSpectrumAttempted = false;
+objectiveCounts = [];
+profile.objectiveCounts = struct('entries',0,'init_seconds',0,'seconds',0, ...
+    'calls',0,'changed',0,'fixed',0,'pruned',0,'groups',0,'cuts',0,'reason','not attempted');
+profile.objectiveSpectrum = struct('entries',0,'classes',0,'init_seconds',0, ...
+    'lifts',0,'closed',0,'seconds',0,'max_lift',0,'reason','not attempted');
 
 while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(node) && (etime(clock,bnbsolvertime) < p.options.bnb.maxtime) && (solved_nodes < p.options.bnb.maxiter) && (isinf(lower) || gap>p.options.bnb.gaptol)
          
@@ -156,12 +178,17 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % ********************************************
     keep_digging = 1;
     p.feasible = 1;
+    countCuts = [];
     Message = 'Node solved succesfully.';
     % This should be perhaps be done directly on the stack
     p = updateCardinalityFromUpper(p,upper);
     
     p_start = p;
     
+    if gramAdaptiveCuts
+        p.cutactivate = p.cutactivate(:);
+        p.cutredundant = p.cutredundant(:);
+    end
     p = cut_process(p,globalcuts);
     
     % We will use the change in fixed variables as
@@ -172,6 +199,21 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % *************************************
     % SOLVE NODE PROBLEM
     % *************************************
+    if ~isempty(objectiveCounts) && p.feasible && ~isnan(p.lower) && isfinite(upper)
+        countTimer = tic;
+        [p,countCuts,countInfo] = bnbPropagateObjectiveCounts(objectiveCounts,p,p.lower,upper);
+        profile.objectiveCounts.cuts = profile.objectiveCounts.cuts+size(countCuts,1);
+        if countInfo.changed && p.feasible
+            p = propagate_multiple(p);
+        end
+        profile.objectiveCounts.seconds = profile.objectiveCounts.seconds+toc(countTimer);
+        profile.objectiveCounts.calls = profile.objectiveCounts.calls+1;
+        profile.objectiveCounts.changed = profile.objectiveCounts.changed+countInfo.changed;
+        profile.objectiveCounts.fixed = profile.objectiveCounts.fixed+countInfo.fixed;
+        profile.objectiveCounts.pruned = profile.objectiveCounts.pruned+(~p.feasible);
+        profile.objectiveCounts.groups = profile.objectiveCounts.groups+countInfo.groups;
+    end
+
     if any(p.ub < p.lb - 1e-12) || p.feasible == 0
         % Trivially infeasible
         x = zeros(length(p.c),1);
@@ -191,8 +233,122 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         % Solve node relaxation
         if p.feasible
             use = ~p.cutredundant(:) & p.cutactivate(:);
-            p_node = addInequality(relaxed_p,globalcuts,use);           
-            output = bnb_solvelower(lowersolver,p_node,upper,lower,x_min,allFeasibleSolutions);            
+            p_node = addInequality(relaxed_p,globalcuts,use);
+            if ~isempty(countCuts), p_node = addInequality(p_node,countCuts); end
+            screenPruned = false;
+            compressedCandidate = [];
+            if dualCompressionAvailable && solved_nodes>0 && isfinite(upper)
+                screenTimer = tic;
+                try
+                    [screenPruned,screenBound,screenInfo,compressedCandidate] = ...
+                        bnbDualCompressedScreen(p_node,upper);
+                    profile.dualcompress_direct = profile.dualcompress_direct+screenInfo.direct;
+                    profile.dualcompress_direct_finite = profile.dualcompress_direct_finite+screenInfo.directFinite;
+                catch screenError
+                    screenPruned = false;
+                    screenBound = -inf;
+                    compressedCandidate = [];
+                    screenInfo = struct('reason',screenError.identifier, ...
+                        'compressedTime',0,'lpTime',0);
+                    profile.dualcompress_failures = profile.dualcompress_failures+1;
+                end
+                screenSeconds = toc(screenTimer);
+                profile.dualcompress_attempts = profile.dualcompress_attempts+1;
+                profile.dualcompress_seconds = profile.dualcompress_seconds+screenSeconds;
+                profile.dualcompress_finite = profile.dualcompress_finite+isfinite(screenBound);
+                profile.dualcompress_last_reason = screenInfo.reason;
+            end
+            if screenPruned
+                profile.dualcompress_prunes = profile.dualcompress_prunes+1;
+                output.problem = 1;
+                output.Primal = [];
+                output.solvertime = screenInfo.compressedTime+screenInfo.lpTime;
+                p.feasible = 0;
+            elseif ~isempty(compressedCandidate)
+                profile.dualcompress_branches = profile.dualcompress_branches+1;
+                output.problem = 0;
+                output.Primal = compressedCandidate;
+                output.CertifiedLower = screenBound;
+                output.IsCompressed = true;
+                output.solvertime = screenInfo.compressedTime+screenInfo.lpTime;
+            else
+                output = bnb_solvelower(lowersolver,p_node,upper,lower,x_min,allFeasibleSolutions);
+            end
+            if solved_nodes == 0 && output.problem == 0 && ...
+                    p.options.bnb.cuts && any(p.K.s) && ...
+                    all(isfinite(output.Primal)) && ...
+                    p.options.bnb.maxtime > 2 && ...
+                    any(abs(output.Primal(p.binary_variables)- ...
+                            round(output.Primal(p.binary_variables))) > p.options.bnb.inttol)
+                rootCost = computecost(p.f,p.c,p.Q,output.Primal,p);
+                if (isinf(upper) || rootCost < upper-1e-6*(1+abs(upper))) && ...
+                        (~p.IntegerCost || abs(rootCost-round(rootCost)) > 1e-4)
+                    % Strengthen this root SDP relaxation using certified
+                    % Gram cuts, then solve the same node with those cuts.
+                    gramTriangles = initGramTriangleSeparator(p);
+                    if ~isempty(gramTriangles)
+                        maxRounds = 1;
+                        if all(cellfun(@(block) size(block.pair,1) <= 30,gramTriangles))
+                            maxRounds = 3;
+                        end
+                        for cutRound = 1:maxRounds
+                            if etime(clock,bnbsolvertime) >= p.options.bnb.maxtime-0.1
+                                break
+                            end
+                            [triangleCuts,maxViolation] = separateGramTriangles(gramTriangles,output.Primal,numel(p.c));
+                            [cliqueCuts,cliqueViolation] = separateGramCliques(gramTriangles,output.Primal,numel(p.c),p.c);
+                            [turanCuts,turanViolation] = separateGramTuran(gramTriangles,output.Primal,numel(p.c),p.c);
+                            triangleCuts = [triangleCuts;cliqueCuts;turanCuts];
+                            maxViolation = max([maxViolation,cliqueViolation,turanViolation]);
+                            % Weakly violated cuts did not repay another SDP
+                            % solve in the measured panel.
+                            if cutRound == 1 && maxViolation < 0.2
+                                break
+                            end
+                            if ~isempty(globalcuts) && ~isempty(triangleCuts)
+                                triangleCuts = triangleCuts(~ismember(triangleCuts,globalcuts,'rows'),:);
+                            end
+                            if isempty(triangleCuts)
+                                break
+                            end
+                            globalcuts = [globalcuts;triangleCuts];
+                            p.cutactivate = true(size(globalcuts,1),1);
+                            p.cutredundant = false(size(globalcuts,1),1);
+                            p_node = addInequality(relaxed_p,globalcuts);
+                            output = bnb_solvelower(lowersolver,p_node,upper,lower,x_min,allFeasibleSolutions);
+                            if output.problem ~= 0 || ~all(isfinite(output.Primal))
+                                break
+                            end
+                        end
+                        if output.problem == 0 && ~isempty(globalcuts) && ...
+                                any(abs(output.Primal(p.binary_variables)- ...
+                                        round(output.Primal(p.binary_variables))) > p.options.bnb.inttol)
+                            pairVariables = [];
+                            for block = 1:numel(gramTriangles)
+                                pairVariables = [pairVariables;nonzeros(gramTriangles{block}.pair(:))]; %#ok<AGROW>
+                            end
+                            pairVariables = unique(pairVariables);
+                            pairObjectiveDensity = nnz(p.c(pairVariables))/numel(pairVariables);
+                            pairFractionalDensity = nnz(abs(output.Primal(pairVariables)- ...
+                                round(output.Primal(pairVariables))) > p.options.bnb.inttol)/numel(pairVariables);
+                            if isinf(upper) && pairObjectiveDensity < 0.5 && ...
+                                    pairFractionalDensity < 0.1
+                                % Saturated Gram pairs identify identical
+                                % rows. Use this when the root is nearly
+                                % integral but has no incumbent yet.
+                                gramPropagation = gramTriangles(cellfun(@(block) ...
+                                    block.saturated && size(block.pair,1) >= 32,gramTriangles));
+                            end
+                            if pairObjectiveDensity < 0.5 && pairFractionalDensity >= 0.1
+                                % Sparse pair objectives use BNB's existing
+                                % violated-cut selector in descendants.
+                                p.cutactivate = false(size(globalcuts,1),1);
+                                gramAdaptiveCuts = true;
+                            end
+                        end
+                    end
+                end
+            end
         end
         
         if (output.problem == 12 || output.problem == 2) && ~(isinf(p.lower) || isnan(p.lower))
@@ -240,7 +396,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             % These are kept, but not in any constraint
             %x(p.removableVariables) = 0;
             x = setnonlinearvariables(p,output.Primal);
-            if (p.K.l>0) && any(p.F_struc(p.K.f+1:p.K.f+p.K.l,:)*[1;x]<-1e-5)
+            if ~isfield(output,'IsCompressed') && (p.K.l>0) && ...
+                    any(p.F_struc(p.K.f+1:p.K.f+p.K.l,:)*[1;x]<-1e-5)
                 output.problem = 1;
             end
         end
@@ -295,6 +452,9 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     
     if output.problem==0 || output.problem==3 || output.problem==4 || output.problem==5
         cost = computecost(p.f,p.c,p.Q,x,p);
+        if isfield(output,'CertifiedLower')
+            cost = output.CertifiedLower;
+        end
         
         if output.problem~=1
             if output.problem == 3 || output.problem == 4 || output.problem == 5
@@ -309,7 +469,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                 lower = cost;
             end
             
-            if cost <= upper & ~(isempty(non_integer_binary) & isempty(non_integer_integer) & isempty(non_semivar_semivar))
+            if cost <= upper & ~isfield(output,'IsCompressed') & ...
+                    ~(isempty(non_integer_binary) & isempty(non_integer_integer) & isempty(non_semivar_semivar))
                 for k = 1:length(upperSolversList)
                     [upper1,x_min1,globalcuts] = feval(upperSolversList{k},p,upper,x,poriginal,output,lower,globalcuts);
                     if ~isinf(upper1)
@@ -415,7 +576,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         end
         p = adaptivestrategy(p,upper,solved_nodes);
         keep_digging = 0;
-    elseif output.problem == 0 && ~isempty(p.binary_variables)
+    elseif output.problem == 0 && ~isempty(p.binary_variables) && ...
+            ~isfield(output,'IsCompressed')
         
         % Not integer feasible,
         % Try to add some GLOBAL cuts
@@ -495,6 +657,37 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     end
     
     % **************************************
+    % Round only the relaxation lower bound, after extracting any integer
+    % incumbent. A small cached superset of discrete costs accounts for
+    % repeated real coefficients without modifying the model or its costs.
+    if keep_digging && output.problem == 0 && isfinite(upper) && isfinite(cost)
+        if ~objectiveSpectrumAttempted
+            [objectiveSpectrum,spectrumInfo] = bnbInitObjectiveSpectrum(objectiveSpectrumModel,upper);
+            objectiveSpectrumAttempted = true;
+            profile.objectiveSpectrum.entries = spectrumInfo.entries;
+            profile.objectiveSpectrum.classes = spectrumInfo.classes;
+            profile.objectiveSpectrum.init_seconds = spectrumInfo.seconds;
+            profile.objectiveSpectrum.reason = spectrumInfo.reason;
+            if ~isempty(objectiveSpectrum)
+                [objectiveCounts,countInfo] = bnbInitObjectiveCounts(objectiveSpectrumModel,upper);
+                profile.objectiveCounts.entries = countInfo.entries;
+                profile.objectiveCounts.init_seconds = countInfo.seconds;
+                profile.objectiveCounts.reason = countInfo.reason;
+            else
+                profile.objectiveCounts.reason = 'no cached spectrum';
+            end
+        end
+        if ~isempty(objectiveSpectrum)
+            spectrumTimer = tic;
+            oldCost = cost;
+            cost = bnbRoundObjectiveSpectrum(objectiveSpectrum,cost);
+            profile.objectiveSpectrum.seconds = profile.objectiveSpectrum.seconds+toc(spectrumTimer);
+            profile.objectiveSpectrum.lifts = profile.objectiveSpectrum.lifts+(cost>oldCost+1e-8);
+            profile.objectiveSpectrum.max_lift = max(profile.objectiveSpectrum.max_lift,cost-oldCost);
+            profile.objectiveSpectrum.closed = profile.objectiveSpectrum.closed+ ...
+                (oldCost<=upper*(1-p.options.bnb.gaptol) && cost>upper*(1-p.options.bnb.gaptol));
+        end
+    end
     % Stop digging if it won't give sufficient improvement anyway
     % **************************************
     if cost>upper*(1-p.options.bnb.gaptol) || p.feasible == 0
@@ -520,6 +713,10 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         % **********************************
         [index,whatsplit,globalindex] = branchvariable(x,p.integer_variables,p.binary_variables,p.options,x_min,[],p);
         
+        if gramAdaptiveCuts
+            p.cutactivate = p.cutactivate(:);
+            p.cutredundant = p.cutredundant(:);
+        end
         p = activateCuts(p,globalcuts,x);
               
         % **********************************
@@ -542,6 +739,16 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         p1.feasible = 1;
         p0 = propagate_multiple(p0);
         p1 = propagate_multiple(p1);
+        if ~isempty(gramPropagation)
+            [p0,gramChanged] = propagateGramEqualities(p0,gramPropagation);
+            if gramChanged && p0.feasible
+                p0 = propagate_multiple(p0);
+            end
+            [p1,gramChanged] = propagateGramEqualities(p1,gramPropagation);
+            if gramChanged && p1.feasible
+                p1 = propagate_multiple(p1);
+            end
+        end
         p0 = checkConsistentSDPcutUpper(p0,sdpCuts,upper);
         p1 = checkConsistentSDPcutUpper(p1,sdpCuts,upper);
         
@@ -673,6 +880,35 @@ switch options.bnb.branchrule
             indic = (1+min(10,abs(p.c(all_variables)))).*(abs(x(all_variables)-round(x(all_variables))));
         end
         [val,index] = max(indic);
+        if ~isempty(p.oneHotLevelGroups)
+            % Prefer a bar whose feasible size is spread over several
+            % levels. A threshold near half its relaxed mass splits it.
+            bestScore = 0;
+            bestVariable = 0;
+            for groupIndex = 1:numel(p.oneHotLevelGroups)
+                group = p.oneHotLevelGroups{groupIndex};
+                group = group(ismember(group,all_variables));
+                if isempty(group)
+                    continue
+                end
+                fractional = abs(x(group)-round(x(group)));
+                [splitScore,splitIndex] = max(fractional);
+                if splitScore <= options.bnb.inttol
+                    continue
+                end
+                [~,groupPositions] = ismember(group,all_variables);
+                groupScore = max(indic(groupPositions)) * ...
+                    (1 + 0.5*(sum(fractional)/splitScore-1));
+                if groupScore > bestScore
+                    bestScore = groupScore;
+                    bestVariable = group(splitIndex);
+                end
+            end
+            if bestVariable
+                [~,index] = ismember(bestVariable,all_variables);
+                val = bestScore;
+            end
+        end
         
     otherwise
         error('Branch-rule not supported')
@@ -1249,6 +1485,22 @@ if p.feasible && ~isinf(upper) && p.UnitContinuousCost && sdpCuts.K.l > 0
         p.feasible = 0;        
     end
 end
+% Use the SDP cuts already collected by BNB to bound a binary objective
+% before paying for another SDP node solve. Keep the check to the measured
+% size range where its sorting work pays for the nodes it can prune.
+if p.feasible && isfinite(upper) && sdpCuts.K.l > 0 && ...
+        p.sdpextendable && numel(p.binary_variables) >= 80 && ...
+        numel(p.binary_variables) <= 120 && ...
+        numel(p.noninteger_variables) == 1 && ...
+        nnz(p.Q) == 0 && isempty(p.integer_variables) && ...
+        isempty(p.semicont_variables) && isempty(p.evalMap) && ...
+        ~any(p.variabletype) && ~isempty(p.binary_variables) && ...
+        ~any(p.c(setdiff(1:numel(p.c),p.binary_variables)))
+    pruneThreshold = upper + 1e-6*(1+abs(upper));
+    if sdpCutLagrangianBound(p,sdpCuts,8,pruneThreshold) > pruneThreshold
+        p.feasible = 0;
+    end
+end
 
 function p = iterate_propagate_second_order_cover(p_binarycut,p)
 n_fixed = nnz(p.lb(p.binary_variables)==p.ub(p.binary_variables));
@@ -1349,24 +1601,22 @@ if size(globalcuts,1) > 0
     if length(p.cutredundant)<size(globalcuts,1)
         p.cutredundant(size(globalcuts,1)) = 0;
     end
+    A = globalcuts(:,2:end);
+    support = full(sum(spones(A),2));
+    cut_norm = sqrt(full(sum(A.^2,2)));
+    exceptional_norm = find(support > 0 & (~isfinite(cut_norm) | cut_norm == 0));
+    for i = exceptional_norm(:)'
+        cut_norm(i) = norm(A(i,:));
+    end
+    valid = cut_norm > 0;
+    eff = -inf(size(A,1),1);
+    isp = zeros(size(A,1),1);
+    obp = zeros(size(A,1),1);
+    eff(valid) = (-A(valid,:)*x-globalcuts(valid,1))./cut_norm(valid);
+    isp(valid) = full(sum(spones(A(valid,p.binary_variables)),2))./support(valid);
     objective_norm = norm(p.c);
-    for i = 1:size(globalcuts,1)
-        a0 = globalcuts(i,1);
-        a  = -globalcuts(i,2:end);
-        cut_norm = norm(a);
-        if cut_norm == 0
-            eff(i,1) = -inf;
-            isp(i,1) = 0;
-            obp(i,1) = 0;
-            continue
-        end
-        eff(i,1) = (a*x - a0)/cut_norm;
-        isp(i,1) = nnz(a(p.binary_variables))/nnz(a);
-        if objective_norm > 0
-            obp(i,1) = abs(a*p.c/(cut_norm*objective_norm));
-        else
-            obp(i,1) = 0;
-        end
+    if objective_norm > 0
+        obp(valid) = abs(A(valid,:)*p.c)./(cut_norm(valid)*objective_norm);
     end
     meas = [eff isp obp]*[1/3;1/3;1/3];
     meas(eff<0) = -inf;
@@ -1376,12 +1626,9 @@ if size(globalcuts,1) > 0
             [~,j] = max(meas);
             p.cutactivate(j) = 1;
             meas(j) = -inf;
-            a = globalcuts(j,2:end);
-            for k = 1:size(globalcuts,1)
-                b = globalcuts(k,2:end);
-                if norm(a)>0 && norm(b)>0 && (abs(a*b')/(norm(a)*norm(b)))>0.9
-                    meas(k) = -inf;
-                end
+            if valid(j)
+                similarity = abs(A*A(j,:)')./(cut_norm*cut_norm(j));
+                meas(valid & similarity > 0.9) = -inf;
             end
         end
     end

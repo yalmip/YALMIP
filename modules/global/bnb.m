@@ -99,6 +99,9 @@ p = presolve_binaryinteger(p);
 
 % Wrong encoding in some historical files with integer -1 -> 0
 [p,negated_binary] = detect_negated_binary(p);
+[p,oneHotLevelGroups] = reencodeOneHotLevelGroups(p,negated_binary);
+p.oneHotLevelGroups = oneHotLevelGroups;
+p.isintegral = p.isbinary | p.isinteger;
 p.integral_variables = union(p.binary_variables,p.integer_variables);
 p.noninteger_variables = setdiff(1:length(p.c),[p.integral_variables p.semicont_variables]);
 
@@ -224,6 +227,15 @@ bnbsolvertime = clock;
 bnbsolvertime =  etime(clock,bnbsolvertime);
 output.solvertime = setuptime + bnbsolvertime;
 
+% Recover the original one-hot variables from cumulative thresholds.
+if ~isempty(x_min)
+    for groupIndex = 1:numel(oneHotLevelGroups)
+        members = oneHotLevelGroups{groupIndex};
+        thresholds = x_min(members);
+        x_min(members) = thresholds-[thresholds(2:end);0];
+    end
+end
+
 % Map back in weird models with negated binary
 if ~isempty(x_min) && ~isempty(negated_binary)
     x_min(negated_binary) = -x_min(negated_binary);
@@ -262,9 +274,20 @@ output.solverinput  = 0;
 if p.options.savesolveroutput
     output.solveroutput.setuptime = setuptime;
     output.solveroutput.localsolvertime = profile.local_solver_time;
+    output.solveroutput.objectiveSpectrum = profile.objectiveSpectrum;
+    output.solveroutput.objectiveCounts = profile.objectiveCounts;
     output.solveroutput.localsolver = p.solver.lower.tag;
     output.solveroutput.branchingtime = bnbsolvertime;
     output.solveroutput.solved_nodes = solved_nodes;
+    output.solveroutput.dualcompress_direct = profile.dualcompress_direct;
+    output.solveroutput.dualcompress_direct_finite = profile.dualcompress_direct_finite;
+    output.solveroutput.dualcompress_attempts = profile.dualcompress_attempts;
+    output.solveroutput.dualcompress_prunes = profile.dualcompress_prunes;
+    output.solveroutput.dualcompress_branches = profile.dualcompress_branches;
+    output.solveroutput.dualcompress_failures = profile.dualcompress_failures;
+    output.solveroutput.dualcompress_seconds = profile.dualcompress_seconds;
+    output.solveroutput.dualcompress_finite = profile.dualcompress_finite;
+    output.solveroutput.dualcompress_last_reason = profile.dualcompress_last_reason;
     output.solveroutput.lower = lower;
     output.solveroutput.upper = upper;
 else
