@@ -18,6 +18,7 @@ function output = cutsdp(p)
 % cutlimit         Maximum number of LP cuts added in every iteration
 %
 % gramcuts         Strengthen recognized binary Gram blocks with logical cuts
+% matrixseed       Seconds for optional matrix-structure primal search (default 0)
 %
 % twophase         Start by solving integer-relaxed LPs for a while
 %
@@ -160,7 +161,7 @@ p = addSDPextendable(p);
 %% START CUTTING
 % *************************************************************************
 cutsdpsolvertime = clock;
-[x_min,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper] = cutting(p);
+[x_min,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper,matrixSeedProfile] = cutting(p);
 
 % Map back in weird models with negated binary
 if ~isempty(x_min) && ~isempty(negated_binary)
@@ -180,14 +181,16 @@ if optionsIn.savesolveroutput
     output.solveroutput.solved_nodes =solved_nodes;
     output.solveroutput.lowerbound = lower;
     output.solveroutput.upperbound = upper;
+    output.solveroutput.matrixseed = matrixSeedProfile;
 else
     output.solveroutput =[];
 end
 output.solvertime   = etime(clock,bnbsolvertime);
 %% --
 
-function [x,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper] = cutting(p)
+function [x,solved_nodes,lower,feasible,D_struc,interrupted,stalling,problem,upper,matrixSeedProfile] = cutting(p)
 
+matrixSeedProfile = [];
 interrupted = 0;
 stalling = 0;
 problem = 0;
@@ -392,6 +395,25 @@ if numel(p.x0) == length(p.c) && isreal(p.x0) && all(isfinite(p.x0(:)))
                 x = seed;
                 best_x = seed;
                 upper = seedCost;
+            end
+        end
+    end
+end
+
+% Spend only the requested part of the remaining solve budget on a structured
+% primal heuristic. A failed search says nothing about feasibility or bounds.
+if isfield(p.options.cutsdp,'matrixseed') && p.options.cutsdp.matrixseed>0 && ...
+        p.options.cutsdp.maxiter>0
+    remaining = p.options.cutsdp.maxtime-etime(clock,cutsdpsolvertime);
+    if remaining>0
+        [candidate,matrixSeedProfile] = findMatrixIncumbent(p_original, ...
+            min(p.options.cutsdp.matrixseed,remaining));
+        if ~isempty(candidate) && checkfeasiblefast(p_original,candidate,tolerance)
+            candidateCost = p.f+p.c'*candidate+candidate'*p.Q*candidate;
+            if isfinite(candidateCost) && candidateCost<upper
+                x = candidate;
+                best_x = candidate;
+                upper = candidateCost;
             end
         end
     end
