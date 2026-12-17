@@ -576,6 +576,7 @@ cutsdp.nodetight = 0;
 cutsdp.activationcut = 0;
 cutsdp.sdppump = 1;
 cutsdp.maxprojections = 3;
+cutsdp.gramcuts = 1;
 cutsdp.projectionthreshold = .1;
 cutsdp.adjustsolvertol = 0;
 cutsdp.switchtosparse = 1000;

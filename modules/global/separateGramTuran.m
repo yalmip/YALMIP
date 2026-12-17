@@ -9,7 +9,11 @@ for block = 1:numel(gram)
     n = size(g.pair,1);
     d = g.diagonal;
     b = g.otherEntry;
-    if ~g.exactPattern || d <= 0 || b >= 0 || ...
+    certified = g.saturated;
+    if isfield(g,'class_certificate')
+        certified = g.class_certificate;
+    end
+    if ~certified || ~g.exactPattern || d <= 0 || b >= 0 || ...
             nnz(triu(g.pair,1)) ~= n*(n-1)/2
         continue
     end
@@ -22,10 +26,13 @@ for block = 1:numel(gram)
     % intended integer. Require a strict eigenvalue witness instead.
     margin = 1e-5*(1+abs(d)+abs(b));
     K = 2;
+    if isfield(g,'class_cap')
+        K = g.class_cap;
+    end
     while K < n && d+K*b >= -margin
         K = K+1;
     end
-    if K >= n || d+K*b >= -margin
+    if K < 2 || K >= n || d+K*b >= -margin
         continue
     end
     weight = zeros(n);

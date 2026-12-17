@@ -17,6 +17,8 @@ function output = cutsdp(p)
 %
 % cutlimit         Maximum number of LP cuts added in every iteration
 %
+% gramcuts         Strengthen recognized binary Gram blocks with logical cuts
+%
 % twophase         Start by solving integer-relaxed LPs for a while
 %
 % See also OPTIMIZE, BNB, BINVAR, INTVAR, BINARY, INTEGER
@@ -255,6 +257,7 @@ end
 
 % Some tricks and strategies are performed for certain objectives
 p = detect_special_objectives(p);
+[objectiveStep,objectiveOffset] = discreteObjectiveLattice(p);
 
 % *************************************************************************
 %% Create copy of model without the Conic part
@@ -265,6 +268,13 @@ p_lp.K.s = 0;
 p_lp.K.q = 0;
 
 p_original = p;
+gram = {};
+if ~isfield(p.options.cutsdp,'gramcuts') || p.options.cutsdp.gramcuts
+    gram = initGramCountBounds(initGramDegreeBounds(p,initGramTriangleSeparator(p,3)));
+end
+gramRounds = 0;
+[gramCuts,~] = separateGramCounts(gram,[],length(p.c));
+p_lp = addInequality(p_lp,gramCuts);
 % *************************************************************************
 %% DISPLAY HEADER
 % *************************************************************************
@@ -493,6 +503,13 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
     if (~isfield(output,'lowerbound') || isnan(output.lowerbound)) && output.problem == 0
         lower = max(lower,cost);
     end
+    if objectiveStep > 0 && isfinite(lower)
+        % Every integer-feasible objective lies in offset+step*Z. Loosen
+        % before rounding so a small bound error cannot skip a lattice point.
+        margin = max(1e-8,tolerance)*(1+abs(lower)+abs(objectiveOffset));
+        roundedBound = objectiveOffset+objectiveStep*ceil((lower-objectiveOffset-margin)/objectiveStep);
+        lower = max(lower,roundedBound);
+    end
 
     was_lp_really_feasible = checkfeasiblefast(ptemp,x,tolerance);
     integerInfeasibility = max([0;abs(x(integer_variables)-round(x(integer_variables)))]);
@@ -518,6 +535,29 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
             max(0,upper-lower)/(1e-3+abs(upper)+abs(lower)) <= p.options.cutsdp.gaptol
         problem = 0;
         break
+    end
+
+    % Strengthen a few continuous master rounds before expensive spectral
+    % separation. These inequalities depend on matrix data and model bounds.
+    if ~currentPhase && ~isempty(gram) && gramRounds < 3
+        gramRounds = gramRounds+1;
+        [triangles,~] = separateGramTriangles(gram,x,length(p.c));
+        [cliques,~] = separateGramCliques(gram,x,length(p.c),p.c);
+        [counts,~] = separateGramTuran(gram,x,length(p.c),p.c);
+        [degrees,~] = separateGramDegrees(gram,x,length(p.c));
+        [capacity,~] = separateGramCounts(gram,x,length(p.c));
+        rows = unique([triangles;cliques;counts;degrees;capacity],'rows');
+        rows = rows(~ismember(rows,gramCuts,'rows'),:);
+        if isempty(rows)
+            gramRounds = 3;
+        else
+            p_lp = addInequality(p_lp,rows);
+            gramCuts = [gramCuts;rows];
+            if p.options.cutsdp.verbose
+                fprintf(' %4.0f :  Added %d Gram inequalities\n',solved_nodes,size(rows,1));
+            end
+            continue
+        end
     end
 
     if p.options.cutsdp.sdppump && p.sdpextendable && integerPhase && integral

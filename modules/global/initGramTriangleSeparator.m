@@ -1,8 +1,10 @@
 function gram = initGramTriangleSeparator(p,minSize)
 % Recognize binary Gram blocks with a uniform two-value off-diagonal pattern.
 % Fixed off-diagonals are allowed, but triangles involving them are skipped.
-if nargin<2, minSize=25; end
 gram = {};
+if nargin < 2
+    minSize = 25;
+end
 top = startofSDPCone(p.K);
 for cone = 1:numel(p.K.s)
     n = p.K.s(cone);
@@ -77,6 +79,7 @@ for cone = 1:numel(p.K.s)
             gram{end+1} = struct('pair',pair,'equalValue',equalValue, ...
                 'saturated',equalEntry == d,'diagonal',d, ...
                 'otherEntry',otherEntry,'exactPattern',exactPattern); %#ok<AGROW>
+            gram{end} = certifyGramClasses(gram{end},equalEntry);
         end
     end
     top = top+n*n;
