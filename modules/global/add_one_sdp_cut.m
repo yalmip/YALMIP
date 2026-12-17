@@ -1,95 +1,116 @@
-function  [X,p_lp,infeasibility,asave,bsave,failure] = add_one_sdp_cut(p,p_lp,x,i,p_original)
-% Common function for CUTSDP and BNB to generate a cut at infeasible point
-newcuts = 0;
-newF = [];
-n = p.K.s(i);
-if nnz(x)/max(1,numel(x)) < .1
-    X = p.semidefinite{i}.F_struc*sparse([1;x]);
-else
-    X = p.semidefinite{i}.F_struc*[1;x];
-end
-X = reshape(X,n,n);X = (X+X')/2;
+function [X,p_lp,infeasibility,asave,bsave,failure,timedOut] = add_one_sdp_cut(p,p_lp,x,i,p_original,starttime)
+% Common spectral separator for CUTSDP and BNB. The optional clock enables
+% CUTSDP deadlines and restricts its cuts to genuinely violated directions.
+X = [];
+infeasibility = -inf;
 asave = [];
 bsave = [];
-% First check if it happens to be psd. Then we are done. Quicker
-% than computing all eigenvalues
-% This also acts as a slight safe-guard in case the sparse eigs
-% fails to prove that the smallest eigenvalue is non-negative
-%[R,indefinite] = chol(X+eye(length(X))*1e-12);
-%if indefinite
-
-% User is trying to solve by only generating no-good cuts
-permutation = [];
 failure = 0;
-if p.options.cutsdp.cutlimit == 0
-     [d,v] = eig(full(X));
-     infeasibility = min(diag(v));
+timedOut = false;
+bounded = nargin >= 6;
+if expired()
+    timedOut = true;
     return
 end
-
-% For not too large problems, we simply go with a dense
-% eigenvalue/vector computation
-if  n <= p_lp.options.cutsdp.switchtosparse
-    [d,v] = eig(full(X));
-    failure = 0;
+n = p.K.s(i);
+F = p.semidefinite{i}.F_struc;
+if nnz(x)/max(1,numel(x)) < .1
+    X = F*sparse([1;x]);
 else
-    % Try to perform a block-diagonalization of the current solution,
-    % and compute eigenvalue/vectors for each block.
-    % Sparse eigenvalues can easily fail so we catch info about this
-    [d,v,permutation,failure] = dmpermblockeig(X,p_lp.options.cutsdp.switchtosparse);
+    X = F*[1;x];
 end
-% This indicator is used by CUTSDP to judge feasibility
-if isempty(v)
-    if failure
-        infeasibility = -inf;
-    else
+X = reshape(X,n,n);
+X = (X+X')/2;
+permutation = [];
+if n <= p_lp.options.cutsdp.switchtosparse || p.options.cutsdp.cutlimit == 0
+    [V,D] = eig(full(X));
+else
+    [V,D,permutation,failure] = dmpermblockeig(X,p_lp.options.cutsdp.switchtosparse);
+end
+if isempty(D)
+    if ~failure
         infeasibility = 0;
     end
     return
 end
-infeasibility = min(diag(v));
-% However, we might be interested in cuts also for feasible case
-% when calling this to generate cuts in BNB
-if infeasibility<=1e-6
-    [ii,jj] = sort(diag(v));
-    
-    if ~isempty(permutation)
-        [~,inversepermutation] = ismember(1:length(permutation),permutation);      
-    end
-    
-    for m = jj(1:min(length(jj),p.options.cutsdp.cutlimit))'
-        if v(m,m)<=1e-5                   
-            if ~isempty(permutation)
-                dhere = d(inversepermutation,m);
-            else
-                dhere = d(:,m);
-            end
-            dd = dhere*dhere';dd = dd(:);
-            bA = dd'*p.semidefinite{i}.F_struc;
-            if nnz(bA)/max(1,numel(bA)) < .1
-                bA = sparse(bA);
-            end
-            b = bA(:,1);
-            A = -bA(:,2:end); 
-            if isempty(p_lp.F_struc) || ~any(sum(abs(p_lp.F_struc-repmat([b -A],size(p_lp.F_struc,1),1)),2)<= 1e-12)
-                newF = real([newF;[b -A]]);
-                newcuts = newcuts + 1;
-                if isempty(asave) && any(A)
-                    asave = -A(:);
-                    bsave = b;
-                end
-            end
-        end
-    end
-end
-if isempty(newF)
+infeasibility = min(diag(D));
+if expired()
+    timedOut = true;
     return
 end
-keep=find(any(newF(:,2:end),2) | newF(:,1)<0);
-newF = newF(keep,:);
-if size(newF,1)>0
-    newF(:,1) = newF(:,1) + 0*0.02*abs(p_lp.options.cutsdp.feastol);
-    p_lp.F_struc = [p_lp.F_struc(1:p_lp.K.f,:);p_lp.F_struc(1+p_lp.K.f:end,:);newF];
-    p_lp.K.l = p_lp.K.l + size(newF,1);
+if p.options.cutsdp.cutlimit == 0
+    return
+end
+[eigenvalues,order] = sort(diag(D));
+if bounded
+    order = order(eigenvalues < -abs(p.options.cutsdp.feastol));
+elseif infeasibility <= 1e-6
+    % BNB also uses near-feasible supporting planes for candidate screening.
+    order = order(eigenvalues <= 1e-5);
+else
+    return
+end
+order = order(1:min(numel(order),p.options.cutsdp.cutlimit));
+if isempty(order)
+    return
+end
+if ~isempty(permutation)
+    [~,inverse] = ismember(1:numel(permutation),permutation);
+end
+% Sparse projections only shortlist possible duplicates. Keep the original
+% coefficient-distance check: hash collisions can never discard a new cut.
+columns = (1:size(F,2))';
+weights = [sin(sqrt(2)*columns),cos(sqrt(3)*columns)];
+pool = sparse(p_lp.F_struc);
+if isempty(pool)
+    pool = sparse(0,size(F,2));
+end
+signatures = pool*weights;
+rowNorms = full(sum(abs(pool),2));
+newF = sparse(0,size(F,2));
+for index = order(:)'
+    if expired()
+        timedOut = true;
+        break
+    end
+    direction = V(:,index);
+    if ~isempty(permutation)
+        direction = direction(inverse);
+    end
+    product = direction*direction';
+    row = sparse(real(product(:)'*F));
+    signature = row*weights;
+    radius = 1e-10*(1+rowNorms+full(sum(abs(row))));
+    candidates = find(all(abs(bsxfun(@minus,signatures,signature)) <= radius,2));
+    duplicate = false;
+    for candidate = candidates(:)'
+        if full(sum(abs(pool(candidate,:)-row))) <= 1e-12
+            duplicate = true;
+            break
+        end
+        if expired()
+            timedOut = true;
+            break
+        end
+    end
+    if timedOut
+        break
+    end
+    if ~duplicate && (nnz(row(2:end)) || row(1) < 0)
+        if isempty(asave) && nnz(row(2:end))
+            asave = full(row(2:end))';
+            bsave = full(row(1));
+        end
+        newF = [newF;row]; %#ok<AGROW>
+    end
+end
+if ~isempty(newF)
+    newF = unique(newF,'rows');
+    p_lp.F_struc = [p_lp.F_struc;newF];
+    p_lp.K.l = p_lp.K.l+size(newF,1);
 end
 
+    function yes = expired
+        yes = bounded && etime(clock,starttime) >= p.options.cutsdp.maxtime;
+    end
+end

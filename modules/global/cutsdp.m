@@ -370,6 +370,22 @@ last_solution = [];
 strengthened = false;
 tolerance = -p.options.cutsdp.feastol;
 problem = 3;
+% A supplied start is useful even if the first master reaches a limit.
+% Promote it only after checking its discrete values and the complete model.
+if numel(p.x0) == length(p.c) && isreal(p.x0) && all(isfinite(p.x0(:)))
+    seed = p.x0(:);
+    if all(abs(seed(integer_variables)-round(seed(integer_variables))) <= tolerance)
+        seed(integer_variables) = round(seed(integer_variables));
+        if checkfeasiblefast(p_original,seed,tolerance)
+            seedCost = p.f+p.c'*seed+seed'*p.Q*seed;
+            if isfinite(seedCost)
+                x = seed;
+                best_x = seed;
+                upper = seedCost;
+            end
+        end
+    end
+end
 
 while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) < p.options.cutsdp.maxtime
     p_lp = nodeTight(p,p_lp);
@@ -395,6 +411,20 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
     end
     ptemp.x0 = x;
     currentPhase = integerPhase;
+    if integerPhase
+        % A previous LP point can be fractional and violate current bounds.
+        % Supply the best incumbent as an integer start when it still fits
+        % this master; keep its saved original-model value unchanged.
+        ptemp.x0 = [];
+        if ~isempty(best_x)
+            start = max(ptemp.lb,min(ptemp.ub,best_x));
+            start(integer_variables) = max(ceil(ptemp.lb(integer_variables)), ...
+                min(floor(ptemp.ub(integer_variables)),round(start(integer_variables))));
+            if checkfeasiblefast(ptemp,start,tolerance)
+                ptemp.x0 = start;
+            end
+        end
+    end
     if ~integerPhase
         ptemp = integer_relax(ptemp);
     elseif strcmpi(p.solver.lower.tag,'highsmex')
@@ -447,6 +477,9 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
         break
     end
 
+    if isfield(output,'lowerbound') && ~isnan(output.lowerbound)
+        lower = max(lower,output.lowerbound);
+    end
     hasPrimal = numel(output.Primal)==length(p.c) && all(isfinite(output.Primal(:)));
     if ~hasPrimal
         problem = output.problem;
@@ -457,9 +490,7 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
     end
     x = output.Primal(:);
     cost = p.f+p.c'*x+x'*p.Q*x;
-    if isfield(output,'lowerbound') && ~isnan(output.lowerbound)
-        lower = max(lower,output.lowerbound);
-    elseif output.problem == 0
+    if (~isfield(output,'lowerbound') || isnan(output.lowerbound)) && output.problem == 0
         lower = max(lower,cost);
     end
 
@@ -481,6 +512,14 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
         break
     end
 
+    % A validated incumbent and the master bound can close the gap before
+    % any further cone separation or projection work.
+    if ~isempty(best_x) && isfinite(lower) && ...
+            max(0,upper-lower)/(1e-3+abs(upper)+abs(lower)) <= p.options.cutsdp.gaptol
+        problem = 0;
+        break
+    end
+
     if p.options.cutsdp.sdppump && p.sdpextendable && integerPhase && integral
         [xtemp,upptemp,~,p_original] = sdpPump(p_original,x,tolerance);
         if upptemp < upper
@@ -491,10 +530,14 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
 
     infeasibility = 0;
     [p_lp,infeasibility] = add_socp_cut(p,p_lp,x,infeasibility);
-    [p_lp,infeasibility,~,eig_failure] = add_sdp_cut(p,p_lp,x,infeasibility,p_original);
+    [p_lp,infeasibility,~,eig_failure,timedOut] = add_sdp_cut(p,p_lp,x,infeasibility,p_original,cutsdpsolvertime);
     sdpInfeasibility = infeasibility;
     if eig_failure
         problem = 4;
+        break
+    end
+    if timedOut
+        problem = 3;
         break
     end
 
@@ -598,10 +641,11 @@ end
 p_lp = addInequality(p_lp,newF);
 p_lp = removeRedundant(p_lp);
 
-function [p_lp,worstinfeasibility,infeasible_sdp_cones,eig_computation_failure] = add_sdp_cut(p,p_lp,x,infeasibility_in,p_original);
+function [p_lp,worstinfeasibility,infeasible_sdp_cones,eig_computation_failure,timedOut] = add_sdp_cut(p,p_lp,x,infeasibility_in,p_original,starttime);
 
 worstinfeasibility = infeasibility_in;
 eig_computation_failure = 0;
+timedOut = false;
 infeasible_sdp_cones = zeros(1,length(p.K.s));
 if any(p.K.s)
     % Solution found by MILP solver
@@ -609,6 +653,10 @@ if any(p.K.s)
     infeasibility = -1;
     eig_computation_failure = 0;
     for i = 1:1:length(p.K.s)
+        if etime(clock,starttime) >= p.options.cutsdp.maxtime
+            timedOut = true;
+            return
+        end
         x = xsave;
         iter = 1;
         keep_projecting = 1;
@@ -617,10 +665,17 @@ if any(p.K.s)
         while iter <= p.options.cutsdp.maxprojections+1 && keep_projecting
             % Add cuts b + a'*x >= 0 (if x infeasible)            
             before = p_lp.K.l;
-            [X,p_lp,infeasibility(iter),a,b,failure] = add_one_sdp_cut(p,p_lp,x,i,p_original);
+            [X,p_lp,infeasibility(iter),a,b,failure,timedOut] = add_one_sdp_cut(p,p_lp,x,i,p_original,starttime);
+            if timedOut
+                return
+            end
             added  = p_lp.K.l-before;
             allC = [];
             for k = 1:added
+                if etime(clock,starttime) >= p.options.cutsdp.maxtime
+                    timedOut = true;
+                    return
+                end
                 row0 = p_lp.F_struc(p_lp.K.f+before+k,:);
                 % Set continuous to best possible
                 row = row0;
