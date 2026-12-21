@@ -1,4 +1,4 @@
-function [x_min,solved_nodes,lower,upper,profile,diagnostics] = bnb_branch_and_bound(p)
+function [x_min,solved_nodes,lower,upper,profile,diagnostics] = bnb_branch_and_bound(p,heuristics)
 
 % Prepare root node
 p.options.savesolveroutput = 0;
@@ -30,7 +30,6 @@ gap = inf;
 node = 1;
 stack = stackCreate;
 lowersolver = p.solver.lower.call;
-uppersolver = p.options.bnb.uppersolver;
 History.feasibility = [];
 History.lower = [];
 History.upper = [];
@@ -39,7 +38,11 @@ allFeasibleSolutions = [];
 allRelaxedSolutions = [];
 unknownErrorCount = 0;
 numericalProblemsCount= 0;
-upperSolversList = strsplit(uppersolver,',');
+if nargin < 2
+    heuristics.names = strsplit(p.options.bnb.uppersolver,',');
+    heuristics.gramBudget = zeros(size(heuristics.names));
+end
+upperSolversList = heuristics.names;
 % A small machine for heuristics on selecting
 % up- or down-node first from the stack. Without any
 % found feasible solutions, we are agnostic and alternate.
@@ -537,7 +540,15 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             if cost <= upper & ~isfield(output,'IsCompressed') & ...
                     ~(isempty(non_integer_binary) & isempty(non_integer_integer) & isempty(non_semivar_semivar))
                 for k = 1:length(upperSolversList)
-                    [upper1,x_min1,globalcuts] = feval(upperSolversList{k},p,upper,x,poriginal,output,lower,globalcuts);
+                    if heuristics.gramBudget(k) > 0
+                        if p.depth ~= 0 || output.problem ~= 0
+                            continue
+                        end
+                        budget = min(heuristics.gramBudget(k),p.options.bnb.maxtime - etime(clock,bnbsolvertime));
+                        [upper1,x_min1] = bnbGramUpper(upperSolversList{k},heuristics.gramModel,p,output.Primal,upper,lower,budget);
+                    else
+                        [upper1,x_min1,globalcuts] = feval(upperSolversList{k},p,upper,x,poriginal,output,lower,globalcuts);
+                    end
                     if ~isinf(upper1)
                         if strcmp(p.fixdir,'up')
                             NodeSelector.directionWhenFoundFeasible = NodeSelector.directionWhenFoundFeasible + 1;

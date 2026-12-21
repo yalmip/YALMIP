@@ -18,6 +18,11 @@ function output = bnb(p)
 %
 % solver           Solver for the relaxed problems (standard solver tag, see SDPSETTINGS)
 %
+% uppersolver      Comma-separated incumbent heuristics (default 'rounder').
+%                  For complete binary Gram matrices, try 'rounder,gramline'
+%                  for line distances or 'rounder,grambacktrack' for
+%                  partition rounding. Both run only at the root.
+%
 % maxiter          Maximum number of nodes explored
 %
 % maxtime          Maximum time allowed
@@ -104,6 +109,16 @@ p.oneHotLevelGroups = oneHotLevelGroups;
 p.isintegral = p.isbinary | p.isinteger;
 p.integral_variables = union(p.binary_variables,p.integer_variables);
 p.noninteger_variables = setdiff(1:length(p.c),[p.integral_variables p.semicont_variables]);
+
+% Preserve the original pair map and constraints before fixed columns
+% are eliminated. Keep this copy out of the branch-and-bound nodes.
+heuristics.names = strsplit(p.options.bnb.uppersolver,',');
+heuristics.gramBudget = zeros(size(heuristics.names));
+heuristics.gramBudget(strcmp(heuristics.names,'gramline')) = 0.1;
+heuristics.gramBudget(strcmp(heuristics.names,'grambacktrack')) = 0.2;
+if any(heuristics.gramBudget)
+    heuristics.gramModel = p;
+end
 
 % We keep track of explicit cardinality bounds for some propagations
 p.binarycardinality.up = length(p.binary_variables);
@@ -223,7 +238,7 @@ end
 % START BRANCHING
 setuptime = etime(clock,bnbsolvertime);
 bnbsolvertime = clock;
-[x_min,solved_nodes,lower,upper,profile,diagnostics] = bnb_branch_and_bound(p);
+[x_min,solved_nodes,lower,upper,profile,diagnostics] = bnb_branch_and_bound(p,heuristics);
 bnbsolvertime =  etime(clock,bnbsolvertime);
 output.solvertime = setuptime + bnbsolvertime;
 
