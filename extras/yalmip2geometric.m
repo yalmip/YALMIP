@@ -191,7 +191,7 @@ if ~(isempty(lb) | isempty(ub))
         fixed_values = lb(linear_variables(fixed_variables));
         if any(fixed_values==0)
             zeros_vars = find((lb(linear_variables)==ub(linear_variables)) & (lb(linear_variables)==0));
-            if any(A(:,zeros_vars)<0)
+            if nnz(A(:,zeros_vars)<0)
                 problem = 1;
                 return
             end
@@ -199,7 +199,7 @@ if ~(isempty(lb) | isempty(ub))
         
         for i = 1:size(A,1)
             this_gain = 1;
-            for j = 1:size(fixed_variables)
+            for j = 1:numel(fixed_variables)
                 this_gain = this_gain*fixed_values(j)^A(i,fixed_variables(j));
                 A(i,fixed_variables(j))=0;
             end

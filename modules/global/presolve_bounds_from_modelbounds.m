@@ -20,7 +20,7 @@ if ~isempty(model.F_struc)
             end
             if ~isempty(cand_rows_eq)
                 model.F_struc(cand_rows_eq,:) = [];                
-                [~,loc] = ismember(model.KCut.f,setdiff(model.KCut.f,cand_rows_eq));
+                [~,loc] = ismember(model.KCut.f,setdiff(1:model.K.f,cand_rows_eq));
                 if ~isempty(loc)
                     model.KCut.f = loc(find(loc));
                 end

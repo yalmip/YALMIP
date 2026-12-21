@@ -20,8 +20,8 @@ if any(p.K.q)
                 p.F_struc(top:top+m-1,:) = [];
                 p.K.q(j) = 0;
             end
-            top = top + p.K.q(j);
         end
+        top = top + p.K.q(j);
     end
     p = addEquality(p,newEqualities);        
     p.K.q(p.K.q == 0) = [];

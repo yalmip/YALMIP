@@ -38,8 +38,13 @@ if ~isempty(p.F_struc)
         top = startofEXPCone(p.K);
         for i = 1:p.K.e           ;
             X = vecres(top:top+2);top = top+3;
-            if X(2)==0 && X(3) < -tol
+            if any(~isfinite(X)) || X(2) < -tol || X(3) < -tol
                 return
+            elseif X(2) <= 0
+                % Closure at y=0 requires x<=0 and z>=0.
+                if X(1) > tol
+                    return
+                end
             elseif X(3) - X(2)*exp(X(1)/X(2)) < -tol
                 return
             end
@@ -52,7 +57,8 @@ if ~isempty(p.F_struc)
             X = vecres(top:top+p.K.p(i)-1);
             a = X(end);
             top = top+p.K.p(i);
-            if X(1)^a*X(2)^(1-a) - norm(X(3:end-1)) < -tol
+            if any(~isfinite(X)) || any(X(1:2)<-tol) || ...
+                    max(0,X(1))^a*max(0,X(2))^(1-a) - norm(X(3:end-1)) < -tol
                 return
             end
         end

@@ -17,8 +17,8 @@ if any(p.K.f) || any(p.K.l)
     end
     if ~isempty(zero_row_eq)
         lhs = p.F_struc(zero_row_eq,1);
-        zero_row_ok = find(abs(lhs)<p.options.bnb.feastol);
-        remove_these = zero_row_lp(zero_row_ok);
+        zero_row_ok = find(abs(lhs)<=p.options.bnb.feastol);
+        remove_these = zero_row_eq(zero_row_ok);
         p.F_struc(remove_these,:) = [];
         p.K.f = p.K.f - length(remove_these);
         zero_row_bad = find(abs(lhs)>p.options.bnb.feastol);

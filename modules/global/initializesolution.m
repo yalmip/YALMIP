@@ -5,7 +5,7 @@ if p.options.warmstart
     z = evaluate_nonlinear(p,x);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-p.options.bmibnb.eqtol) & all(residual(1+p.K.f:end)>=-p.options.bmibnb.pdtol);
-    if relaxed_feasible 
+    if relaxed_feasible && discreteFeasible(p,z)
         % upper_ = p.f+p.c'*z+z'*p.Q*z;
         upper_ = computecost(p.f,p.c,p.Q,z,p);
         if upper_ <= upper
@@ -42,7 +42,7 @@ else
             end
         end
     end
-    if relaxed_feasible
+    if relaxed_feasible && discreteFeasible(p,z)
         infs = isinf(z);
         if ~any(infs)
             % upper_ = p.f+p.c'*z+z'*p.Q*z;
@@ -92,7 +92,7 @@ else
     z = sdpextendsolution(p,z);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-p.options.bmibnb.eqtol) & all(residual(1+p.K.f:end)>=p.options.bmibnb.pdtol);   
-    if relaxed_feasible 
+    if relaxed_feasible && discreteFeasible(p,z)
         tempcost = computecost(p.f,p.c,p.Q,z,p);
         if tempcost < upper
             upper = tempcost;
@@ -103,6 +103,13 @@ else
     p.x0 = startx0;
 end
 
+
+function ok = discreteFeasible(p,z)
+% A fractional starting point may seed the relaxation but cannot bound
+% the integer optimum. Check the actual values used to compute the cost.
+binary = z(p.binary_variables);
+integer = z(p.integer_variables);
+ok = all(binary==0 | binary==1) && all(isfinite(integer) & integer==round(integer));
 
 function z = propagateAuxilliary(p,z)
 

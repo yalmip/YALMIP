@@ -24,28 +24,38 @@ if any(p.K.q)
     top = startofSOCPCone(p.K);
     for i = 1:length(p.K.q)
         zi = r(top:top + p.K.q(i)-1);top = top + p.K.q(i);
-        detailed.q = [detailed.q;zi(1)^2-zi(2:end)'*zi(2:end)];
+        detailed.q = [detailed.q;zi(1)-norm(zi(2:end))];
     end
     res = [res;detailed.q];
 end
 if any(p.K.e)
     top = startofEXPCone(p.K);
-    for i = p.K.e
+    for i = 1:p.K.e
         zi = r(top:top + 2);top = top + 3;
-        if zi(2)==0
-            detailed.e = [detailed.e;zi(3)^2];
+        if any(~isfinite(zi))
+            slack = -inf;
+        elseif zi(2)<=0
+            % At y=0 the closed cone requires x<=0 and z>=0.
+            slack = min([-zi(1);zi(2);zi(3)]);
         else
-            detailed.e = [detailed.e;zi(3)^2-zi(2)*exp(zi(1)/zi(2))];
+            slack = zi(3)-zi(2)*exp(zi(1)/zi(2));
         end
+        detailed.e = [detailed.e;slack];
     end
     res = [res;detailed.e];
 end
 if any(p.K.p)
     top = startofPOWCone(p.K);
-    for i = length(p.K.p)
+    for i = 1:length(p.K.p)
         zi = r(top:top + p.K.p(i)-1);top = top + p.K.p(i);
-        a = zi(end);        
-        detailed.p = [detailed.p;zi(1)^a*zi(2)^(1-a) - norm(zi(3:end-1))];
+        a = zi(end);
+        if any(~isfinite(zi))
+            slack = -inf;
+        else
+            radius = max(0,zi(1))^a*max(0,zi(2))^(1-a);
+            slack = min([zi(1:2);radius-norm(zi(3:end-1))]);
+        end
+        detailed.p = [detailed.p;slack];
     end
     res = [res;detailed.p];
 end
