@@ -55,6 +55,8 @@ lmiinfo{10} = 'Eigenvalue constraint';
 lmiinfo{11} = 'SOS constraint';
 lmiinfo{15} = 'Uncertainty declaration';
 lmiinfo{20} = 'Power cone constraint';
+lmiinfo{21} = 'Exponential cone constraint';
+lmiinfo{22} = 'Vectorized exponential cone constraints';
 lmiinfo{54} = 'Vectorized second order cone constraints';
 lmiinfo{58} = 'Vectorized power cone constraints';
 lmiinfo{55} = 'Complementarity constraint';
@@ -131,15 +133,19 @@ for j = 1:nlmi
             res(j,1) = min(res(j,1),-(any(F0>1) | any(F0<0)));
         case 20
             res(j,1) = F0(1)^F0(end)*F0(2)^(1-F0(end)) - norm(F0(3:end-1));
-        case 21
-            if F0(2)==0
-                if F0(1)>0
-                    res(j,1) = -inf;
-                else
-                    res(j,1) = F0(3);
-                end
+        case {21,22}
+            % Each column is one exponential cone. At zero scale the
+            % closure requires x <= 0 and z >= 0.
+            X = reshape(F0,3,[]);
+            y = X(2,:);
+            slack = X(3,:);
+            inside = y > 0;
+            slack(inside) = slack(inside) - y(inside).*exp(X(1,inside)./y(inside));
+            slack(y < 0 | (y == 0 & X(1,:) > 0)) = -inf;
+            if any(isnan(X(:)))
+                res(j,1) = NaN;
             else
-                res(j,1) = F0(3) - F0(2)*exp(F0(1)/F0(2));
+                res(j,1) = min(slack);
             end
         case 54
             res(j,1) = inf;

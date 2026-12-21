@@ -11,7 +11,7 @@ dg   = [];
 dgeq = [];
 
 % Nothing nonlinear, and no cones
-if model.linearconstraints && ~any(model.K.q) && ~any(model.K.e) && ~any(model.K.s)
+if model.linearconstraints && ~anyCones(model.K)
     xevaled = [];
     return
 end
@@ -51,13 +51,7 @@ if any(model.K.e)
     % x3-x2*exp(x1/x2)>=0
     for i = 1:model.K.e        
         X = model.F_struc(top:top+2,:)*[1;xevaled];        
-        if X(2)==0
-            % Eeew, nasty closure let's hope for the best
-            r = X(3);
-        else
-            r = X(3) - X(2)*exp(X(1)/X(2));
-        end
-        g = [g;-r];
+        g = [g;expConeViolation(X)];
         top = top + 3;          
     end
 end
@@ -115,11 +109,12 @@ elseif isempty(model.evalMap) && (model.nonlinearinequalities==0) && (model.nonl
     dg_EXP = computeEXPDeriv(model,xevaled);
     % Linear POW
     dg_POW = computePOWDeriv(model,xevaled);
-    % Linear SDP
-    dg_SDP = computeSDPDeriv(model,xevaled,1);
-    dg = [dg_SOCP;dg_EXP;dg_POW;dg_SDP];     
-    dg = dg(:,model.linearindicies);      
-    g = reorderEigenvalueG(g,model); 
+    dg = [dg_SOCP;dg_EXP;dg_POW];
+    if any(model.K.s)
+        dg_SDP = computeSDPDeriv(model,xevaled,1);
+        dg = [dg;dg_SDP(:,model.linearindicies)];
+        g = reorderEigenvalueG(g,model);
+    end
     
 elseif isempty(model.evalMap) & (model.nonlinearinequalities || model.nonlinearequalities || model.nonlinearcones) 
     % Nonlinear terms in constraints so jacobian stuff needed
@@ -242,28 +237,37 @@ if any(model.K.q)
 end
 conederiv = conederiv';
 
+function [g,gradient] = expConeViolation(x)
+% The perspective is nonsmooth at zero scale. Use an active face of
+% the closure for a finite search direction at and outside the boundary.
+if x(2) <= 0
+    [g,face] = max([x(1),-x(2),-x(3)]);
+    if nargout > 1
+        normals = diag([1 -1 -1]);
+        gradient = normals(face,:);
+    end
+else
+    ratio = x(1)/x(2);
+    e = exp(ratio);
+    g = x(2)*e-x(3);
+    if nargout > 1
+        gradient = [e e*(1-ratio) -1];
+    end
+end
+
 function conederiv = computeEXPDeriv(model,z,dzdx)
 conederiv = [];
 z = sparse(z(:));
 if any(model.K.e)
     top = startofEXPCone(model.K);
     for i = 1:model.K.e
-        c1 = model.F_struc(top,2:end);
-        c2 = model.F_struc(top+1,2:end);
-        c3 = model.F_struc(top+2,2:end);
-        x = model.F_struc(top:top+2,:)*[1;z];
-        x1 = x(1);x2 = x(2);x3 = x(3);
-        % x3 - x2exp(x1/x2) >= 0
-        % d/dx = [-exp(x1) -(exp(x1/x2)-x1/x2*exp(x1/x2)) 1]       
+        block = model.F_struc(top:top+2,:);
+        [~,gradient] = expConeViolation(block*[1;z]);
+        temp = gradient*block(:,2:end);
         if nargin == 2
-            c1=c1(model.linearindicies);
-            c2=c2(model.linearindicies);
-            c3=c3(model.linearindicies);
-            temp = c3-(c2*exp(x1/x2)+exp(x1/x2)*(c1*x2-c2*x1)/x2);
-            conederiv = [conederiv -temp'];
+            conederiv = [conederiv temp(model.linearindicies)'];
         else
-            temp = c3-(c2*exp(x1/x2)+exp(x1/x2)*(c1*x2-c2*x1)/x2);
-            conederiv = [conederiv -(temp*dzdx)'];
+            conederiv = [conederiv (temp*dzdx)'];
         end
         top = top + 3;
     end
@@ -429,9 +433,11 @@ for i = 1:length(model.K.s)
         newcuts = newcuts + 1;
     end
     if strcmpi(model.options.slayer.algorithm,'convex') || isequal(model.options.slayer.algorithm,1)
-        newSDPblock = cumsum(newSDPblock);
-    end
-    if ~isempty(sdpLayer.oldGradient{i})
+        % Each row represents a fixed number of smallest eigenvalues.
+        % Matching rows to past gradients can exchange different sums and
+        % make the constraints depend on the evaluation history.
+        newSDPblock = cumsum(newSDPblock,1);
+    elseif ~isempty(sdpLayer.oldGradient{i})
         [reordering] = matchGradientRows(newSDPblock,sdpLayer.oldGradient{i});
         newSDPblock = newSDPblock(reordering,:);
         reordering = reordering(pre_reordering);       

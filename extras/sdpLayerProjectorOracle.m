@@ -9,8 +9,7 @@ X = full((X + X')/2);
 [eigenvalues,order] = sort(real(diag(D)),'ascend');
 V = real(V(:,order));
 
-scale = max(1,max(abs(eigenvalues)));
-clusters = determineClusters(eigenvalues,clusterTolerance*scale);
+clusters = determineClusters(eigenvalues,clusterTolerance);
 
 if nargin < 6
     signedDistancePowers = [1 2 inf];
@@ -77,19 +76,17 @@ switch lower(algorithm)
 
     case 'projector-multi'
         nConstraints = min(nConstraints,length(eigenvalues));
-        g = zeros(nConstraints,1);
+        % Clustering only resolves gradient ambiguity. Preserve every
+        % constraint value, especially the minimum eigenvalue.
+        g = -eigenvalues(1:nConstraints);
         if nargout > 1
             dg = zeros(nConstraints,size(dX,2));
-        end
-        for i = 1:length(clusters)
-            members = clusters{i};
-            slots = members(members <= nConstraints);
-            if ~isempty(slots)
-                g(slots) = -mean(eigenvalues(members));
-                if nargout > 1
-                    row = -projectorGradient(V(:,members),dX);
-                    dg(slots,:) = repmat(row,length(slots),1);
-                end
+            for i = 1:length(clusters)
+                members = clusters{i};
+                slots = members(members <= nConstraints);
+                if isempty(slots), break; end
+                row = -projectorGradient(V(:,members),dX);
+                dg(slots,:) = repmat(row,length(slots),1);
             end
         end
 
@@ -98,20 +95,21 @@ switch lower(algorithm)
 end
 
 function row = projectorGradient(V,dX)
-n = size(V,1);
-row = zeros(1,size(dX,2));
-for j = 1:size(dX,2)
-    Xj = reshape(dX(:,j),n,n);
-    row(j) = trace(V'*Xj*V)/size(V,2);
+if isempty(dX)
+    row = zeros(1,0);
+    return
 end
+% The Frobenius products with all directions share one projector.
+P = (V*V')/size(V,2);
+row = P(:)'*dX;
 
 function row = weightedSpectralGradient(V,weights,dX)
-n = size(V,1);
-row = zeros(1,size(dX,2));
-for j = 1:size(dX,2)
-    Xj = reshape(dX(:,j),n,n);
-    row(j) = weights'*diag(V'*Xj*V);
+if isempty(dX)
+    row = zeros(1,0);
+    return
 end
+P = bsxfun(@times,V,weights')*V';
+row = P(:)'*dX;
 
 function powers = validateSignedDistancePowers(powers)
 powers = powers(:)';
@@ -123,7 +121,11 @@ function clusters = determineClusters(eigenvalues,tolerance)
 clusters = {1};
 current = 1;
 for i = 2:length(eigenvalues)
-    if abs(eigenvalues(i)-eigenvalues(i-1)) <= tolerance
+    % A distant large eigenvalue must not merge distinct small ones.
+    % Compare against the first member to prevent chains of near ties.
+    first = eigenvalues(clusters{current}(1));
+    scale = max([sqrt(eps),abs(first),abs(eigenvalues(i))]);
+    if abs(eigenvalues(i)-first) <= tolerance*scale
         clusters{current}(end+1) = i;
     else
         current = current + 1;
