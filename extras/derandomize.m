@@ -12,7 +12,7 @@ keep(chanceDeclarations)=0;
 randomVariables = extractRandomDefinitions(F(randomDeclarations));
 groupedChanceConstraints = groupchanceconstraints(F);
 
-Fderandomized = deriveChanceModel(groupedChanceConstraints,randomVariables)
+Fderandomized = deriveChanceModel(groupedChanceConstraints,randomVariables);
 
 Fderandomized = Fderandomized + F(find(keep));
 
@@ -76,9 +76,30 @@ for ic = 1:length(groupedChanceConstraints)
    
    j = 1;
    confidencelevel = struct(groupedChanceConstraints{ic}).clauses{1}.confidencelevel;
-   theMean    = randomVariables{j}.distribution.parameters{1};
-   covariance = randomVariables{j}.distribution.parameters{2};
-   gamma = icdf('normal',confidencelevel,0,1);
+   distribution = randomVariables{j}.distribution;
+   if isequal(distribution.name,@random)
+       % UNCERTAIN stores 'normal' as the first RANDOM argument. Its
+       % spread is a standard deviation, unlike the legacy covariance.
+       args = distribution.parameters;
+       if numel(randomVariables)~=1 || numel(wVars)~=1 || numel(args)~=3 || ...
+               ~strcmpi(args{1},'normal') || ~ismember(wVars,allVars) || nnz(Q_ww)
+           error('YALMIP:UnsupportedChanceModel', ...
+               'Expected a single scalar normal variable entering affinely.');
+       end
+       mu = args{2};
+       sigma = args{3};
+       validateattributes(mu,{'numeric'},{'real','finite','scalar'});
+       validateattributes(sigma,{'numeric'},{'real','finite','scalar','nonnegative'});
+       validateattributes(confidencelevel,{'numeric'},{'scalar','>',0,'<',1});
+       % X >= 0 has probability at least p iff E[X] >= Phi^-1(p)*std(X).
+       coefficient = c_wTbase';
+       if ~isempty(x)
+           coefficient = coefficient - AAA'*x;
+       end
+       gamma = -sqrt(2)*erfcinv(2*confidencelevel);
+       Fderandomized = [Fderandomized, replace(X,w,mu) >= gamma*sigma*abs(coefficient)];
+       continue
+   end
    
    switch randomVariables{j}.distribution.name
        case 'normal'
