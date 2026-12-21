@@ -1,7 +1,8 @@
 function Z=conv(X,Y)
 %CONV (overloaded)
 
-if isnumeric(X)
+numericFirst = isnumeric(X);
+if numericFirst
     temp = X;
     X = Y;
     Y = temp;
@@ -16,9 +17,16 @@ Z=X;
 ii = [];
 jj = [];
 ss = [];
+kernel = full(Y);
 for i = 1:length(x_lmi_variables)+1
-    x=reshape(X.basis(:,i),n,m);
-    z=conv(full(x),full(Y));
+    x = full(reshape(X.basis(:,i),n,m));
+    % Before R2026a, full convolution can depend on operand order
+    % for the orientation of equal-length row and column vectors.
+    if numericFirst
+        z = conv(kernel,x);
+    else
+        z = conv(x,kernel);
+    end
     [iiz,jjz,ssz] = find(z(:));
     ii = [ii iiz(:)'];
     jj = [jj jjz(:)'+i-1];
