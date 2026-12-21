@@ -4,7 +4,11 @@ tests = functiontests(localfunctions);
 function test1(testCase)
 
 sdpvar x
-obj = blackbox(x,@(x)(sin(10*x)+abs(sin(x))+x));
+% For continuous black boxes the relaxation needs certified bounds.
+% The summands have Lipschitz constants 10, 1 and 1, respectively.
+f = @(z)sin(10*z)+abs(sin(z))+z;
+bounds = @(L,U)f((L+U)/2)+6*(U-L)*[-1 1];
+obj = blackbox(x,f,'bounds',bounds);
 sol = optimize((-pi <= x <= pi),obj,sdpsettings('solver','bmibnb'));
 
 testCase.assertTrue(sol.problem == 0)

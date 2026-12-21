@@ -15,7 +15,7 @@ if ~all(xL==xU)
                 else
                     invfiL = real(feval(p.evalMap{i}.properties.inverse,fL,p.evalMap{i}.arg{2:end-1}));
                 end
-                if isequal(fL,p.evalMap{i}.properties.range(2))    
+                if isequal(fU,p.evalMap{i}.properties.range(2))
                     invfiU = p.evalMap{i}.properties.domain(2);
                 else
                     invfiU = real(feval(p.evalMap{i}.properties.inverse,fU,p.evalMap{i}.arg{2:end-1}));

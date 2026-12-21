@@ -12,7 +12,7 @@ switch class(varargin{1})
 
         operator = CreateBasicOperator('concave','increasing','callback');               
         operator.domain = [0 inf];  
-        operator.range = [0 700];
+        operator.range = [-inf inf];
         operator.derivative = @(x)psi(1,x);       
                 
         varargout{1} = [];

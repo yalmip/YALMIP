@@ -37,10 +37,9 @@ else
     if strcmpi(monotonicity,'increasing')
         % No generator is available, but bound follows from monotinicity
         arg = p.evalMap{i}.arg;
-        if length(arg{1}) > 1
+        if length(arg{1}) > 1 && ~strcmp(p.evalMap{i}.fcn,'blackbox')
             disp(['The ' p.evalMap{i}.fcn ' operator does not have a bound operator'])
             disp('This is required for multi-input single output operators');
-            disp('Sampling approximation does not work in this case.');
             error('Missing bound operator');
         end
         arg{1} = xL;
@@ -93,42 +92,22 @@ else
             U = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
         end
         L = min(val_left,val_right);
-    else
-        % To get some kind of bounds, we just sample the function
-        % and pick the min and max from there. This only works for
-        % simple functions with limited variation...
-        % We assume it is f(x,parameters)
-        if length(xL)>1
-            % We can only sample if it is a scalar function
-            disp([p.evalMap{i}.fcn ' is not supported in the global solver (only scalar functions support)'])
-            error([p.evalMap{i}.fcn ' is not supported in the global solver'])
+    elseif isscalar(xL) && isfinite(xL) && isfinite(xU) && ...
+            (xL==xU || (xU-xL<=100 && ...
+            ((isfield(p,'integer_variables') && ismember(arg,p.integer_variables)) || ...
+             (isfield(p,'binary_variables') && ismember(arg,p.binary_variables)))))
+        % Fixed arguments and small discrete domains can be exhausted.
+        % Samples from a continuous interval cannot bound its extrema.
+        if xL==xU
+            points = xL;
+        else
+            points = ceil(xL):floor(xU);
         end
-        if ~isinf(xL) & ~isinf(xU)
-            xtest = linspace(xL,xU,100);
-            arg = p.evalMap{i}.arg;
-            arg{1} = xtest;
-            values = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-            [minval,minpos] = min(values);
-            [maxval,maxpos] = max(values);
-            xtestmin = linspace(xtest(max([1 minpos-5])),xtest(min([100 minpos+5])),100);
-            xtestmax = linspace(xtest(max([1 maxpos-5])),xtest(min([100 maxpos+5])),100);
-            arg{1} = xtestmin;
-            values1 = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-            arg{1} = xtestmax;
-            values2 = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-            L = min([values1 values2]);
-            U = max([values1 values2]);
-            if ~isempty(p.evalMap{i}.properties.singularity)
-                included = (p.evalMap{i}.properties.singularity(1:3:end) >= xL) & (p.evalMap{i}.properties.singularity(1:3:end) <= xU);
-                if any(included)
-                    for position = find(included)
-                        leftVal =  p.evalMap{i}.properties.singularity(1 + 3*(position-1)+1);
-                        rightVal =  p.evalMap{i}.properties.singularity(1 + 3*(position-1)+2);
-                        L = min([L leftVal rightVal]);
-                        U = max([U leftVal rightVal]);
-                    end
-                end
-            end
+        args = p.evalMap{i}.arg;
+        vals = arrayfun(@(x)feval(p.evalMap{i}.fcn,x,args{2:end-1}),points);
+        if ~isempty(vals) && isreal(vals) && all(isfinite(vals))
+            L = min(vals);
+            U = max(vals);
         end
     end
 end

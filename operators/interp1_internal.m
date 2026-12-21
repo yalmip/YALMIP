@@ -62,7 +62,7 @@ switch class(varargin{1})
             else
                 Model = [min(xi) <= varargin{3} <= max(xi)];
                 operator = struct('convexity','none','monotonicity','none','definiteness','none','model','callback');
-                operator.bounds = @bounds;
+                operator.bounds = interpolationBounds(xi,yi,method);
             end
         end
         
@@ -74,34 +74,42 @@ switch class(varargin{1})
         error('SDPVAR/INTERP1_INTERNAL called with strange argument');
 end
 
-function [L,U] = bounds(xL,xU,varargin)
+function bound = interpolationBounds(x,y,method)
+% A piecewise polynomial attains its extrema at an endpoint, knot or
+% stationary point. Compute interior candidates once for all BNB nodes.
+switch lower(method)
+    case {'nearest','next','previous'}
+        bound = @(L,U,varargin)deal(min(y),max(y));
+        return
+    case {'linear','spline','pchip','makima','cubic'}
+        pp = interp1(x,y,method,'pp');
+    otherwise
+        bound = [];
+        return
+end
+points = pp.breaks;
+if pp.order > 2
+    for i = 1:pp.pieces
+        r = roots(polyder(pp.coefs(i,:)));
+        r = real(r(imag(r)==0));
+        width = pp.breaks(i+1)-pp.breaks(i);
+        points = [points pp.breaks(i)+r(r>0 & r<width)'];
+    end
+end
+values = ppval(pp,points);
+bound = @(L,U,varargin)pieceBounds(pp,points,values,L,U);
 
-xv = varargin{1};
-yv = varargin{2};
-if xL <= xv(1)
-    index1 = 1;
-else
-    index1 = find(xL > xv);index1 = max(1,max(index1));
+function [lo,hi] = pieceBounds(pp,points,values,L,U)
+L = max(L,pp.breaks(1));
+U = min(U,pp.breaks(end));
+if L>U
+    lo = inf;
+    hi = -inf;
+    return
 end
-if xU >= xv(end)
-    index2 = length(xv);
-else
-    index2 = find(xv < xU);index2 = min(length(xv),max(index2)+1);
-end
-
-if isequal(varargin{3},'linear')
-    Z = yv(index1:index2);
-    L = min(yv(index1:index2));
-    U = max(yv(index1:index2));
-else
-    N = ceil((xv(index2)-xv(index1))/(mean(diff(xv))/100));
-    z = linspace(xv(index1),xv(index2),N);
-    yz = interp1(xv,yv,z,varargin{3});
-    % To account for finite grid, we add a precision dependent margin
-    dz = (z(2)-z(1));
-    L = min(yz)-dz;
-    U = max(yz)+dz;
-end
+v = [ppval(pp,[L U]) values(points>L & points<U)];
+lo = min(v);
+hi = max(v);
 
 function isconvex = isconvexdata(xi,yi)
 spacing = diff(xi(:));
