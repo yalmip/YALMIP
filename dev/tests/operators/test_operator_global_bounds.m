@@ -74,6 +74,31 @@ for g = {cot(x),csc(x)}
     end
 end
 
+function test_cosine_cuts(testCase)
+x = sdpvar(1);
+y = cos(x);
+for interval = [0 2*pi; -2.1 4.2; -9*pi 5*pi; .2 .3; pi/2-.01 pi/2+.02]'
+    L = interval(1);
+    U = interval(2);
+    p = addEvalVariableCuts(model(y,L,U));
+    testCase.assertGreaterThan(p.K.l,0);
+    testCase.verifyEqual(p.K.f,0);
+    % Check each inequality at every stationary point of its slack,
+    % including interior extrema on intervals spanning several periods.
+    for k = 1:p.K.l
+        row = full(p.F_struc(k,:));
+        theta = asin(row(2)/row(3));
+        turns = 2*pi*(floor(L/(2*pi))-1:ceil(U/(2*pi))+1);
+        z = [theta+turns pi-theta+turns];
+        z = [L U z(z>=L & z<=U)];
+        slack = row*[ones(size(z));z;cos(z)];
+        testCase.verifyGreaterThanOrEqual(min(slack),-1e-12);
+    end
+end
+% The box alone admits (0,-1). A supporting line separates it.
+p = addEvalVariableCuts(model(y,0,2*pi));
+testCase.verifyLessThan(min(p.F_struc*[1;0;-1]),-0.1);
+
 function test_psi_range(testCase)
 x = sdpvar(1);
 p = model(psi(x),.5,1);

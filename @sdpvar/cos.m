@@ -10,6 +10,7 @@ switch class(varargin{1})
         
         operator = CreateBasicOperator('callback');
         operator.convexity = @convexity;
+        operator.convexhull = @convexhull;
         operator.bounds     = @bounds;
         operator.monotonicity  = @monotonicity;
         operator.stationary = @stationary; 
@@ -42,6 +43,35 @@ else
         L = -1;
     end
 end
+
+function [Ax,Ay,b,K] = convexhull(xL,xU)
+% Bound a*x + cos(x) on the whole interval for each cut direction.
+% Derivatives and the secant select directions only, never the bounds.
+Ax = [];
+Ay = [];
+b = [];
+K.f = 0;
+K.l = 0;
+if ~isfinite(xL) || ~isfinite(xU) || xL>=xU || ~isfinite(xU-xL)
+    return
+end
+secant = (cos(xL)-cos(xU))/(xU-xL);
+a = unique([sin(linspace(xL,xU,9)) max(-1,min(1,secant))])';
+
+% Extrema occur at the endpoints or where sin(x) = a. Within either
+% family of stationary points, successive values differ by 2*pi*a.
+% Thus only the first and last members can give an extremum.
+t = asin(a);
+phase = [t pi-t];
+first = phase + 2*pi*ceil((xL-phase)/(2*pi));
+last = phase + 2*pi*floor((xU-phase)/(2*pi));
+X = [repmat([xL xU],numel(a),1) min(xU,first) max(xL,last)];
+values = bsxfun(@times,a,X) + cos(X);
+margin = 64*eps*(1+max(abs([xL xU])));
+Ax = [a;-a];
+Ay = [ones(size(a));-ones(size(a))];
+b = [max(values,[],2);-min(values,[],2)] + margin;
+K.l = numel(b);
 
 function vexity = convexity(xL,xU)
 % Convert to sin
