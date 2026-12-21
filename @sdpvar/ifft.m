@@ -1,22 +1,26 @@
-function X=fft(x,N)
-%FFT (overloaded)
-
-if min(size(x)) > 1
-    error('FFT currently only supported for vectors');
+function X = ifft(x,N)
+%IFFT (overloaded)
+if min(size(x))>1
+    error('IFFT currently only supported for vectors');
 end
-
-% Make sure x is column vector
-x = reshape(x,[],1);
-
-% Pad?
-if nargin == 1    
+if nargin<2 || isempty(N)
     N = length(x);
-else    
-    x = [x;zeros(N-length(x),1)];
 end
+validateattributes(N,{'numeric'},{'scalar','integer','nonnegative'});
 
-% Transform
-k = 1:N;
-n = 1:N;
-e = exp(j*2*pi*(k-1)'*(n-1)/N);
-X=(1/N)*e*x;
+% Transform the coefficient columns in blocks to bound dense temporaries.
+X = x;
+width = max(1,floor(2^20/max(N,length(x))));
+blocks = cell(1,ceil(size(x.basis,2)/width));
+for i = 1:numel(blocks)
+    cols = (i-1)*width+1:min(i*width,size(x.basis,2));
+    blocks{i} = sparse(ifft(full(x.basis(:,cols)),N,1));
+end
+X.basis = [blocks{:}];
+if size(x,1)==1
+    X.dim = [1 N];
+else
+    X.dim = [N 1];
+end
+X.conicinfo = [0 0];
+X = clean(X);

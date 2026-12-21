@@ -1,79 +1,44 @@
-function Y=diff(varargin)
+function Y = diff(X,k,dim)
 %DIFF (overloaded)
-
-X = varargin{1};
-n = X.dim(1);
-m = X.dim(2);
-
-switch nargin
-    case 1
-        if n == 1
-            % Default is diff along first dimension, unless we only have
-            % one row. This happens to be the case in which the core function operates            
-            Y = differ(X);
-        else
-            % MATLAB stadnard, just diff along first dimension. Reuse core
-            % code by transposing matrix 
-            Y = differ(X')';
-        end            
-        return
-
-    case 2       
-        % Note that MATLAB diff(randn(2,4),2) will cause a diff in two
-        % different directions. 
-        if isa(varargin{2},'sdpvar')
-            error('I think you meant to use the JACOBIAN operator');
-        end
-        if n == 1
-            if varargin{2}==1 || isempty(varargin{2})
-                Y = differ(X);
-            else
-                % Recursive use
-                Y = diff(differ(X),varargin{2}-1);
-            end
-        else
-            if varargin{2}==1 || isempty(varargin{2})
-                Y = differ(X')';
-            else
-                % Recursive use
-                Y = diff(differ(X')',varargin{2}-1);
-            end           
-        end
-        
-    case 3
-        if isa(varargin{2},'sdpvar')
-            error('I think you meant to use the JACOBIAN operator');
-        end
-        if X.dim(varargin{3})-varargin{2} <=0
-            dim = X.dim;
-            dim(varargin{3}) = 0;
-            Y = zeros(dim);
-        elseif varargin{2}==1            
-            if varargin{3} == 2
-                Y = differ(X);
-            elseif varargin{3} == 1 || isempty(varargin{3})
-                Y = differ(X')';
-            end
-        elseif varargin{2} > 1
-            % Recursive call for higher-order diff
-            Y = diff(diff(X,varargin{2}-1,varargin{3}),1,varargin{3});
+if nargin<2 || isempty(k)
+    k = 1;
+elseif isa(k,'sdpvar')
+    error('I think you meant to use the JACOBIAN operator');
+end
+validateattributes(k,{'numeric'},{'scalar','integer','nonnegative'});
+if nargin<3
+    dim = 1 + (X.dim(1)==1);
+    if k>=X.dim(dim)
+        % Older MATLAB versions continue along the next dimension. Ask
+        % the installed numeric implementation which shape is expected.
+        target = diff(zeros(X.dim),k);
+        if isempty(target)
+            Y = target;
             return
         end
-    otherwise
-        error('To many input arguments.')
+        Y = diff(diff(X,X.dim(1)-1,1),k-X.dim(1)+1,2);
+        return
+    end
+else
+    validateattributes(dim,{'numeric'},{'scalar','integer','positive'});
+end
+if k==0
+    Y = X;
+    return
+elseif dim>2 || k>=X.dim(dim)
+    Y = diff(zeros(X.dim),k,dim);
+    return
 end
 
-
-function Y = differ(X)
-
-n = X.dim(1);
-m = X.dim(2);
+% Difference the appropriate axis of each coefficient matrix.
+shift = diff(speye(X.dim(dim)),k,1);
+if dim==1
+    shift = kron(speye(X.dim(2)),shift);
+else
+    shift = kron(shift,speye(X.dim(1)));
+end
 Y = X;
-shift = [-speye(m-1) spalloc(m-1,1,0)] + [spalloc(m-1,1,0) speye(m-1)];
-shift = kron(shift,speye(n));
 Y.basis = shift*X.basis;
-Y.dim(1) = n;
-Y.dim(2) = m - 1;
-% Reset info about conic terms
+Y.dim(dim) = Y.dim(dim)-k;
 Y.conicinfo = [0 0];
 Y = clean(Y);

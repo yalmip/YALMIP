@@ -12,59 +12,36 @@ switch class(varargin{1})
 
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         
-        if nargin >= 2 && isa(varargin{2},'char')
-            switch varargin{2} 
-                case 'descend'
-                    % Sort and then reverse answer
-                    if size(varargin{1},1) == 1
-                        reverse = @fliplr;
-                    else
-                        reverse = @flipud;
-                    end
-                    if nargout > 1
-                        [y,loc] = sort(varargin{1});
-                        varargout{1} = reverse(y);
-                        varargout{2} = reverse(loc);
-                    else                    
-                        s = sort(varargin{1});
-                        varargout{1} = reverse(s);
-                    end
-                    return
-                case 'ascend'
-                    if nargout > 1
-                        [y,loc] = sort(varargin{1});
-                        varargout{1} = y;
-                        varargout{2} = loc;
-                    else                        
-                        s = sort(varargin{1});
-                        varargout{1} = s;
-                    end
-                    return                
-                otherwise
-                    error('Sort direction should be ''ascend'' or ''descend''');
+        x = varargin{1};
+        dim = 1 + (size(x,1)==1);
+        direction = 'ascend';
+        if nargin>=2 && isnumeric(varargin{2})
+            dim = varargin{2};
+            validateattributes(dim,{'numeric'},{'scalar','integer','positive'});
+            if nargin==3
+                direction = varargin{3};
             end
+        elseif nargin==2
+            direction = varargin{2};
+        elseif nargin>2
+            error('Expected sort(X,dim,direction).');
         end
-        
-        if min(size(varargin{1})) > 1
-            [y,loc] = matrix_sdpvar_sort(varargin{:});
-            varargout{1} = y;
+        if nargin>3 || ~any(strcmpi(direction,{'ascend','descend'}))
+            error('Sort direction should be ''ascend'' or ''descend''');
+        end
+        if dim>2 || size(x,dim)==1
+            varargout{1} = x;
+            varargout{2} = ones(size(x));
+            return
+        elseif strcmpi(direction,'descend')
+            % Ascending order of -x preserves the input order of ties.
+            [y,loc] = sort(-x,dim);
+            varargout{1} = -y;
             varargout{2} = loc;
             return
-        end
-        
-        x = varargin{1};
-        if nargin > 1 
-            % trivial case
-            dim = varargin{2};
-            if size(x,2) == 1 && dim == 2
-                varargout{1} = x;
-                varargout{2} = ones(length(x),1);
-                return
-            elseif size(x,1) == 1 && dim == 1
-                varargout{1} = x;
-                varargout{2} = ones(1,length(x));
-                return
-            end
+        elseif min(size(x)) > 1
+            [varargout{1},varargout{2}] = matrix_sdpvar_sort(x,dim);
+            return
         end
       
         data.D = binvar(length(x),length(x),'full');

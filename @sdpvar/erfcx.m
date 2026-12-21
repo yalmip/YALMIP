@@ -8,7 +8,7 @@ switch class(varargin{1})
     case 'char'
 
         operator = CreateBasicOperator('convex','decreasing','positive','callback');        
-        operator.derivative = @(x)(2*x.*exp(x.^2).*erfc(x) + exp(x.^2).*(-exp(-x.^2)*2/sqrt(pi)));
+        operator.derivative = @derivative;
 
         varargout{1} = [];
         varargout{2} = operator;
@@ -16,4 +16,14 @@ switch class(varargin{1})
 
     otherwise
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);
+end
+
+function d = derivative(x)
+d = 2*x.*erfcx(x)-2/sqrt(pi);
+% The two terms cancel for large positive x. Differentiate the
+% asymptotic expansion there instead.
+large = x>1000;
+if any(large(:))
+    r = (1./x(large)).^2;
+    d(large) = -r.*(1-r.*(3/2-15/4*r))/sqrt(pi);
 end

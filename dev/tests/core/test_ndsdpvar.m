@@ -17,8 +17,12 @@ testCase.assertTrue(isequal(value(sum(x,3)),sum(p,3)))
 
 testCase.assertTrue(isequal(value(diff(x)),diff(p)))
 testCase.assertTrue(isequal(value(diff(x,1)),diff(p,1)))
-testCase.assertTrue(norm(sum(value(diff(x,2))-diff(p,2))) <= 1e-4)
-testCase.assertTrue(norm(sum(value(diff(x,3))-diff(p,3))) <= 1e-4)
+for order = 2:3
+    actual = value(diff(x,order));
+    expected = diff(p,order);
+    testCase.verifySize(actual,size(expected));
+    testCase.verifyEqual(actual(:),expected(:),'AbsTol',1e-4);
+end
 
 testCase.assertTrue(isequal(value(diff(x)),diff(p)))
 testCase.assertTrue(isequal(value(diff(x,1,1)),diff(p,1,1)))
