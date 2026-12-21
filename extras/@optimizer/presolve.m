@@ -1,24 +1,27 @@
 function p = presolve(p)
+% Remove inequalities that are strictly slack for every parameter value.
+% The constructor has already removed the placeholder equalities. Work
+% in the joint space of parameters and decisions, without changing costs.
 
 model = p.model;
-
-p.model.Q = p.model.Q*0;
-p.model.F_struc(1:p.dimin(1),:)=[];
-p.model.K.f = p.model.K.f-p.dimin(1);
-redundant = sparse(zeros(p.model.K.l,1));
-for i = 1:p.model.K.l
-    b = p.model.F_struc(p.model.K.f+i,1);
-    p.model.F_struc(p.model.K.f+i,1) = b+1;
-    p.model.c = p.model.F_struc(p.model.K.f+i,2:end)';
-   
-     eval(['output = ' p.model.solver.call '(p.model);']);
-     if output.problem == 0
-         if p.model.c'*output.Primal > -b
-             redundant(i) = 1
-         end
-     end
-     
-     p.model.F_struc(p.model.K.f+i,1) = b;     
+if ~model.K.l || ~isempty(model.KCut.l)
+    return
 end
-p.model.c = c;
-p.model.Q = c;
+% A box from singleton rows is a conservative relaxation even when
+% eliminating a parameter later changes the problem type. Only a strictly
+% weaker bound can be removed, so the defining rows stay in the model.
+[lb,ub] = find_lp_bounds(model.F_struc,model.K,model.lb,model.ub);
+if any(lb > ub)
+    return
+end
+rows = model.K.f + (1:model.K.l);
+A = sparse(model.F_struc(rows,2:end));
+b = model.F_struc(rows,1);
+positive = max(A,0);
+negative = min(A,0);
+slack = b + positive*lb + negative*ub;
+scale = 1 + abs(b) + positive*abs(lb) - negative*abs(ub);
+redundant = isfinite(slack) & slack > sqrt(eps)*scale;
+model.F_struc(rows(redundant),:) = [];
+model.K.l = model.K.l - nnz(redundant);
+p.model = model;

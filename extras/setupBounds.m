@@ -29,6 +29,24 @@ for i = 1:length(extstruct)
             LU = extract_bounds_from_min_operator(LU,extstruct,extendedvariables,i);
         case 'max_internal'
             LU = extract_bounds_from_max_operator(LU,extstruct,extendedvariables,i);
+        case 'sort'
+            % Bounds on the first and last order statistics apply to
+            % every input. Propagate them before expanding other uses
+            % of X, such as a separate indexed max(X).
+            X = extstruct(i).arg{1};
+            data = extstruct(i).arg{2};
+            if ~data.isthisloc && (data.i==1 || data.i==numel(X))
+                v = getvariables(extstruct(i).var);
+                B = getbase(X);
+                if ~nnz(B(:,1)) && all(sum(spones(B),2)==1) && all(nonzeros(B)==1)
+                    inputs = getvariables(X);
+                    if data.i==1
+                        LU(inputs,1) = max(LU(inputs,1),LU(v,1));
+                    else
+                        LU(inputs,2) = min(LU(inputs,2),LU(v,2));
+                    end
+                end
+            end
         otherwise
     end
 end

@@ -87,26 +87,6 @@ else
     b = [];
 end
 
-% This helps with robustness in bnb in some cases
-x0candidate = zeros(length(c),1);
-if ~isempty(lb) && ~isempty(ub)
-    bounded = find(~isinf(lb) & ~isinf(ub));
-    x0candidate(bounded) = (lb(bounded) + ub(bounded))/2;
-    bounded_below = find(~isinf(lb) & isinf(ub));
-    x0candidate(bounded_below) = lb(bounded_below) + 0.5;
-    bounded_above = find(~isinf(lb) & isinf(ub));
-    x0candidate(bounded_above) = lb(bounded_above) + 0.5;
-end
-
-if isempty(x0)
-    x0 = x0candidate(linearindicies);
-else
-    if ~isempty(lb) && ~isempty(ub)
-        x0((x0 < lb) | (x0 > ub)) = x0candidate((x0 < lb) | (x0 > ub));
-    end
-    x0 = x0(linearindicies);
-end
-
 if ~isempty(lb)
     lb = lb(linearindicies);
 end
@@ -120,17 +100,9 @@ ub_old = ub;
 [lb,ub,Aeq,beq] = remove_bounds_from_Aeqbeq(Aeq,beq,lb,ub);
 
 if any(model.variabletype == 4)
-    problematic = find(any(model.monomtable(:,linearindicies) < 0 ,1));
-    if ~isempty(problematic)
-        problematic = problematic(find(x0(problematic)==0));
-        Oneisfeas = problematic(find(ub(problematic) > 1));
-        x0(Oneisfeas) = 1;
-    end
-    
     problematic = find(any(model.monomtable(:,linearindicies)~=fix(model.monomtable(:,linearindicies)) ,1));
     lb(problematic) = max(lb(problematic),0);
 end
-x0(find(lb==ub)) = lb(find(lb==ub));
     
 if size(A,1) == 0
     A = [];
@@ -163,6 +135,30 @@ if model.presolveequalities
         lb = p.lb;
         ub = p.ub;
     end
+end
+
+% Choose the start after extracting and propagating all bounds. Keep
+% feasible supplied values, including those on a finite boundary.
+initial = zeros(numel(linearindicies),1);
+if ~isempty(lb) && ~isempty(ub)
+    both = isfinite(lb) & isfinite(ub);
+    below = isfinite(lb) & ~isfinite(ub);
+    above = ~isfinite(lb) & isfinite(ub);
+    initial(both) = lb(both)/2 + ub(both)/2;
+    initial(below) = lb(below) + 0.5;
+    initial(above) = ub(above) - 0.5;
+end
+if ~isempty(x0)
+    x0 = x0(linearindicies);
+    keep = isfinite(x0);
+    if ~isempty(lb), keep = keep & x0 >= lb; end
+    if ~isempty(ub), keep = keep & x0 <= ub; end
+    initial(keep) = x0(keep);
+end
+x0 = initial;
+if any(model.variabletype == 4)
+    inverse = any(model.monomtable(:,linearindicies)<0,1)';
+    x0(inverse & x0==0 & ub>=1) = 1;
 end
 
 model.A = A;
