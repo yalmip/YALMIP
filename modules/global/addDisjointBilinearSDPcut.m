@@ -1,7 +1,7 @@
 function p = addDisjointBilinearSDPcut(p)
 
 if any(p.K.s) && any(p.variabletype == 1)
-    top = 1+p.K.f+p.K.l+sum(p.K.q)+p.K.e+sum(p.K.p);
+    top = startofSDPCone(p.K);
     newData = [];
     newKs = [];
     for i = 1:length(p.K.s)
@@ -10,7 +10,6 @@ if any(p.K.s) && any(p.variabletype == 1)
         if ~any(p.variabletype(used))
             % This is a linear SDP F(x) >= 0            
             possible_t = setdiff(p.linears,used);
-            weCanDoIt = 1;
             for j = 1:length(possible_t)
                 t = possible_t(j);                
                 generateMonomials = t_times_x(t,used,p);
