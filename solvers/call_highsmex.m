@@ -27,16 +27,12 @@ else
     U = full(double([model.beq(:); model.b(:)]));
 end
 
-Q = [];
-if nnz(model.Q) > 0
-    Q = full(double(model.Q));
-end
-
 lb = full(double(model.lb(:)));
 ub = full(double(model.ub(:)));
 
 isMixedInteger = ~isempty(interfacedata.integer_variables) || ~isempty(interfacedata.binary_variables);
-if isMixedInteger && nnz(model.Q) > 0
+isQuadratic = nnz(model.Q) > 0;
+if isMixedInteger && isQuadratic
     problem = -4;
     infostr = yalmiperror(problem,interfacedata.solver.tag);
     if options.savesolverinput
@@ -47,7 +43,7 @@ if isMixedInteger && nnz(model.Q) > 0
         solverinput.U = U;
         solverinput.lb = lb;
         solverinput.ub = ub;
-        solverinput.Q = Q;
+        solverinput.Q = model.Q;
     else
         solverinput = [];
     end
@@ -58,6 +54,13 @@ if isMixedInteger && nnz(model.Q) > 0
     end
     output = createOutputStructure(nan(n,1),[],[],problem,infostr,solverinput,solveroutput,0);
     return
+end
+
+% Only the continuous QP call needs a dense Hessian. In particular,
+% rejecting an unsupported MIQP must not allocate an n-by-n array.
+Q = [];
+if isQuadratic
+    Q = full(double(model.Q));
 end
 
 integrality = repmat({'c'},n,1);
