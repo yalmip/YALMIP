@@ -163,8 +163,7 @@ x = sdpvar(1);
 w = sdpvar(2,1);
 C = [x+norm(w,2) <= 1];
 W = [uncertain(w),norm(w,1)<=2];
-optimize([C,W],-x,sdpsettings('verbose',1,'solver','sedumi'))
-value(x)
+sol = optimize([C,W],-x,sdpsettings('verbose',1,'solver','sedumi'));
 testCase.assertTrue((abs(value(x)--1)<=1e-1) || (sol.problem == 4))
 
 function test14(testCase)
