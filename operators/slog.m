@@ -1,19 +1,16 @@
 function varargout = slog(varargin)
-%ENTROPY
+%SLOG
 %
 % y = SLOG(x)
 %
 % Computes/declares concave shifted logarithm log(1+x)
 %
-% Implemented as evalutation based nonlinear operator. Hence, the concavity
-% of this function is exploited to perform convexity analysis and rigorous
-% modelling. Implemented in order to avoid singularities in logarithm
-% evaluation.
+% Use log1p to preserve small arguments without shifting the graph or
+% moving the pole at -1.
 
 switch class(varargin{1})
     case 'double'
-        x = varargin{1};       
-        varargout{1} = log(abs(1+x)+sqrt(eps));
+        varargout{1} = log1p(varargin{1});
         
     case 'sdpvar'         
         varargout{1} = check_for_special_cases(varargin{:});
@@ -24,8 +21,8 @@ switch class(varargin{1})
     case 'char'
              
         operator = CreateBasicOperator('concave','increasing','callback');                
-        operator.derivative = @(x) (1./(abs(1+x)+sqrt(eps)));
-        operator.inverse = @(x)(exp(x)-1);
+        operator.derivative = @(x) 1./(1+x);
+        operator.inverse = @expm1;
         operator.domain = [-1 inf];
         
         varargout{1} = [];

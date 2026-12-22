@@ -65,8 +65,7 @@ switch 2*X_is_spdvar+Y_is_spdvar
         try
             % Check for some standard stuff we want to intervene
             % a*log(a) converts to -entropy(a)
-            % a*log(b/a) converts to plog(b,a)
-            % a*exp(b/a) converts to pexp(b,a)
+            % Perspective products need sign information from the model.
             if islogorexp(Y)
                 Z = check_for_special_case(Y,X);
                 if ~isempty(Z)
@@ -854,38 +853,7 @@ if issamevariable(X,args)
     end
     return
 end
-% Check for simple perspective stuff
-if isequal(getbase(args),[0 1]) &&  isequal(getbase(X),[0 1])
-    mt = yalmip('monomtable');
-    v = mt(getvariables(args),:);
-    vb = v(find(v));
-    if v(getvariables(X))==1 && min(vb)==-1 && max(vb)==1
-        % X * k * log(X / Y) = -k*plog(X,Y) (i.e. kullback-leibler)
-        B = getbase(Y);k = B(2);
-        switch Y.extra.opname
-            case {'log','scaled log'}
-                Z = (-k)*plog([X;recover(find(v==-1))]);
-            case {'exp','scaled exp'}
-                Z = [];
-            otherwise
-        end            
-    elseif v(getvariables(X))==-1 && min(vb)==-1 && max(vb)==1
-        % X * k * log(Y / X) = k*plog(X,Y)
-        % X * k * exp(Y / X) = k*pexp(X,Y)
-        B = getbase(Y);k = B(2);
-        switch Y.extra.opname
-            case {'log','scaled log'}                                                
-                Z = k*plog([X;recover(find(v==1))]);                
-            case {'exp','scaled exp'}
-                Z = k*pexp([X;recover(find(v==1))]);
-            otherwise
-        end
-    else
-        Z = [];
-    end
-else
-    Z = [];
-end
+Z = [];
 
 
 function yes = isdiagonal(X)

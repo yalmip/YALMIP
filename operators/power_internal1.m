@@ -32,19 +32,26 @@ switch class(varargin{1})
         F=[];
         if Y>=1
             operator = CreateBasicOperator('increasing','positive','callback','range',[0 inf]);
-        elseif Y>=0
+        elseif Y>0
             operator = CreateBasicOperator('decreasing','positive','callback','range',[0 inf]);
+        elseif Y==0
+            % MATLAB defines 0^0 as one and 0^x as zero for positive x.
+            operator = CreateBasicOperator('decreasing','positive','callback');
+            operator.domain = [0 inf];
+            operator.range = [0 1];
         else
-            % Base is negative, so the power has to be an integer
+            % Alternating signs preclude a continuous exponential envelope.
             F = (integer(X));
-            operator = CreateBasicOperator('decreasing','callback');
+            operator = CreateBasicOperator('callback');
         end
 
         operator.bounds = @bounds_power;
-        operator.convexhull = @convexhull_power;
-        operator.derivative = @(x)derivative(x,Y);
-        if Y >= 0
-            operator.inverse = @(x,Y)inverse(x,Y);
+        if Y > 0
+            operator.convexhull = @convexhull_power;
+            operator.derivative = @(x) log(Y).*Y.^x;
+            if Y ~= 1
+                operator.inverse = @(y,base) log(max(0,y))./log(base);
+            end
         end
 
         varargout{1} = F;
@@ -63,23 +70,25 @@ elseif base>= 0
     L = base^xU;
     U = base^xL;
 else
-    disp('Not implemented yet. Report bug if you need this')
-    error
+    % On each parity class the magnitude is monotone. Inspect the first
+    % and last integer of each parity without enumerating the interval.
+    lo = ceil(xL);
+    hi = floor(xU);
+    if lo > hi
+        L = inf;
+        U = -inf;
+    elseif max(abs([lo hi])) >= flintmax
+        U = max(abs(base).^[lo hi]);
+        L = -U;
+    elseif lo == hi
+        L = base^lo;
+        U = L;
+    else
+        values = base.^[lo lo+1 hi-1 hi];
+        L = min(values);
+        U = max(values);
+    end
 end
-
-function x = inverse(y,base)
-if y <=0
-    x = -inf;
-else
-    x = log(y)/log(base);
-end
-
-function df = derivative(x,base)
-if length(base)~=length(x)
-    base = base*ones(size(x));
-end
-f = base.^x;
-df = log(base)*f;
 
 function [Ax, Ay, b, K] = convexhull_power(xL,xU,base)
 fL = base^xL;

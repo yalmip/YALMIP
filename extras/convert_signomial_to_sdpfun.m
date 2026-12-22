@@ -74,12 +74,10 @@ if any(model.variabletype > 3)
                 model.evalVariables = [model.evalVariables n_old_monoms+j];
                 model.isevalVariable(model.evalVariables)=1; 
                 if powers(j)==-1
-                    model.evalMap{end+1} = inverse_internal2_operator(model,sigs(j),n_old_monoms+j);    
+                    model.evalMap{end+1} = inverse_internal2_operator(model,sigs(j));
                 else
                     model.evalMap{end+1} = power_internal2_operator(model,sigs(j),powers(j));    
                 end    
-                model.evalMap{end}.properties.domain = [-inf inf];
-                model.evalMap{end}.properties.range = [-inf inf];
                 model.evalMap{end}.variableIndex = sigs(j);
                 model.evalMap{end}.argumentIndex = 1;                
                 model.evalMap{end}.computes = n_old_monoms+j;                
@@ -96,28 +94,13 @@ if any(model.variabletype > 3)
     end
     
     model = propagate_bounds_from_evaluations(model);
-    for i = 1:length(model.evalMap)
-        if isequal(model.evalMap{i}.fcn,'power_internal2')
-            if isequal(model.evalMap{i}.arg{2},-1)
-                if model.lb(model.evalMap{i}.variableIndex) > 0
-                    model.evalMap{i}.properties.convexity = 'convex';                    
-                    model.evalMap{i}.properties.monotonicity='decreasing';
-                    model.evalMap{i}.properties.inverse=@(x)1./x;
-                elseif model.ub(model.evalMap{i}.variableIndex) < 0                    
-                    model.evalMap{i}.properties.convexity = 'concave';
-                    model.evalMap{i}.properties.monotonicity='increasing';
-                    model.evalMap{i}.properties.inverse=@(x)1./x;
-                end
-            end
-        end
-    end
 end
 
 function  model = add_signomial_eval(model,monosig,variable,power)
 model.evalVariables = [model.evalVariables monosig];
 model.isevalVariable(model.evalVariables)=1;  
 if power == -1       
-    model.evalMap{end+1} = inverse_internal2_operator(model,variable,variable);    
+    model.evalMap{end+1} = inverse_internal2_operator(model,variable);
 else       
     model.evalMap{end+1} = power_internal2_operator(model,variable,power);
 end
@@ -128,99 +111,55 @@ model.monomtable(monosig,variable) = 0;
 model.monomtable(monosig,monosig) = 1;
 model.variabletype(monosig) = 0;
 
-% This should not be hidden here....
 function [L,U] = power_bound(xL,xU,power)
-if xL >= 0
-    % This is the easy case
-    % we use abs since 0 sometimes actually is -0 but still passes the test
-    % above
-    if power > 0
-        L = abs(xL)^power;
-        U = abs(xU)^power;
-    else
-        L = abs(xU)^power;
-        U = abs(xL)^power;
-    end
-else
-    if power < 0 && xU >= 0
-        % Nasty crossing around zero
-        U = inf;
-        L = -inf;
-    elseif xU < 0
-        % Even and odd negative powers have opposite monotonicity here.
-        endpoints = [xL^power xU^power];
-        L = min(endpoints);
-        U = max(endpoints);
-    else
-        disp('Not implemented yet')
-        error
-    end
+if power ~= fix(power)
+    xL = max(xL,0);
 end
+if xU < xL || (power < 0 && xL == 0 && xU == 0)
+    L = inf;
+    U = -inf;
+    return
+end
+interval = intvpower([xL xU],power);
+L = interval(1);
+U = interval(2);
 
 function [L,U] = inverse_bound(xL,xU)
-if xL >= 0
-    % This is the easy case. We use abs since 0 sometimes actually is -0
-    % but still passes the test above
-    L = abs(xU)^-1;
-    U = abs(xL)^-1;
-else
-    if xU > 0
-        % Nasty crossing around zero
-        U = inf;
-        L = -inf;
-    elseif xU == 0
-        L = -inf;
-        U = xL^-1;  
-    else
-        L = xU^-1;
-        U = xL^-1;    
-    end
-end
+[L,U] = power_bound(xL,xU,-1);
 
 function [Ax, Ay, b, K] = power_convexhull(xL,xU,power)
 if power < 0
     [Ax,Ay,b,K] = reciprocal_power_hull(xL,xU,power);
     return
 end
+% Positive fractional powers are real on the nonnegative half-line.
+Ax = [];
+Ay = [];
+b = [];
+K.f = 0;
+K.l = 0;
+xL = max(0,xL);
+if ~(xL < xU)
+    return
+end
 fL = xL^power;
 fU = xU^power;
 dfL = power*xL^(power-1);
 dfU = power*xU^(power-1);
-if xL<0 & xU>0
-    % Nasty crossing
-    Ax = [];
-    Ay = [];
-    b = [];  
-    K = []; 
-    return
-elseif fU-fL < 1e-4
-    % We're basically empty
-    Ax = [];
-    Ay = [];
-    b = [];
-    K = []; 
-    return
-end
-
-average_derivative = (fU-fL)/(xU-xL);
-xM = (average_derivative/power).^(1/(power-1));
-if xU < 0
-    xM = -xM;
+% A small variation can still matter in a scaled objective. Use an
+% interior tangent even when cancellation spoils the secant slope.
+slope = (fU-fL)/(xU-xL);
+xM = (slope/power)^(1/(power-1));
+if ~(isfinite(xM) && xL < xM && xM < xU)
+    xM = xL + (xU-xL)/2;
 end
 fM = xM^power;
 dfM = power*xM^(power-1);
 
-if (power > 1 && xL >= 0) || (power < 1 && xU <= 0)
+if power > 1
     [Ax,Ay,b,K] = convexhullConvex(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
 else
     [Ax,Ay,b,K] = convexhullConcave(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
-end
-if ~isempty(Ax)
-    if isinf(Ax(1))
-        Ay(1) = 0;
-        Ax(1) = -1;
-        B(1)  = 0;
-    end
 end
 
 function [Ax,Ay,b,K] = reciprocal_power_hull(xL,xU,power)
@@ -288,37 +227,35 @@ else
     [Ax,Ay,b,K] = convexhullConcave(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
 end
 
-function  f = inverse_internal2_operator(model,variable,in);
+function f = inverse_internal2_operator(model,variable)
 f.fcn = 'inverse_internal2';
-f.arg{1} = recover(in);
+f.arg{1} = recover(variable);
 f.arg{2} = [];
 f.properties.bounds = @inverse_bound;
 f.properties.convexhull = @inverse_convexhull;
 f.properties.derivative = @(x) -1./(x.^2);
-flb = 1/model.lb(variable);
-fub = 1/model.ub(variable);
-if model.lb(variable)>0 | model.ub(variable) < 0
+[L,U] = inverse_bound(model.lb(variable),model.ub(variable));
+f.properties.range = [L U];
+if model.lb(variable)>0 || model.ub(variable) < 0
     f.properties.monotonicity = 'decreasing';
     f.properties.inverse = @(x)(1./x);   
-    f.properties.range = [min(flb,fub) max(flb,fub)];
 end
 if model.lb(variable) >= 0
     f.properties.convexity = 'convex';
-    f.properties.range = [fub flb];    
 elseif model.ub(variable) <= 0
     f.properties.convexity = 'concave';
-    f.properties.range = [fub  flb];    
 end
 f.properties = assertOperatorProperties(f.properties);
 
 function f = power_internal2_operator(model,variable,power);
+power = full(power);
 f.fcn = 'power_internal2';
 f.arg{1} = recover(variable);
 f.arg{2} = power;
 f.arg{3} = [];
 f.properties.bounds = @power_bound;
 f.properties.convexhull = @power_convexhull;
-f.properties.derivative = eval(['@(x) ' num2str(power) '*x.^(' num2str(power) '-1);']);
+f.properties.derivative = @(x) power.*x.^(power-1);
 if even(power)
     f.properties.range = [0 inf];
 end

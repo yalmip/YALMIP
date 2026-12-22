@@ -162,7 +162,7 @@ p = completeInitial(p);
 % *************************************************************************
 % Some preprocessing to put the model in a better format
 % *************************************************************************
-p = convert_perspective_log(p);
+p.kept = 1:length(p.c);
 n_in = length(p.c);
 
 % *************************************************************************
@@ -204,6 +204,24 @@ p = detect_quadratic_disjoints_generalized(p);
 p = detect_hiddendelayedconvex_sdp(p);
 p = presolve_bounds_from_domains(p);
 p = presolve_bounds_from_modelbounds(p,1);
+% An empty intersection with an operator domain must be detected before
+% evaluating powers or accepting a trivial point as an incumbent.
+inverted = p.lb > p.ub;
+if any(inverted)
+    L = p.lb(inverted);
+    U = p.ub(inverted);
+    scale = max(1,max(abs(L),abs(U)));
+    if any(~isfinite(scale) | L-U > 8*eps(scale))
+        timing.total = toc(timing.total);
+        history = struct('lower',inf,'upper',inf,'solutions',[]);
+        output = bmibnbOutput(p,n_in,nan(n_in,1),1,0,inf,history,timing,p.counter);
+        return
+    end
+    % Reopen a roundoff-sized inversion and retain the operator domain.
+    p.lb(inverted) = U;
+    p.ub(inverted) = L;
+    p = presolve_bounds_from_domains(p);
+end
 p = presolve_boundargument_periodic(p);
 
 % *************************************************************************
@@ -504,8 +522,6 @@ for i = 1:size(p.complementary,1)
     end
 end
 
-lb = p.lb;
-ub = p.ub;
 if p.feasible
         
     % *******************************
@@ -595,7 +611,9 @@ if p.options.bmibnb.verbose
 end
 
 x_min = dediagonalize(p,x_min);
+output = bmibnbOutput(p,n_in,x_min,problem,solved_nodes,lower,History,timing,counter);
 
+function output = bmibnbOutput(p,n_in,x_min,problem,solved_nodes,lower,History,timing,counter)
 output = createOutputStructure(problem);
 output.solved_nodes = solved_nodes;
 output.Primal        = zeros(length(p.kept),1);
@@ -609,8 +627,8 @@ output.solveroutput.counter = counter;
 output.solveroutput.timing = timing;
 output.solveroutput.lower = lower;
 output.solveroutput.history = History;
-output.extra.propagatedlb = lb;
-output.extra.propagatedub = ub;
+output.extra.propagatedlb = p.lb;
+output.extra.propagatedub = p.ub;
 
 
 function p = presolveloop(p,upper)

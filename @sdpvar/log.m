@@ -13,7 +13,7 @@ switch class(varargin{1})
     case 'char'
                     
         operator = CreateBasicOperator('concave','increasing','callback');                             
-        operator.derivative = @(x)(1./(abs(x)+eps));
+        operator.derivative = @(x)1./x;
         operator.inverse = @(x)(exp(x));
         operator.domain = [0 inf];
         operator.singularity = [0 -inf -inf] ;

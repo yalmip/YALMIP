@@ -3,6 +3,11 @@ function varargout = deadhub(varargin)
 switch class(varargin{1})
 
     case 'sdpvar'
+        if nargin ~= 2 || ~isnumeric(varargin{2}) || ~isscalar(varargin{2}) || ...
+                ~isreal(varargin{2}) || ~isfinite(varargin{2}) || varargin{2}<0
+            error('YALMIP:deadhub:InvalidLambda','Expected a finite nonnegative scalar lambda.');
+        end
+        varargin{2} = double(varargin{2});
         varargout{1} = InstantiateElementWise(mfilename,varargin{:});
 
     case 'char'
@@ -21,6 +26,11 @@ end
 
 function [L,U] = bounds(xL,xU,lambda)
 
+if lambda == 0
+    L = 0;
+    U = 0;
+    return
+end
 fL = deadhub(xL,lambda);
 fU = deadhub(xU,lambda);
 U = max(fL,fU);
@@ -35,12 +45,12 @@ K.l = 0;
 K.f = 0;
 fL = deadhub(xL,lambda);
 fU = deadhub(xU,lambda);
-if xL>=-lambda & xU<=lambda
+if lambda == 0 || (xL>=-lambda && xU<=lambda)
      Ax = 0;Ay = 1;b = 0;K.f = 1;
-elseif xU < -3*lambda
-    Ax = 1;Ay = 1;b = 2*lambda^2;K.f = 1;
-elseif xL > 3*lambda
-    Ax = -1;Ay = 1;b = 2*lambda^2;K.f = 1;
+elseif xU <= -3*lambda
+    Ax = lambda;Ay = 1;b = -2*lambda^2;K.f = 1;
+elseif xL >= 3*lambda
+    Ax = -lambda;Ay = 1;b = -2*lambda^2;K.f = 1;
 else
     dfL = derivative(xL,lambda);
     dfU = derivative(xU,lambda);
@@ -48,14 +58,4 @@ else
 end
 
 function df=derivative(x,lambda)
-ax = abs(x);
-if ax<lambda
-    df=0;
-elseif ax>3*lambda
-    df = lambda;
-elseif ax<=3*lambda
-    df = 0.25*(2*ax-6*lambda)+lambda;
-end
-if x<0
-    df=-df;
-end
+df = sign(x)*min(lambda,max(0,(abs(x)-lambda)/2));

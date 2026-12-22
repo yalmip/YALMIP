@@ -4,6 +4,9 @@ function varargout = pexp(varargin)
 % y = PEXP(x)
 %
 % Defines perspective exp, x(1)*exp(x(2)/x(1)) on x(1)>0
+% The closed extension at x(1)=0 is zero for x(2)<=0 and +Inf otherwise.
+% Use PEXP explicitly to include this boundary. A raw ratio must have
+% a strictly positive scale for automatic conversion.
 % 
 % Alternatively
 %
@@ -28,7 +31,22 @@ switch class(varargin{1})
         end
         x = varargin{1};
         
-        varargout{1} = x(1)*exp(x(2)/x(1));
+        if x(1)==0
+            if x(2)<=0
+                varargout{1} = 0;
+            else
+                varargout{1} = inf;
+            end
+        else
+            z = x(2)/x(1);
+            if x(1)>0 && (z>log(realmax) || z<log(realmin))
+                % The scaled result can be representable even if exp(z)
+                % overflows or underflows.
+                varargout{1} = exp(log(x(1))+z);
+            else
+                varargout{1} = x(1)*exp(z);
+            end
+        end
 
 
     case 'sdpvar'
@@ -75,15 +93,24 @@ L = pexp([xmin;xL(2)]);
 U = max([pexp(x1) pexp(x2) pexp(x3) pexp(x4)]);
 
 function dp = derivative(x)
-z = x(2)/x(1);
-dp = [exp(z)-z*exp(z);exp(z)];
+if x(1)==0 && x(2)<=0
+    % Both 0 and x(1)+x(2) support the perspective at the origin.
+    dp = zeros(2,1);
+    if x(2)==0
+        dp = [1;1];
+    end
+else
+    z = x(2)/x(1);
+    dp = [(1-z)*exp(z);exp(z)];
+end
 
 function [Ax,Ay,b,K] = convexhull(xL,xU)
+xL(1) = max(xL(1),0);
 x1 = [xL(1);xL(2)];
 x2 = [xU(1);xL(2)];
 x3 = [xL(1);xU(2)];
 x4 = [xU(1);xU(2)];
-x5 = (xL+xU)/2;
+x5 = xL(:)/2+xU(:)/2;
 f1 = pexp(x1);
 f2 = pexp(x2);
 f3 = pexp(x3);

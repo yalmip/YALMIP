@@ -11,6 +11,13 @@ for i = 1:length(model.evaluation_scheme)
         for k = 1:length(scalars)
             fun_i = find(fun{k});
             if length(fun_i) > 1
+                if strcmp(scalars{k},'power_internal2')
+                    % A batched callback shares its exponent and derivative.
+                    entries = model.evalMap(model.evaluation_scheme{i}.variables(fun_i));
+                    if ~all(cellfun(@(f) isequal(f.arg{2},entries{1}.arg{2}),entries))
+                        continue
+                    end
+                end
                 all_outputs = [];
                 all_inputs  = [];
                 for j = fun_i

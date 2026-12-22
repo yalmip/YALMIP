@@ -64,47 +64,45 @@ L = logsumexp(xL);
 U = logsumexp(xU);
 
 function [Ax, Ay, b, K] = convexhull(xL,xU)
-% Ax*x + Ay*y < b
-% Use lower cut from center point
-c = (xL + xU)/2;
-df = derivative(c);
-Ax = df';
+xL = xL(:);
+xU = xU(:);
+n = length(xL);
+c = xL/2+xU/2;
+% The supporting plane at c has softmax weights. Its offset is the
+% negative entropy, independent of the common shift of the inputs.
+p = derivative(c);
+Ax = p';
 Ay = -1;
-b = -(logsumexp(c)-df'*c);
+b = sum(p(p>0).*log(p(p>0)));
 
-% Add simple Fourier-Motzkins projections of disaggregated model
-% log(sum(q)) upper bounded by y <= k*sum(q)+c, 
-%                              q =(exp x)), 
-%                              qi <= alpha*xi + gammai,
-%  (y-c)/k <= sum(q), replace sum with sum of upper bounds
-qL = sum(exp(xL));
-qU = sum(exp(xU));
-q = sum(exp(xL + linspace(0,1,3).*(xU-xL)),1);
-% Pick one point in the middle. However, middle is not good as it adds
-% nothing if xU is large. Without much though, pick point where gradient is
-% average of gradient at xL and XU
-qM = 2*(qU.*qL)./(qU + qL);
-cL = log(qL) - (1/qL)*qL;
-kL = (1/qL);
-cU = log(qU) - (1/qU)*qU;
-kU = (1/qU);
-cM = log(qM) - (1/qM)*qM;
-kM = (1/qM);
-c = log(q) - (1./q).*q;
-k = 1./q;
+% Shift before exponentiating. Secants overestimate each exponential,
+% and the tangents to log at q overestimate the log of their sum.
+shift = max(xU);
+width = xU-xL;
+if isfinite(shift) && all(isfinite(width))
+    free = width>0;
+    alpha = zeros(n,1);
+    alpha(free) = -exp(xU(free)-shift).*expm1(-width(free))./width(free);
+    q = sum(exp([xL c xU]-shift),1);
+    q = q(q>=realmin)';
+    % Use both endpoints to cover rounding of the secant slopes.
+    gamma = max(exp(xL-shift)-alpha.*xL,exp(xU-shift)-alpha.*xU);
+    Ax = [Ax;-bsxfun(@rdivide,alpha',q)];
+    Ay = [Ay;ones(length(q),1)];
+    b = [b;shift+log(q)-1+sum(gamma)./q];
+end
 
-gamma = exp(xL) - (xL./(xU-xL)).*(exp(xU)-exp(xL));
-alpha = (exp(xU)-exp(xL))./(xU-xL);
-
-Ax = [Ax;-(k.*alpha)'];
-Ay = [Ay;ones(length(q),1)];
-b = [b;(c+k*sum(gamma))'];
-
-% Add a cut based on sum(x) <= prod x when x >= n^(1/(n-1))
-n=length(xL);
-shift = -min(xL)+log(n^(1/(n-1)));
-Ay = [Ay;1];
+% logsumexp(x) <= max(x)+log(n) <= sum(x)-(n-1)*min(xL)+log(n).
 Ax = [Ax;-ones(1,n)];
-b = [b;log(exp(-shift)) + n*(shift)];
+Ay = [Ay;1];
+b = [b;log(n)-(n-1)*min(xL)];
+if all(isfinite([xL;xU]))
+    % Include rounding of the shifted offsets at the input scale.
+    b = b+8*eps(max(abs([xL;xU])));
+end
+keep = all(isfinite([Ax b]),2);
+Ax = Ax(keep,:);
+Ay = Ay(keep);
+b = b(keep);
 K.f = 0;
 K.l = length(b);

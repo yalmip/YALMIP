@@ -76,7 +76,9 @@ else
 end
 
 function inflections = inflection(xL,xU)
-if isinf(xL) || isinf(xU)
+% Wide intervals have no single curvature. Leave splitting to bisection
+% instead of enumerating all periods of a loosely bounded argument.
+if ~isfinite(xL) || ~isfinite(xU) || xU-xL > 32*pi
     inflections = [];
     return
 end
@@ -95,7 +97,7 @@ else
     inflections = reshape([xS;dir],1,[]);
 end
 function [xS,fS] = stationary(xL,xU)
-if isinf(xL) || isinf(xU)
+if ~isfinite(xL) || ~isfinite(xU) || xU-xL > 32*pi
     xS = [];
     fS = [];
     return

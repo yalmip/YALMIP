@@ -8,21 +8,7 @@ function varargout = slogfrac(varargin)
 switch class(varargin{1})
     case 'double'
         x = varargin{1};        
-        % Safe version with defined negative values (helps fmincon when
-        % outside feasible region)  
-        if all(x==0)
-            varargout{1} = log(2);% ?definition...
-        elseif x(1)==0
-            varargout{1} = log(1);
-        else
-            aux = 1 + (x(1)./(x(2)+sqrt(eps)));
-            if aux <= 0
-                varargout{1} = -15;
-            else
-                varargout{1} = log(1 + (x(1)./(x(2)+sqrt(eps))));
-            end
-            
-        end
+        varargout{1} = log1p(x(1)/x(2));
      
     case 'sdpvar'
         if min(size(varargin{1}))>1
@@ -37,7 +23,7 @@ switch class(varargin{1})
         operator.range = [-inf inf];
         operator.domain = [-inf inf];
         operator.bounds = @bounds;        
-        operator.derivative = @(x) ([1./(x(1)+x(2)+sqrt(eps));1./(x(1)+x(2)+sqrt(eps))-(x(2)+sqrt(eps)).^-1]);
+        operator.derivative = @(x) [1/(x(1)+x(2)); -(x(1)/(x(1)+x(2)))/x(2)];
         
         varargout{1} = [];
         varargout{2} = operator;
@@ -50,8 +36,7 @@ end
 function [L,U] = bounds(xL,xU)
 
 % A denominator interval containing a pole has no finite corner bound.
-% Include the small shift used by the numerical callback as well.
-if xL(2) <= 0 && xU(2) >= -sqrt(eps)
+if xL(2) <= 0 && xU(2) >= 0
     L = -inf;
     U = inf;
     return
@@ -65,12 +50,12 @@ fU = max(z);
 if fL <= -1
     L = -inf;
 else
-    L = log(1 + fL);
+    L = log1p(fL);
 end
 if fU <= -1
     U = -inf;
 else
-    U = log(1 + fU);
+    U = log1p(fU);
 end
 
 

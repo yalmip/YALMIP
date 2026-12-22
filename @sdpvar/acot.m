@@ -36,7 +36,7 @@ else
 end
 
 function mono = monotonicity(xL,xU)
-if xL >= 0 || xU <= 0
+if xL >= 0 || xU < 0
     mono = 'decreasing';
 else
     mono = 'none';

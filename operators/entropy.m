@@ -54,56 +54,50 @@ function df = derivative(x)
 x(x<=0)=eps;
 df = (-1-log(x));
 
+function y = terms(x)
+y = -x.*log(x);
+y(x==0) = 0;
+
 function [L, U] = bounds(xL,xU)
-
-t = find(xL==0);
-u = find(xL<0);
-xL(t)=1;
-LU = [-xL.*log(xL) -xU.*log(xU)];
-LU(t,1)=0;
-xL(t) = 0;
-L = min(LU,[],2);
-U = max(LU,[],2);
-U((xL < exp(-1)) & (xU > exp(-1))) = exp(-1);
-L = sum(L);
-U = sum(U);
-
+xL = max(xL(:),0);
+xU = max(xU(:),0);
+L = sum(min(terms(xL),terms(xU)));
+U = sum(terms(max(xL,min(xU,exp(-1)))));
 
 function [Ax, Ay, b, K] = convexhull(xL,xU)
-
-if length(xL)==1
-    xM = (xU+xL)/2;
-    f1 = entropy(xL);
-    f2 = entropy(xM);
-    f3 = entropy(xU);        
-    df1 = derivative(xL);
-    df2 = derivative(xM);
-    df3 = derivative(xU);
-    [Ax,Ay,b,K] = convexhullConcave(xL,xM,xU,f1,f2,f3,df1,df2,df3);
-
-elseif length(xL)==2
-    x1 = [xL(1);xL(2)];
-    x2 = [xU(1);xL(2)];
-    x3 = [xL(1);xU(2)];
-    x4 = [xU(1);xU(2)];
-    x5 = (xL+xU)/2;
-    
-    f1 = entropy(x1);
-    f2 = entropy(x2);
-    f3 = entropy(x3);
-    f4 = entropy(x4);
-    f5 = entropy(x5);
-    
-    df1 = derivative(x1);
-    df2 = derivative(x2);
-    df3 = derivative(x3);
-    df4 = derivative(x4);
-    df5 = derivative(x5);
-    
-    [Ax,Ay,b,K] = convexhullConcave2D(x1,f1,df1,x2,f2,df2,x3,f3,df3,x4,f4,df4,x5,f5,df5);
-else
-    Ax = [];
-    Ay = [];
-    b = [];
-    K = [];
+xL = max(xL(:),0);
+xU = max(xU(:),0);
+% For every positive t the tangent -x*log(x) <= t-(1+log(t))*x
+% is valid even at x=0. Move the entire tangent off zero.
+points = [xL xL/2+xU/2 xU];
+if length(xL)==2
+    points = [points [xU(1);xL(2)] [xL(1);xU(2)]];
 end
+points = max(points,eps);
+Ax = 1+log(points');
+Ay = ones(size(Ax,1),1);
+b = sum(points,1)';
+
+% Sum the chords of the separable terms, including fixed coordinates.
+if all(isfinite(xU))
+    width = xU-xL;
+    free = width>0;
+    fL = terms(xL);
+    fU = terms(xU);
+    slope = zeros(size(xL));
+    slope(free) = (fU(free)-fL(free))./width(free);
+    Ax = [Ax;slope'];
+    Ay = [Ay;-1];
+    b = [b;sum(max(slope.*xL-fL,slope.*xU-fU))];
+    % Account for cancellation of large terms in the affine rows.
+    scale = sum(max(abs(fL),abs(fU)));
+    if isfinite(scale)
+        b = b+8*eps(scale);
+    end
+end
+keep = all(isfinite([Ax b]),2);
+Ax = Ax(keep,:);
+Ay = Ay(keep);
+b = b(keep);
+K.f = 0;
+K.l = length(b);

@@ -1,19 +1,24 @@
 function [Ax,Ay,b,K] = createConvexHullMethodConvex(xL,xU,f,df,dummy)
-% dummy is operator struct sent by blackbox
-xM = (xL+xU)/2;
-fL = real(f(xL));
-fM = real(f(xM));
-fU = real(f(xU));
-dfL = real(df(xL));
-dfM = real(df(xM));
-dfU = real(df(xU));
-x1 = xL;x2 = xU;
-goal_derivative = (fU-fL)/(xU-xL);
+% Find an interior support approximately parallel to the chord.
+fL = f(xL);
+fU = f(xU);
+dfL = df(xL);
+dfU = df(xU);
+x1 = xL;
+x2 = xU;
+xM = x1/2+x2/2;
+dfM = df(xM);
+target = (fU-fL)/(xU-xL);
 for i = 1:4
-    if dfM>goal_derivative
-        x2 = xM;xM = (x1+x2)/2;fM = real(f(xM));dfM = real(df(xM));
-    else
-        x1 = xM;xM = (x1+x2)/2;fM = real(f(xM));dfM = real(df(xM));
+    if ~isreal(dfM) || ~isreal(target) || ~isfinite(target)
+        break
     end
+    if dfM>target
+        x2 = xM;
+    else
+        x1 = xM;
+    end
+    xM = x1/2+x2/2;
+    dfM = df(xM);
 end
-[Ax,Ay,b,K] = convexhullConvex(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
+[Ax,Ay,b,K] = convexhullConvex(xL,xM,xU,fL,f(xM),fU,dfL,dfM,dfU);

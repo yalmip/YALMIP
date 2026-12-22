@@ -1,69 +1,71 @@
-function pcut = addBilinearVariableCuts(p)
+function p = addBilinearVariableCuts(p)
 
 if isempty(p.bilinears)
-    pcut = p;
-else
-    pcut = emptyNumericalModel;
-    
-    z = p.bilinears(:,1);
-    x = p.bilinears(:,2);
-    y = p.bilinears(:,3);
-    
-    nn = length(p.c);
-    
-    still_uncertain = find((abs(p.lb(x)-p.ub(x))>1e-8) | (abs(p.lb(y)-p.ub(y))>1e-8));
-    if ~isempty(still_uncertain)
-        
-        x_lb = p.lb(x);
-        x_ub = p.ub(x);
-        y_lb = p.lb(y);
-        y_ub = p.ub(y);
-        m = length(x);
-        one = ones(m,1);
-        general_vals =[x_lb.*y_lb one -y_lb -x_lb,x_ub.*y_ub one -y_ub -x_ub,-x_ub.*y_lb -one y_lb x_ub,-x_lb.*y_ub -one y_ub x_lb]';
-        general_cols = [one z+1 x+1 y+1 one z+1  x+1 y+1 one z+1 x+1 y+1 one z+1 x+1 y+1]';
-        general_row = [1;1;1;1;2;2;2;2;3;3;3;3;4;4;4;4];
-        
-        quadratic_row = [1;1;1;2;2 ;2;3; 3; 3;4;4;4;5;5;5;6;6;6];
-        quadratic_cols =  [one  z+1 x+1 ,one z+1 x+1 ,one  z+1 x+1, one z+1 x+1 ,one z+1 x+1, one z+1 x+1]';
-        x1 = (3*x_ub+x_lb)/4;
-        x2 = (x_ub+3*x_lb)/4;
-        x3 = (x_ub+x_lb)/2;
-        quadratic_vals = [-x_ub.*x_lb -one x_lb+x_ub x_lb.*y_lb one -y_lb-x_lb x_ub.*y_ub one -y_ub-x_ub  x1.*x1 one -x1-x1 x2.*x2 one -x2-x2 x3.*x3 one -x3-x3]';
-        m = 1+length(p.c);
-        rows = [];
-        cols = [];
-        vals = [];
-        nrow = 0;
-        
-        for i =still_uncertain(:)'
-            x = p.bilinears(i,2);
-            y = p.bilinears(i,3);
-            if x~=y
-                rows = [rows;general_row+nrow];
-                vals = [vals;general_vals(:,i)];
-                cols = [cols;general_cols(:,i)];
-                nrow = nrow + 4;
-            else
-                col = quadratic_cols(:,i);
-                val = quadratic_vals(:,i);
-                
-                rows = [rows;quadratic_row+nrow];
-                vals = [vals;val];
-                cols = [cols;col];
-                nrow = nrow + max(quadratic_row);
-            end
-        end
-        
-        F_temp = sparse(rows,cols,vals,nrow,m);
-        keep = find(~isinf(F_temp(:,1)) & ~isnan(F_temp(:,1)));
-        F_temp = F_temp(keep,:);
-        pcut.F_struc = [F_temp;pcut.F_struc];
-        pcut.K.l = pcut.K.l+size(F_temp,1);
-    end
-    
-    pcut = mergeNumericalModels(p,pcut);
+    return
+end
+z = p.bilinears(:,1);
+x = p.bilinears(:,2);
+y = p.bilinears(:,3);
+n = 1+length(p.c);
+cuts = emptyNumericalModel;
+
+% A narrow interval in one set of units can still give a large product.
+% Substitute exactly fixed factors, even if the other factor is unbounded.
+fixedX = p.lb(x)==p.ub(x) & isfinite(p.lb(x));
+fixedY = p.lb(y)==p.ub(y) & isfinite(p.lb(y));
+fixed = fixedX | fixedY;
+if any(fixed)
+    a = p.lb(x);
+    v = y;
+    a(fixedY) = p.lb(y(fixedY));
+    v(fixedY) = x(fixedY);
+    m = nnz(fixed);
+    cuts.F_struc = sparse([1:m 1:m],[1+z(fixed);1+v(fixed)], ...
+        [ones(m,1);-a(fixed)],m,n);
+    cuts.K.f = m;
 end
 
-
-
+% Assemble the four McCormick rows per product and six rows per square.
+x = x(~fixed);
+y = y(~fixed);
+z = z(~fixed);
+square = x==y;
+count = 4+2*square;
+offset = cumsum(count)-count;
+rows = [];
+cols = [];
+vals = [];
+if any(~square)
+    i = ~square;
+    xl = p.lb(x(i)); xu = p.ub(x(i));
+    yl = p.lb(y(i)); yu = p.ub(y(i));
+    one = ones(nnz(i),1);
+    row = [1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4]';
+    rows = bsxfun(@plus,row,offset(i)');
+    cols = repmat([one z(i)+1 x(i)+1 y(i)+1]',4,1);
+    vals = [xl.*yl one -yl -xl, xu.*yu one -yu -xu, ...
+        -xu.*yl -one yl xu, -xl.*yu -one yu xl]';
+end
+if any(square)
+    i = square;
+    L = p.lb(x(i)); U = p.ub(x(i));
+    one = ones(nnz(i),1);
+    M = L/2+U/2;
+    A = U/2+M/2;
+    B = L/2+M/2;
+    row = [1 1 1 2 2 2 3 3 3 4 4 4 5 5 5 6 6 6]';
+    r = bsxfun(@plus,row,offset(i)');
+    c = repmat([one z(i)+1 x(i)+1]',6,1);
+    v = [-U.*L -one L+U, L.*L one -2*L, U.*U one -2*U, ...
+        A.*A one -2*A, B.*B one -2*B, M.*M one -2*M]';
+    rows = [rows(:);r(:)];
+    cols = [cols(:);c(:)];
+    vals = [vals(:);v(:)];
+end
+if ~isempty(rows)
+    F = sparse(rows,cols,vals,sum(count),n);
+    F = F(~any(isinf(F) | isnan(F),2),:);
+    cuts.F_struc = [cuts.F_struc;F];
+    cuts.K.l = size(F,1);
+end
+p = mergeNumericalModels(p,cuts);

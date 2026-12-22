@@ -156,28 +156,51 @@ Ax = [];
 Ay = [];
 b = [];
 K = [];
-if ~isfinite(L) || ~isfinite(U) || U<=L
+if ~isfinite(L) || ~isfinite(U) || U<=L || ~isfinite(U-L)
     return
 end
 left = direction*f(L);
 right = direction*f(U);
+if ~isreal([left right]) || ~all(isfinite([left right]))
+    return
+end
 Ax = (left-right)/(U-L);
 Ay = direction;
-b = left+Ax*L;
-delta = sqrt(eps)*(U-L);
+scale = max(abs([left right]));
+b = max(left+Ax*L,right+Ax*U) + 16*eps(max([scale abs(Ax*L) abs(Ax*U)]));
+
+% Enlarge the short chord if a large offset would swamp the change in f.
+% For the left chord we extrapolate right, so round its slope down.
+% For the right chord we extrapolate left and round the slope up.
+variation = abs(right-left);
+if variation == 0
+    % A symmetric function can still vary substantially inside the box.
+    limits = bounds(L,U);
+    if numel(limits)==2 && all(isfinite(limits))
+        variation = abs(limits(2)-limits(1));
+    end
+end
+step = sqrt(16*eps(scale)/max(variation,realmin));
+delta = min(0.25,max(sqrt(eps),step))*(U-L);
 for interval = [L L+delta;U-delta U]'
     a = interval(1);
     c = interval(2);
     if c<=a, continue; end
     fa = direction*f(a);
     fc = direction*f(c);
-    slope = (fc-fa)/(c-a);
     limits = bounds(a,c);
-    if numel(limits)~=2, continue; end
-    shift = max(fa,fc)-min(direction*limits);
+    if numel(limits)~=2 || ~isreal([fa fc limits(:)']) || ...
+            ~all(isfinite([fa fc limits(:)']))
+        continue
+    end
+    errorBound = 16*eps(max(abs([fa fc])));
+    slope = (fc-fa+(1-2*(a==L))*errorBound)/(c-a);
+    % Place the whole short chord below the supplied lower bound.
+    offset = max(slope*a,slope*c)-min(direction*limits);
+    margin = 16*eps(max(abs([slope*a slope*c limits(:)'])));
     Ax(end+1,1) = slope;
     Ay(end+1,1) = -direction;
-    b(end+1,1) = slope*a-fa+max(0,shift);
+    b(end+1,1) = offset+margin;
 end
 K.f = 0;
 K.l = numel(b);

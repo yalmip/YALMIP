@@ -54,8 +54,10 @@ if ~isempty(model.bilinearizations)
     Q2 = sparse(1:m,1 + model.bilinearizations(:,1),-1,m,n+1)+sparse(1:m,1 + model.bilinearizations(:,3),1,m,n+1);
     % w >= x + y -1 
     Q3 = sparse(1:m,1 + model.bilinearizations(:,1),1,m,n+1)+sparse(1:m,1 + model.bilinearizations(:,2),-1,m,n+1) + sparse(1:m,1 + model.bilinearizations(:,3),-1,m,n+1) +  sparse(1:m,1 ,1,m,n+1);
-    model.F_struc = [model.F_struc;Q1;Q2;Q3];
-    model.K.l = model.K.l  + size(Q1,1) + size(Q2,1) + size(Q3,1);
+    % Keep the cone blocks after all scalar inequalities.
+    lastLinear = model.K.f + model.K.l;
+    model.F_struc = [model.F_struc(1:lastLinear,:);Q1;Q2;Q3;model.F_struc(lastLinear+1:end,:)];
+    model.K.l = model.K.l + 3*m;
 end
 
 function   model = eliminate_signomial(model,polynomial,powers);
@@ -126,8 +128,7 @@ if nnz(powers_1)==1 && nnz(powers_2)==1 && nonzeros(powers_1) == nonzeros(powers
     [model,index1] = findoraddlinearmonomial(model,powers_1_);
     model.monomtable(polynomial,:) = 0;
     model.monomtable(polynomial,index1) = n;
-    if even(n)
-        % FIXME: Why is this placed here?
+    if even(n) && model.ub(polynomial) >= 0
         invbound = model.ub(polynomial)^(1/n);
         model.lb(index1) = max(model.lb(index1),-invbound);
         model.ub(index1) = min(model.ub(index1),invbound);
@@ -150,20 +151,6 @@ else
     else
         model.variabletype(polynomial) = 1;
     end
-end
-if all(ismember(find(powers_1),model.binary_variables))
-    model.binary_variables =  unique([model.binary_variables index1]);
-    if nnz(powers_1) == 2 && sum(powers_1)==2
-        k = find(powers_1);        
-        model.bilinearizations = [model.bilinearizations;index1 k];        
-    end  
-end
-if all(ismember(find(powers_2),model.binary_variables))
-    model.binary_variables =  unique([model.binary_variables index2]);    
-    if nnz(powers_2) == 2 && sum(powers_2)==2
-        k = find(powers_2);        
-        model.bilinearizations = [model.bilinearizations;index2 k];        
-    end    
 end
 
 
@@ -208,6 +195,14 @@ end
 
 function [model,index] = findoraddlinearmonomial(model,powers);
 
+% Classify the actual product being lifted. For example, (b*x)^2 uses
+% one continuous auxiliary even when one of the two factors is binary.
+factors = find(powers);
+isBinary = all(ismember(factors,model.binary_variables));
+if isBinary
+    % Positive powers of a binary variable are the variable itself.
+    powers(factors) = 1;
+end
 if sum(powers) == 1
     if length(powers)<size(model.monomtable,2)
         powers(size(model.monomtable,2)) = 0;
@@ -260,13 +255,19 @@ end
 [model,index_nonlinear] = findoraddmonomial(model,powers);
 model.monomtable(end+1,end+1) = 1;
 model.variabletype(end+1) = 0;
-if ~all(ismember(find(powers),model.binary_variables))
+index = length(model.c)+1;
+if isBinary
+    model.binary_variables(end+1) = index;
+end
+if isBinary && length(factors) == 2
+    model.bilinearizations(end+1,:) = [index factors];
+    model.F_struc(1,end+1) = 0;
+else
+    % Only the two-binary linearization above replaces this equality.
     model.F_struc = [zeros(1,size(model.F_struc,2));model.F_struc];
     model.K.f = model.K.f + 1;
     model.F_struc(1,end+1) = 1;
     model.F_struc(1,1+index_nonlinear) = -1;
-else
-    model.F_struc(1,end+1) = 0;
 end
 model.c(end+1) = 0;
 model.Q(end+1,end+1) = 0;
@@ -276,7 +277,6 @@ if ~isempty(model.x0);
 end
 model.lb(end+1) = model.lb(index_nonlinear);
 model.ub(end+1) = model.ub(index_nonlinear);
-index = length(model.c);
 
 function z = initial(x0,powers)
 z = 1;

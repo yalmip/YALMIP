@@ -11,7 +11,8 @@ switch class(varargin{1})
     case 'char'
                         
         operator = CreateBasicOperator('concave','increasing','positive','callback');
-        operator.derivative = @(x) 1./(eps + 2*abs(x).^0.5);
+        % No finite supporting tangent exists at zero.
+        operator.derivative = @(x) .5./sqrt(abs(x));
         operator.inverse = @(x)x.^2;
         operator.domain = [0 inf];
 

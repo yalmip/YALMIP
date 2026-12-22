@@ -10,7 +10,7 @@ if ~isempty(p.evalMap)
         xU = p.ub(x);
         
         % Generate a convex hull polytope
-        if xL<xU
+        if any(xL<xU) && all(xL<=xU)
             % If there is no convex hull method available, we might
             % generate one if we are in a a region where convexity is known
             if isempty(p.evalMap{i}.properties.convexhull)
@@ -36,17 +36,16 @@ if ~isempty(p.evalMap)
                 continue
             end
             if ~isempty(b)
-                removeThese = find(any(isnan([Ax Ay b]),2) | any(isinf([Ax Ay b]),2));
-                if any(removeThese)
-                    Ax(removeThese,:) = [];
-                    Ay(removeThese,:) = [];
-                    b(removeThese) = [];
-                    K.l = K.l - nnz(removeThese > K.f);
-                    K.f = K.f - nnz(removeThese <= K.f);
-                end
                 F_structemp = zeros(size(b,1),length(p.c)+1);
                 F_structemp(:,1+y) = -Ay;
-                F_structemp(:,1+x) = -Ax;
+                if numel(x)>1 && numel(unique(x))<numel(x)
+                    % Repeated arguments contribute to the same column.
+                    for j = 1:numel(x)
+                        F_structemp(:,1+x(j)) = F_structemp(:,1+x(j))-Ax(:,j);
+                    end
+                else
+                    F_structemp(:,1+x) = -Ax;
+                end
                 F_structemp(:,1) = b;
                 localModel = createNumericalModel(F_structemp,K);
                 pcut = mergeNumericalModels(pcut,localModel);
@@ -71,8 +70,23 @@ if strcmpi(p.evalMap{i}.fcn,'blackbox')
 else
     [Ax,Ay,b,K]=feval(p.evalMap{i}.properties.convexhull,xL,xU, p.evalMap{i}.arg{2:end-1});
 end
-if ~isempty(Ax)
-    removeThese = find(any(isinf([Ax Ay b]),2) | any(isnan([Ax Ay b]),2));
+if ~isempty(b)
+    rows = [Ax Ay b];
+    invalid = any(~isfinite(rows) | imag(rows)~=0,2);
+    % LINPROG rejects coefficients >= 1e15. Scale the entire row by
+    % a power of two, leaving headroom for repeated arguments. If a
+    % term would disappear at LP precision, omit this optional cut.
+    largest = max(abs([Ax Ay]),[],2);
+    large = largest>1e14 & ~invalid;
+    if any(large)
+        scale = 2.^floor(log2(1e14./largest(large)));
+        Ax(large,:) = bsxfun(@times,Ax(large,:),scale);
+        Ay(large,:) = bsxfun(@times,Ay(large,:),scale);
+        b(large) = b(large).*scale;
+        scaled = [Ax(large,:) Ay(large,:)];
+        invalid(large) = any(abs(scaled)<sqrt(eps) & rows(large,1:end-1)~=0,2);
+    end
+    removeThese = find(invalid);
     if any(removeThese)
         Ax(removeThese,:) = [];
         Ay(removeThese,:) = [];

@@ -2,14 +2,14 @@ function p = propagate_forbidden_region(p)
 
 if ~isempty(p)
     for i = 1:length(p.evalMap)
-        if any(p.evalMap{i}.properties.forbidden)
-            for spliton = p.evalMap{i}.variableIndex
-                if p.ub(spliton) >= p.evalMap{i}.properties.forbidden(1) && p.ub(spliton) <= p.evalMap{i}.properties.forbidden(2)
-                    p.ub(spliton) = p.evalMap{i}.properties.forbidden(1);
-                    return
-                elseif p.lb(spliton) >= p.evalMap{i}.properties.forbidden(1) && p.lb(spliton) <= p.evalMap{i}.properties.forbidden(2)
-                    p.lb(spliton) = p.evalMap{i}.properties.forbidden(2);
-                    return
+        gap = p.evalMap{i}.properties.forbidden;
+        if ~isempty(gap)
+            % The forbidden interval is open, e.g. acsc is defined at +/-1.
+            for spliton = p.evalMap{i}.variableIndex(:)'
+                if p.ub(spliton) > gap(1) && p.ub(spliton) < gap(2)
+                    p.ub(spliton) = gap(1);
+                elseif p.lb(spliton) > gap(1) && p.lb(spliton) < gap(2)
+                    p.lb(spliton) = gap(2);
                 end
             end
         end

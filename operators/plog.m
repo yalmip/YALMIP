@@ -3,7 +3,10 @@ function varargout = plog(varargin)
 %
 % y = PLOG(x)
 %
-% Computes concave perspective log, x(1)*log(x(2)/x(1)) on x>0
+% Computes x(1)*log(x(2)/x(1)) for positive arguments.
+% Its closed extension is zero when x(1)=0 and x(2)>=0.
+% Use PLOG explicitly to include this boundary. Automatic conversion
+% of a raw logarithmic ratio requires two strictly positive arguments.
 %
 % Implemented as evalutation based nonlinear operator. Hence, the concavity
 % of this function is exploited to perform convexity analysis and rigorous
@@ -17,13 +20,10 @@ switch class(varargin{1})
             error('PLOG only defined for 2x1 arguments');
         end
         x = varargin{1};
-        % Safe version with defined negative values (helps fmincon when
-        % outside feasible region)
-
-        if isequal(x(1),[0])
+        if x(1)==0 && x(2)>=0
             varargout{1} = 0;
         else
-            varargout{1} = x(1)*log(x(2)/x(1));
+            varargout{1} = x(1)*logratio(x);
         end
 
     case 'sdpvar'
@@ -55,39 +55,42 @@ switch class(varargin{1})
         error([upper(mfilename) ' called with weird argument']);
 end
 
-function dp = derivative(x)
+function y = logratio(x)
 z = x(2)/x(1);
-dp = [log(z)-1;1./z];
+if isfinite(z) && z>=realmin
+    y = log(z);
+else
+    y = log(x(2))-log(x(1));
+end
+
+function dp = derivative(x)
+if x(1)==0 && x(2)==0
+    % The plane y-x supports the closed perspective at the origin.
+    dp = [-1;1];
+else
+    dp = [logratio(x)-1;x(1)/x(2)];
+end
 
 function [L,U] = bounds(xL,xU)
-if any(isinf(xU))
+if any(~isfinite([xL(:);xU(:)])) || any(xL<0)
     L = -inf;
     U = inf;
     return
 end
-x1 = xL(1)*log(xL(2)/xL(1));
-x2 = xU(1)*log(xU(2)/xU(1));
-x3 = xL(1)*log(xU(2)/xL(1));
-x4 = xU(1)*log(xL(2)/xU(1));
-L = min([x1 x2 x3 x4]);
-
-% Stationary in x1 when x1 = x2*exp(-1)
-% Increasing in x2, so max at border
-p1 = [exp(-1)*xU(2);xU(2)];
-x5 = p1(1)*log(p1(2)/p1(1));
-if x5(1) >= xL(1) && x5(1) <= xU(1)    
-    U = max([x1 x2 x3 x4 x5]);
-else
-    U = max([x1 x2 x3 x4]);
-end
+% Increasing in x2. On the lower face the minimum is at an endpoint,
+% and on the upper face the maximum is closest to x2/e.
+L = min(plog(xL),plog([xU(1);xL(2)]));
+xmax = max(xL(1),min(xU(1),exp(-1)*xU(2)));
+U = plog([xmax;xU(2)]);
 
 function [Ax,Ay,b,K] = convexhull(xL,xU)
 
+xL = max(xL,0);
 x1 = [xL(1);xL(2)];
 x2 = [xU(1);xL(2)];
 x3 = [xL(1);xU(2)];
 x4 = [xU(1);xU(2)];
-x5 = (xL+xU)/2;
+x5 = xL(:)/2+xU(:)/2;
 
 f1 = plog(x1);
 f2 = plog(x2);

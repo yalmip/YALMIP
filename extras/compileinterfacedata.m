@@ -124,6 +124,9 @@ if options.expand
         end
     catch
     end
+    if ~isempty(F) && ~isempty(yalmip('extvariables'))
+        [F,h] = convert_perspective_log(lmi(F),h,options);
+    end
     [F,failure,cause,operators] = expandmodel(F,h,options);
     % Models temporarily added for analysis phase. Can be deleted now
     try

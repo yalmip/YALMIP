@@ -17,19 +17,14 @@ else
     vexity = 'none';
 end
 
+if strcmpi(p.fcn,'blackbox')
+    f0 = p.arg{2};
+else
+    f0 = @(x)feval(p.fcn,x);
+end
 if isequal(vexity,'convex')
-    if strcmpi(p.fcn,'blackbox')
-        f0 = @(x)real(blackbox(x,p.arg{2}));
-    else
-        f0 = @(x)real(eval([p.fcn '(x)']));
-    end
     f = @(xL,xU)createConvexHullMethodConvex(xL,xU,f0,p.properties.derivative);
 elseif isequal(vexity,'concave')
-    if strcmpi(p.fcn,'blackbox')
-        f0 = @(x)real(blackbox(x,p.arg{2}));
-    else
-        f0 = @(x)real(eval([p.fcn '(x)']));
-    end
     f = @(xL,xU)createConvexHullMethodConcave(xL,xU,f0,p.properties.derivative);
 else
     f = [];

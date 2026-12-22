@@ -66,7 +66,7 @@ if upper < inf & ~(nnz(p.c)==0 &  nnz(p.Q)==0)
     p_test.K.l = p_test.K.l + 1;
 end
 
-if p.options.bmibnb.cut.evalvariable
+if p.options.bmibnb.cut.bilinear
     p_test = addBilinearVariableCuts(p_test);
 end
 if p.options.bmibnb.cut.evalvariable

@@ -1,14 +1,13 @@
 function model = presolve_bounds_from_domains(model);
 
-% Sigmonial with non-integer powers must be positive
+% The real domain of a fractional power starts at zero. Negative powers
+% have a pole there, but arbitrarily small positive bases are admissible.
 signomials = find((model.variabletype == 4));
 for i = 1:length(signomials)
     j = signomials(i);
     involved = find(model.monomtable(j,:));
     fractional = involved(model.monomtable(j,involved)~=fix(model.monomtable(j,involved)));
-    for k = 1:length(fractional)
-        model.lb(fractional(k)) = max([1e-9  model.lb(fractional(k))]);
-    end
+    model.lb(fractional) = max(0,model.lb(fractional));
 end
 
 % The evaluation based operators can communicate the domain (although

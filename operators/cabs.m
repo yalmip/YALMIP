@@ -41,3 +41,26 @@ else
     L = abs(xU);
     U = abs(xL);
 end
+
+function [Ax,Ay,b,K] = convexhull(xL,xU)
+if xL >= 0 || xU <= 0
+    Ax = 2*(xL>=0)-1;
+    Ay = -1;
+    b = 0;
+    K.f = 1;
+    K.l = 0;
+else
+    Ax = [-1;1];
+    Ay = [-1;-1];
+    b = [0;0];
+    if isfinite(xL) && isfinite(xU)
+        % Scale the chord calculation so the interval width cannot overflow.
+        scale = max(-xL,xU);
+        slope = (xU/scale+xL/scale)/(xU/scale-xL/scale);
+        Ax(3,1) = -slope;
+        Ay(3,1) = 1;
+        b(3,1) = max(xU*(1-slope),-xL*(1+slope));
+    end
+    K.f = 0;
+    K.l = length(b);
+end
