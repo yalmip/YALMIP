@@ -1,9 +1,12 @@
 function output = call_highsmex(interfacedata)
 
 options = interfacedata.options;
+% Ignore MATLAB solvers' legacy LargeScale settings, which can densify Q and A.
+interfacedata.options.quadprog = struct;
+interfacedata.options.linprog = struct;
 model = yalmip2quadprog(interfacedata);
 
-% Vectors must be dense; callhighs also accepts sparse constraint matrices.
+% callhighs requires dense vectors but accepts sparse matrices A and Q.
 c = full(double(model.c(:)));
 
 if options.savedebug
@@ -56,11 +59,9 @@ if isMixedInteger && isQuadratic
     return
 end
 
-% Only the continuous QP call needs a dense Hessian. In particular,
-% rejecting an unsupported MIQP must not allocate an n-by-n array.
 Q = [];
 if isQuadratic
-    Q = full(double(model.Q));
+    Q = double(model.Q);
 end
 
 integrality = repmat({'c'},n,1);
