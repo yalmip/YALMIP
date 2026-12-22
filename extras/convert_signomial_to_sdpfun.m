@@ -142,13 +142,15 @@ if xL >= 0
         U = abs(xL)^power;
     end
 else
-    if power < 0 & xU > 0
+    if power < 0 && xU >= 0
         % Nasty crossing around zero
         U = inf;
         L = -inf;
     elseif xU < 0
-        L = xU^power;
-        U = xL^power;
+        % Even and odd negative powers have opposite monotonicity here.
+        endpoints = [xL^power xU^power];
+        L = min(endpoints);
+        U = max(endpoints);
     else
         disp('Not implemented yet')
         error
@@ -176,6 +178,10 @@ else
 end
 
 function [Ax, Ay, b, K] = power_convexhull(xL,xU,power)
+if power < 0
+    [Ax,Ay,b,K] = reciprocal_power_hull(xL,xU,power);
+    return
+end
 fL = xL^power;
 fU = xU^power;
 dfL = power*xL^(power-1);
@@ -204,7 +210,7 @@ end
 fM = xM^power;
 dfM = power*xM^(power-1);
 
-if ((power > 1 | power < 0) & (xL >=0)) | ((power < 1 & power > 0) & (xU <=0))
+if (power > 1 && xL >= 0) || (power < 1 && xU <= 0)
     [Ax,Ay,b,K] = convexhullConvex(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
 else
     [Ax,Ay,b,K] = convexhullConcave(xL,xM,xU,fL,fM,fU,dfL,dfM,dfU);
@@ -216,6 +222,48 @@ if ~isempty(Ax)
         B(1)  = 0;
     end
 end
+
+function [Ax,Ay,b,K] = reciprocal_power_hull(xL,xU,power)
+Ax = [];
+Ay = [];
+b = [];
+K.f = 0;
+K.l = 0;
+if xU < 0 && power == fix(power)
+    % Reflect integer powers onto the positive half-line.
+    [Ax,Ay,b,K] = reciprocal_power_hull(-xU,-xL,power);
+    Ax = -Ax;
+    if ~even(power)
+        Ay = -Ay;
+    end
+    return
+end
+if ~(xL > 0 && xL < xU && isfinite(xU))
+    return
+end
+
+% x^power is convex and decreasing. Its variation can be very small
+% even when the objective coefficient makes the term significant.
+fL = xL^power;
+fU = xU^power;
+slope = (fU-fL)/(xU-xL);
+if ~isfinite(slope) || slope >= 0 || fU < realmin
+    return
+end
+% Tangents at the endpoints and parallel to the secant.
+xM = (slope/power)^(1/(power-1));
+x = [xL;max(xL,min(xU,xM));xU];
+f = x.^power;
+df = power*f./x;
+if any(~isfinite(df)) || any(abs(df) < realmin)
+    return
+end
+% Use both endpoints for the intercept to avoid cancellation on narrow boxes.
+Ax = [df;-slope];
+Ay = [-1;-1;-1;1];
+b = [df.*x-f;max(fL-slope*xL,fU-slope*xU)];
+b = b + 64*eps(abs(b));
+K.l = numel(b);
 
 function [Ax, Ay, b, K] = inverse_convexhull(xL,xU)
 if xL<0 & xU>0

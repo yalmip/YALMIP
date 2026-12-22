@@ -27,7 +27,10 @@ else
         end
     elseif A(1)>= 0
         % Decaying function
-        C = [A(2)^p (abs(A(1)))^p];
+        C = [abs(A(2))^p abs(A(1))^p];
+    elseif A(2)==0 && p==fix(p) && ~even(p)
+        % Odd reciprocal powers tend to -Inf at zero from the left.
+        C = [-inf A(1)^p];
     elseif even(p)
         
         a = A(1)^p;b = A(2)^p;
