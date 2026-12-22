@@ -8,6 +8,12 @@ if ~isempty(p.binaryProduct)
         s = find(g1 & g2);
         if ~isempty(s)
             if p.knapsack.b{i}==2
+                % Several auxiliary variables can encode the same unordered
+                % pair and may all equal one. Use one representative only.
+                [~,keep] = unique(sort(p.binaryProduct(s,2:3),2),'rows','stable');
+                s = s(keep);
+                [~,keep] = unique(p.binaryProduct(s,1),'stable');
+                s = s(keep);
                 row = spalloc(1,1+length(p.c),0);
                 row(1) = 1;
                 row(1+p.binaryProduct(s,1))=-1;

@@ -85,6 +85,10 @@ p = detectAndAdd3x3SDPGUBGroups(p);
 
 % Extract more info from some combinatorial AND structure
 p = cross_binary_product_cardinality(p);
+productCuts = [];
+if p.options.bnb.cuts && ~isempty(p.binaryProduct) && any(p.K.s)
+    productCuts = bnbSDPProductCuts(p);
+end
 
 p = lpcardinality(p);
 
@@ -237,6 +241,17 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         if p.feasible
             use = ~p.cutredundant(:) & p.cutactivate(:);
             p_node = addInequality(relaxed_p,globalcuts,use);
+            if ~isempty(productCuts)
+                % All cut coefficients are nonpositive. Skip any row
+                % satisfied even when every free binary is at its upper bound.
+                active = productCuts*[1;p.ub(:)] < 0;
+                if p.depth > 0 && numel(p.x0) == numel(p.c)
+                    % Limit the cost of child relaxations to cuts violated
+                    % at the parent. Reconsider all rows at each new node.
+                    active = active & productCuts*[1;p.x0(:)] < -p.options.bnb.feastol;
+                end
+                p_node = addInequality(p_node,productCuts,active);
+            end
             if ~isempty(countCuts), p_node = addInequality(p_node,countCuts); end
             screenPruned = false;
             compressedCandidate = [];
@@ -1625,30 +1640,8 @@ end
 
 function [p,poriginal] = propagate_binary_product_on_cut(p,poriginal,p_binarycut)
 if p.feasible && ~isempty(p.binaryProduct)
-    for i = 1:p_binarycut.K.l
-        row = p_binarycut.F_struc(i,:);
-        if all(row(2:end) <= 0)
-            % we have c - sum xi*(ai>0) >=0
-            r = row(2:end);
-            e = p.binaryProduct(:,2:3);
-            e = unique(e);
-            if all(ismember(find(r),e))
-                r = sort(r(r<0),'descend');
-                n = max(find(row(1) + cumsum(r) >= 0));
-                % Not all of them where in knapsack?
-                n = n + length(setdiff(e,find(r)));
-                % All active variables in the model is
-                % contained in the z = xi*xj structures via x
-                if all(ismember(find(poriginal.ub == 1),p.binaryProduct))
-                    % Since at most n of the x variables can be
-                    % non-zero, at most nchoosek(n,2) of the z can be
-                    % non-zero
-                    poriginal.binarycardinality.up = min(poriginal.binarycardinality.up,nchoosek(n,2));
-                    p.binarycardinality.up = poriginal.binarycardinality.up;
-                end
-            end
-        end
-    end
+    poriginal.binarycardinality.up = bnbProductCardinalityBound(poriginal,p_binarycut.F_struc);
+    p.binarycardinality.up = min(p.binarycardinality.up,poriginal.binarycardinality.up);
 end
 
 function p = cut_process(p,globalcuts)

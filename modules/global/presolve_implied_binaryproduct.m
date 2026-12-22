@@ -13,10 +13,11 @@ if p.feasible
     candidates = find(sum(abs(ff),2) == 4 & sum(ff,2) == 0 & ff(:,1)==1);
     lower_and = {};
     for i = 1:length(candidates)
-        row = p.F_struc(candidates(i),2:end);
+        % Candidate indices are relative to the inequality block.
+        row = ff(candidates(i),2:end);
         xx = find(row==-1);
         yy = find(row==1);
-        if length(xx)==2 && length(yy)==1
+        if length(xx)==2 && length(yy)==1 && nnz(row)==3
             % Yes, this matches y-x1-x2+1>=0
             if all(ismember(xx,p.binary_variables))
                 lower_and{end+1}.x = xx;

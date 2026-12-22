@@ -29,6 +29,32 @@ for n = 1:3
     end
 end
 
+function test_binary_product_after_equality(testCase)
+% y = x1*x2. The preceding equality z = x1+x2-1.5 has the same
+% variable coefficients as an AND row, but z can be fractional.
+p = emptyNumericalModel;
+p.feasible = 1;
+p.K.f = 1;
+p.K.l = 5;
+p.F_struc = sparse([1.5 -1 -1 0 1; 1 -1 -1 1 0; ...
+                      0  1 0 -1 0; 0 0 1 -1 0; 0 1 0 0 -1; 0 0 1 0 -1]);
+p.lb = zeros(4,1);
+p.ub = ones(4,1);
+p.binary_variables = [1 2];
+p.integer_variables = [];
+p.implied_integers = [];
+q = presolve_implied_binaryproduct(p);
+testCase.verifyEqual(q.binaryProduct,[3 1 2]);
+testCase.verifyEqual(q.implied_integers,3);
+
+% Tiny additional coefficients can cancel in the row sums while still
+% contributing to the constraint when their variables have large bounds.
+p.F_struc(2,5:6) = [-1e-20 1e-20];
+p.ub(5) = 1e20;
+p.lb(5) = 0;
+q = presolve_implied_binaryproduct(p);
+testCase.verifyEmpty(q.binaryProduct);
+
 function test_implied_integer_coefficients(testCase)
 p.feasible = 1; p.K.f = 1;
 p.integer_variables = 1; p.binary_variables = [];
