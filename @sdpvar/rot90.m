@@ -1,15 +1,11 @@
-function X=rot90(X)
+function X=rot90(X,varargin)
 %ROT90 (overloaded)
 
-n = X.dim(1);
-m = X.dim(2);
-nm = n*m;
-for i = 1:length(X.lmi_variables)+1
-  X.basis(:,i) = reshape(rot90(reshape(X.basis(:,i),n,m)),nm,1);
-end
-X.dim(1) = m;
-X.dim(2) = n;
+index = rot90(reshape(1:prod(X.dim),X.dim),varargin{:});
+X.basis = X.basis(index(:),:);
+X.dim = size(index);
 % Reset info about conic terms
 X.conicinfo = [0 0];
+X.extra.opname = '';
 
 

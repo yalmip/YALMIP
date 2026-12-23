@@ -50,6 +50,9 @@ elseif isempty(options)
 end
 
 y = InnerVariables;
+if isempty(y)
+    error('YALMIP:solvebilevel:MissingInnerVariables','Specify the decision variables of the inner problem.');
+end
 
 if ~isempty(InnerConstraints)
     if any(is(InnerConstraints,'sos2'))
@@ -65,26 +68,56 @@ end
 if strcmp(options.bilevel.algorithm,'external')
     % Derive KKT conditions of inner problem, append with outer, and solve
     % using standard solver
+    info = [];
+    if isempty(InnerConstraints)
+        % An unconstrained affine follower has either no minimizer or
+        % every point is a minimizer. Its stationarity is a constant.
+        if isempty(intersect(depends(InnerObjective),depends(y)))
+            options.solver = options.bilevel.outersolver;
+            sol = solvesdp(OuterConstraints,OuterObjective,options);
+            return
+        elseif is(InnerObjective,'linear')
+            sol.problem = 1;
+            sol.info = yalmiperror(sol.problem);
+            return
+        end
+    end
     z = [depends(OuterConstraints) depends(OuterObjective) depends(InnerObjective) depends(InnerConstraints)];
     z = setdiff(z,depends(y));
     z = recover(unique(z));
-    [K,details] = kkt(InnerConstraints,InnerObjective,z,options);    
-    Constraints = [K,OuterConstraints];   
+    if isempty(InnerConstraints)
+        % Dispatch to the constraint method even without inequality rows.
+        InnerConstraints = lmi([]);
+    end
+    [K,details] = kkt(InnerConstraints,InnerObjective,z,options);
+    checkInnerConvexity(details.Q);
+    Constraints = [K,OuterConstraints];
     options.solver = options.bilevel.outersolver;
     sol = solvesdp(Constraints,OuterObjective,options);
-    info = [];
     return
 end
 
 % Export the inner model, and select solver
 options.solver = options.bilevel.innersolver;
+quadratic = false;
 if isa(InnerObjective, 'double') || is(InnerObjective,'linear')
-    [Imodel,Iax1,Iax2,inner_p] = export(InnerConstraints,InnerObjective,options,[],[],0);
+    objective = InnerObjective;
 elseif is(InnerObjective,'quadratic')
+    quadratic = true;
     % We have to be a bit careful about cases such as x'y. This is convex in
     % the inner problem, since x is constant there.
-    yy = recover(setdiff(depends(y),setdiff(depends(InnerObjective),depends(y))));
-    [Imodel,Iax1,Iax2,inner_p] = export(InnerConstraints,yy'*yy+sum(recover(depends(InnerObjective))),options,[],[],0);
+    yy = recover(depends(y));
+    objective = yy'*yy+sum(recover(depends(InnerObjective)));
+else
+    error('Only LPs or convex QPs allowed as inner problem');
+end
+[~,~,diagnostic,inner_p] = export(InnerConstraints,objective,options,[],[],0);
+if isstruct(diagnostic)
+    sol = diagnostic;
+    info = 1;
+    return
+end
+if quadratic
     [Q,c,f,dummy,nonquadratic] = vecquaddecomp(InnerObjective,recover(inner_p.used_variables));
     % Now plug in the real quadratic function
     if ~isequal(getvariables(dummy),inner_p.used_variables)
@@ -94,8 +127,6 @@ elseif is(InnerObjective,'quadratic')
         inner_p.c = c{1};
         inner_p.f = f{1};
     end
-else
-    error('Only LPs or convex QPs allowed as inner problem');
 end
 
 % Modeling of inner problem might have lead to more decision variables in
@@ -154,14 +185,17 @@ end
 outer_p.monomtable   = merged_mt;
 outer_p.variabletype = merged_vt;
 inner_p.variabletype = merged_vt;
-inner_p.monomtable   = merged_vt;
+inner_p.monomtable   = merged_mt;
 % Index to inner variables
-for i = 1:length(y)
-    y_var(i) = find(all_variables == getvariables(y(i)));
+[present,y_var] = ismember(getvariables(y),all_variables);
+if ~all(present)
+    error('YALMIP:solvebilevel:UnusedInnerVariables','Each inner variable must appear in the model.');
 end
 
 % Index to outer variables
 x_var = setdiff(1:length(all_variables),y_var);
+% Cross terms with outer variables are linear with the outer point fixed.
+checkInnerConvexity(inner_p.Q(y_var,y_var));
 
 % Index to binary variables
 bin_var = [];
@@ -200,19 +234,15 @@ nequalities   = inner_p.K.f;
 % Add dual related to inequalities in inner model to the model
 dual_var = length(all_variables)+1:length(all_variables)+ninequalities;
 
-% Add dual related to inequalities in inner model to the model
-eqdual_var = dual_var(end)+1:dual_var(end)+inner_p.K.f;
+% Equality multipliers also exist when the inner LP has no inequalities.
+eqdual_var = length(all_variables) + ninequalities + (1:nequalities);
 
 % No cost of duals in outer objective
 p = outer_p;
-if ~isempty(dual_var)
-    p.c(dual_var(end))=0;
-    p.Q(dual_var(end),dual_var(end)) = sparse(0);
-end
-
-if ~isempty(eqdual_var)
-    p.c(eqdual_var(end))=0;
-    p.Q(eqdual_var(end),eqdual_var(end)) = sparse(0);
+if ninequalities + nequalities > 0
+    last = length(all_variables) + ninequalities + nequalities;
+    p.c(last,1) = 0;
+    p.Q(last,last) = sparse(0);
 end
 
 % Structure of the constraints
@@ -244,12 +274,10 @@ p.K.l = p.K.l + ninequalities;
 p.F_struc = [p.F_struc(1:p.K.f,:);inner_p.F_struc spalloc(ninequalities+nequalities,ninequalities+nequalities,0);p.F_struc(1+p.K.f:end,:)];
 p.K.f = p.K.f + inner_p.K.f;
 p.K.l = p.K.l + inner_p.K.l;
-slack_index = p.K.f+1:+p.K.f+ninequalities;
-
-p.lb(dual_var) = 0;
-p.ub(dual_var) =  inf;
-p.lb(eqdual_var) = -inf;
-p.ub(eqdual_var) =  inf;
+p.lb(dual_var,1) = 0;
+p.ub(dual_var,1) = inf;
+p.lb(eqdual_var,1) = -inf;
+p.ub(eqdual_var,1) = inf;
 p.x0 = [];
 
 for i = 1:length(dual_var)
@@ -284,14 +312,13 @@ if options.verbose
     disp('* Starting YALMIP bilevel solver.');
     disp(['* Outer solver   : ' outer_p.solver.tag]);
     disp(['* Inner solver   : ' inner_p.solver.tag]);
-    disp(['* Max iterations : ' num2str(p.options.bnb.maxiter)]);
+    disp(['* Max iterations : ' num2str(options.bilevel.maxiter)]);
     disp(' Node       Upper       Gap(%)      Lower    Open');
 end
 gap = inf;
 xsol = [];
 sol.problem = 0;
 iter = 0;
-inner_p = detectdisjoint(inner_p);
 
 while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.maxiter
     iter = iter + 1;
@@ -309,21 +336,25 @@ while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.
         output  = feval(p.solver.call,p);
        
         if output.problem==2
-            Comment = 'Unbounded node';
-        end
-        if output.problem==1
+            % An unbounded relaxation need not have an unbounded
+            % complementary solution. Split without using a primal point.
+            if ~any(p.as_free)
+                sol.problem = 2;
+                upper = -inf;
+                break
+            end
+            jj = find(p.as_free,1);
+            list = branch(list,p,jj,dual_var(jj),inner_p.F_struc(jj,:));
+            Comment = 'Unbounded relaxation';
+        elseif output.problem==1
             % Infeasible
             ninfeascuts = ninfeascuts + 1;
             Comment = 'Infeasible in solver';
+        elseif output.problem~=0
+            sol.problem = output.problem;
+            break
         else
-            
-            switch output.problem
-                case 0
-                    Comment = 'Solved to optimality';
-                otherwise
-                    Comment = yalmiperror(output.problem);                        
-            end
-
+            Comment = 'Solved to optimality';
             z = apply_recursive_evaluation(p,output.Primal);
             cost = z'*p.Q*z + p.c'*z + p.f;
                   
@@ -339,52 +370,44 @@ while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.
                     % that this choice
                     Comment = ['Infeasible'];
                     cost = inf;
-                    sol.problem = 4;  
+                    ninfeascuts = ninfeascuts + 1;
+                elseif ~any(p.as_free)
+                    % There is no further branch to resolve an invalid point.
+                    sol.problem = 4;
+                    break
                 else
                     % Hard to say anything                    
                     Comment = ['Infeasible solution returned, resolve => continue'];
-                    sol.problem = 4;  
                     cost = p.lower;
                 end
             end
             if cost<inf
                  
                  if strcmp(p.options.solver,'bmibnb') 
-                     if output.problem == -6
-                         sol.problem = -6;
-                         sol.info = yalmiperror(-6);
-                         info = [];
-                         return
-                     end
                      p.lb = max([p.lb output.extra.propagatedlb],[],2);
                      p.ub = min([p.ub output.extra.propagatedub],[],2);
                  end
                   
-                % These are duals in the original inner problem
-                lambda = output.Primal(dual_var);
-                % Constraint slacks in original inner problem
-                slack = inner_p.F_struc*[1;output.Primal];
                 % Outer variables
                 xi = z(x_var);
                 % Inner variables
                 yi = z(y_var);
 
-                res = (slack).*lambda;
-                if ActuallyFeasible
-                    res = (slack).*lambda;
+                % Only the remaining inequalities have complementary pairs.
+                free = find(p.as_free);
+                if ActuallyFeasible && ~isempty(free)
+                    lambda = output.Primal(dual_var(free));
+                    slack = inner_p.F_struc(free,:)*[1;output.Primal];
+                    [residual,index] = max(abs(slack.*lambda));
                 else
-                    % Generate a dummy residual, to make sure we branch on
-                    % the first free 
-                    res = (slack).*lambda*0;
-                    res(find(p.as_free)) = 1:length(find(p.as_free));
+                    index = 1;
                 end
-                if (all(p.as_free==0) | max(abs(res(p.as_free)))<options.bilevel.compslacktol) & ActuallyFeasible
+                if ActuallyFeasible && (isempty(free) || residual<options.bilevel.compslacktol)
                     % Feasible!
                     if upper>cost
                         upper = cost;
                         xsol = xi;
                         zsol = yi;
-                        dualsol = output.Primal(dual_var);
                     end
                 elseif cost>upper-1e-10
                     ndomcuts = ndomcuts + 1;
@@ -425,10 +448,7 @@ while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.
                         end
                     end
 
-                    [ii,jj_tmp] = max(res(p.as_free));
-                    ind_tmp = (1:length(res))';
-                    ind_tmp = ind_tmp(p.as_free);
-                    jj = ind_tmp(jj_tmp); 
+                    jj = free(index);
                     
                     if strcmp(p.options.solver,'bmibnb')
                         % Since BMIBNB solves a relaxation of relaxation, it
@@ -440,59 +460,14 @@ while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.
                         p.lower = cost;
                     end
 
-                    if iter<=options.bilevel.rootcuts
+                    if ActuallyFeasible && iter<=options.bilevel.rootcuts
                         % Add a disjunction cut
                         p = disjunction(p,dual_var(jj),inner_p.F_struc(jj,:),output.Primal);
                         % Put in queuee, it will be pulled back immediately
                         list = {list{:},p};
                     else
 
-                        p1 = p;
-                        p2 = p;
-
-                        % Add dual == 0 on p1
-                        p1.K.f = p1.K.f + 1;
-                        p1.F_struc = [zeros(1,size(p1.F_struc,2));p1.F_struc];
-                        p1.F_struc(1,1+dual_var(jj))=1;
-                        p1.lb(dual_var(jj)) = -inf;
-                        p1.ub(dual_var(jj)) = inf;
-                        newequality = p1.F_struc(1,:);
-                        redundantinequality = findrows(p1.F_struc(p1.K.f+1:end,:),newequality);
-                        if ~isempty(redundantinequality)
-                            p1.F_struc(p1.K.f+redundantinequality,:)=[];
-                            p1.K.l = p1.K.l-length(redundantinequality);
-                        end
-
-                        % Add slack == 0
-                        p2.K.f = p2.K.f + 1;
-                        newequality = inner_p.F_struc(jj,:);
-                        p2.F_struc = [newequality;p2.F_struc];
-                        redundantinequality = findrows(p2.F_struc(p2.K.f+1:end,:),newequality);
-                        if ~isempty(redundantinequality)
-                            p2.F_struc(p2.K.f+redundantinequality,:)=[];
-                            p2.K.l = p2.K.l-length(redundantinequality);
-                        end
-                        
-                        p1.as_free(jj) = false;
-                        p2.as_free(jj) = false;
-                        if ~isempty(inner_p.disjoints)
-                            here = find(inner_p.disjoints(:,1) == j);
-                            if ~isempty(here)
-                                p1.as_free(inner_p.disjoints(here,2))=false;
-                                p2.as_free(inner_p.disjoints(here,2))=false;
-                            else
-                                here = find(inner_p.disjoints(:,2) == j);
-                                if ~isempty(here)
-                                    p1.as_free(inner_p.disjoints(here,1))=false;
-                                    p2.as_free(inner_p.disjoints(here,1))=false;
-                                end
-                            end
-                        end
-                        
-                        p1.level = p.level+1;
-                        p2.level = p.level+1;
-                        list = {list{:},p1};
-                        list = {list{:},p2};
+                        list = branch(list,p,jj,dual_var(jj),inner_p.F_struc(jj,:));
                     end
                 end
             end
@@ -511,25 +486,64 @@ while length(list)>0 & gap > options.bilevel.relgaptol & iter < options.bilevel.
         fprintf(' %4.0f : %12.3E  %7.2f   %12.3E  %2.0f  %s\n',iter,full(upper),100*full(gap),full(lower),length(list),Comment)
     end
 end
-if iter == options.bilevel.maxiter && length(list)>0
-    sol.problem = 5;
-elseif ~isempty(sol) && length(list)==0
-    sol.problem = 0;
-elseif isempty(sol) && iter <= options.bilevel.maxiter
-    sol.problem = 1;
+if sol.problem==0
+    if ~isempty(list) && gap>options.bilevel.relgaptol
+        sol.problem = 3;
+    elseif ~isfinite(upper)
+        sol.problem = 1;
+    end
 end
+sol.info = yalmiperror(sol.problem);
 info.upper = upper;
 info.iter = iter;
 info.ninfeascuts = ninfeascuts;
 info.ndomcuts = ndomcuts;
 
-if ~isempty(xsol)
-    assign(recover(all_variables(x_var)),xsol);
+if isfinite(upper)
+    if ~isempty(x_var)
+        assign(recover(all_variables(x_var)),xsol);
+    end
     assign(recover(all_variables(y_var)),zsol);
-else
-    sol.problem = 1;
 end
 
+function list = branch(list,p,j,dual,slack)
+% One child fixes the multiplier, the other fixes the primal slack.
+p.as_free(j) = false;
+p.level = p.level+1;
+p1 = addEquality(p,sparse(1,1+dual,1,1,size(p.F_struc,2)));
+p1.lb(dual) = -inf;
+p1.ub(dual) = inf;
+list{end+1} = p1;
+list{end+1} = addEquality(p,slack);
+
+function p = addEquality(p,row)
+% Only scalar inequalities can be removed individually from F_struc.
+redundant = findrows(p.F_struc(p.K.f+(1:p.K.l),:),row);
+if ~isempty(redundant)
+    p.F_struc(p.K.f+redundant,:) = [];
+    p.K.l = p.K.l-numel(redundant);
+end
+p.K.f = p.K.f+1;
+p.F_struc = [row;p.F_struc];
+
+function checkInnerConvexity(Q)
+% KKT conditions are sufficient for the lower-level QP only under
+% convexity. Scale the diagonal before allowing for Cholesky roundoff.
+if ~nnz(Q)
+    return
+end
+d = diag(Q);
+invalid = any(d<0) || any(~isfinite(nonzeros(Q))) || nnz(Q(d==0,:))>0;
+if ~invalid && nnz(Q)>nnz(d)
+    active = d>0;
+    n = nnz(active);
+    D = spdiags(1./sqrt(d(active)),0,n,n);
+    H = D*Q(active,active)*D;
+    [~,invalid] = chol(H + (n*eps)*speye(n));
+end
+if invalid
+    error('YALMIP:solvebilevel:NonconvexInner','The inner objective must be convex in the inner variables.');
+end
 
 
 
@@ -555,11 +569,14 @@ l = [];
 for i = 1:length(list)
     l = [l list{i}.lower];
 end
-[i,j] = min(l);
+[lower,j] = min(l);
+if lower == -inf
+    % Resolve one unbounded subtree before expanding all of its siblings.
+    j = find(l==-inf,1,'last');
+end
 
 p = list{j};
 list = {list{1:j-1},list{j+1:end}};
-lower = min(l);
 
 function p = addzero(p,i)
 
@@ -686,9 +703,6 @@ function feas = isfeasible(p,x)
 
 feas = checkfeasiblefast(p,x,1e-8);
 
-
-function p = detectdisjoint(p)
-p.disjoints = [];
 
 function FRP = fixvariables(FRP0,x_var,xi,y_var);
 % Copy current model                        

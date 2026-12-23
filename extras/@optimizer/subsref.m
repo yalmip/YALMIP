@@ -254,8 +254,12 @@ elseif isequal(subs.type,'{}')
             [self.model,keptvariablesIndex] = eliminatevariables(self.model,currentParametricIndex,thisData(:),allParametricIndex);
             if self.model.infeasible
                 % Elimination can stop midway through a substitution.
+                invalid = isfield(self.model,'invalidParameters');
                 self.model = originalModel;
                 self.model.infeasible = 1;
+                if invalid
+                    self.model.invalidParameters = true;
+                end
                 keptvariablesIndex = 1:length(self.model.c);
             end
             if ~isempty(self.lastsolution)
@@ -361,13 +365,16 @@ elseif isequal(subs.type,'{}')
             
         else
             output.problem = 1;
+            if isfield(self.model,'invalidParameters')
+                output.problem = -10;
+            end
             output.Primal = nan(size(self.instatiatedvalues));
             output.Dual = [];
         end
         originalModel.precalc = self.model.precalc;
         self.model = originalModel;
         
-        if output.problem==1
+        if output.problem==1 || output.problem==-10
             output.Primal = output.Primal+nan;
             u = [u nan(self.dimout)];
         elseif isempty(self.output.z)

@@ -61,7 +61,9 @@ for index = 1:n*m
             % Old version of code
             [jj,ii,kk] = find(mt');ii = [ii(:) ;0];
             bilinear_places = find(diff(ii)==0);
-            quadratic_places   = find(diff(ii)~=0 & kk==2);
+            % FIND on a one-row table returns row vectors, even when
+            % several monomials depend on the same variable.
+            quadratic_places   = find(diff(ii)~=0 & kk(:)==2);
             Qtemp(sub2ind(size(Qtemp),jj(bilinear_places),jj(bilinear_places+1)))= base(ii(bilinear_places))/2;
             Qtemp(sub2ind(size(Qtemp),jj(quadratic_places),jj(quadratic_places)))= base(ii(quadratic_places))/2;
             linear_places = find(variabletype==0);

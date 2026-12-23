@@ -247,7 +247,8 @@ switch class(varargin{1})
                         end
                         
                     else                        
-                        F = max_integer_model([X;-X],t);                                                                       
+                        X = reshape(X,[],1);
+                        F = max_integer_model([X;-X],t);
                     end
                     varargout{1} = F;
                     varargout{2} = struct('convexity','convex','monotonicity','milp','definiteness','positive','model','integer');

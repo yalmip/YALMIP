@@ -139,7 +139,7 @@ switch nargin
                 inparg = extsubsref(X,1:size(X,1),i);
                 if isnumeric(inparg)
                     y = [y min(inparg)];
-                    return
+                    continue
                 end
                 inparg = removeInf(inparg);
                 if  isnumeric(inparg)

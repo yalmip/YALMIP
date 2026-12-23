@@ -37,7 +37,7 @@ end
 % sort out tricky cases where the problem is nonlinear in the parameters
 % but linear/convex QP in the remaining
 nonlinear_parameters = [];
-if ~((all(is(F,'linear')) && (is(h,'quadratic') || is(h,'linear'))))
+if ~(all(is(F,'linear')) && (isa(h,'double') || is(h,'quadratic') || is(h,'linear')))
     % All monomials 
     nonlinear_parameters = [];
     all_terms = recover(unique([getvariables(F) getvariables(h)]));
@@ -95,6 +95,11 @@ if isempty(ops)
     ops = sdpsettings;
 end
 
+% Unconstrained exports may have a 0-by-0 constraint matrix. Preserve
+% the constant and variable columns when selecting empty blocks below.
+if isempty(model.F_struc)
+    model.F_struc = sparse(0,1+numel(model.c));
+end
 % Ex==f
 E = model.F_struc(1:model.K.f,2:end);
 f = -model.F_struc(1:model.K.f,1);
@@ -173,7 +178,7 @@ any_equalities = size(E,1)>0;
 Lambda = sdpvar(size(A,1),1); % Ax  <=b
 mu     = sdpvar(size(E,1),1); % Ex+f==0
 
-if ops.kkt.dualbounds
+if ops.kkt.dualbounds && any_inequalities
     if ops.verbose
         disp('Starting derivation of dual bounds (can be turned off using option kkt.dualbounds)');
     end

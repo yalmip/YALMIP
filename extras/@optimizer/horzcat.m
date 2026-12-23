@@ -61,6 +61,9 @@ for i = 1:nargin
         model.lb = max(model.lb,other.lb);
         model.ub = min(model.ub,other.ub);
         model.infeasible = model.infeasible || other.infeasible || any(model.lb>model.ub);
+        if other.infeasible && isfield(other,'invalidParameters')
+            model.invalidParameters = true;
+        end
         model.f = model.f + other.f;
         model.c = model.c + other.c;
         model.Q = model.Q + other.Q;
@@ -84,6 +87,7 @@ model.f = model.f/nargin;
 model.c = model.c/nargin;
 model.Q = model.Q/nargin;
 if all(cellfun('isempty',data(2:end)))
+    checkMergedSolver(model);
     P.model = model;
     return
 end
@@ -124,7 +128,40 @@ for k = 1:length(fields)
     end
 end
 model.F_struc = data([selected{:}],:);
+checkMergedSolver(model);
 P.model = model;
+
+function checkMergedSolver(model)
+% Concatenation keeps the first solver. Its adapter receives the merged
+% rows directly, without the cone conversions performed during export.
+solver = model.solver;
+if model.infeasible || strcmpi(solver.tag,'none')
+    return
+end
+if isempty(model.parameterIndex)
+    % A 'nosolve' instance has already eliminated its parameters.
+    free = 1:numel(model.c);
+else
+    free = model.keepingthese;
+end
+if ~solver.objective.quadratic.convex && ~solver.objective.quadratic.nonconvex && ...
+        nnz(model.Q) && nnz(model.Q(free,free))
+    error('YALMIP:optimizer:UnsupportedObjective', ...
+        'The first optimizer''s solver cannot handle the merged quadratic objective.')
+end
+K = model.K;
+ineq = solver.constraint.inequalities;
+% Parameter-only SOC and SDP blocks are checked during substitution.
+if (any(K.q) && ~ineq.secondordercone.linear && ...
+        nnz(model.F_struc(startofSOCPCone(K)+(0:sum(K.q)-1),1+free))) || ...
+   (any(K.s) && ~ineq.semidefinite.linear && ...
+        nnz(model.F_struc(startofSDPCone(K)+(0:sum(K.s.^2)-1),1+free))) || ...
+   (any(K.r) && ~ineq.rotatedsecondordercone.linear) || ...
+   (K.e && ~solver.exponentialcone) || (any(K.p) && ~solver.powercone) || ...
+   (any(K.c) && ~solver.constraint.complementarity.linear)
+    error('YALMIP:optimizer:UnsupportedConstraints', ...
+        'The first optimizer''s solver cannot handle the merged constraint types.')
+end
 
 function [keep,rows] = uniqueBlocks(data,rows,keys,lengths)
 % Rows within a cone cannot be removed individually. Compare only

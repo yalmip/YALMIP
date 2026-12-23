@@ -62,34 +62,54 @@ monomvalue = prod(aux,2);
 removethese = model.removethese;
 keepingthese = model.keepingthese;
 
-% Look for constraints which evaluate to inf + a'*x + b >= 0
-infinite_monoms = removethese(isinf(monomvalue(removethese)));
-if ~isempty(infinite_monoms)
-    if any(model.K.l)
-        A = model.F_struc(model.K.f + 1:model.K.f + model.K.l,1 + infinite_monoms);
-        redundant = find(all(A,2));
-        model.F_struc(model.K.f + redundant,:)=[];
-        model.K.l = model.K.l - length(redundant);
-    end
-    % If that infinite variable is used nowhere else, simply zero it so we
-    % don't get any inf*0 expressions as these leads to nan
-    if ~any(model.F_struc(:,1+infinite_monoms))
-        monomvalue(infinite_monoms)=0;
-    end
-end
-
 value = monomvalue(removethese);
 monomgain = monomvalue(keepingthese);
 
+% An infinite bound can relax an inequality. Nonfinite objective terms
+% and coefficients of remaining variables cannot be sent to a solver.
+infinite = isinf(value);
+if any(isnan(value)) || any(~isfinite(monomgain)) || ...
+        (any(infinite) && (nnz(model.c(removethese(infinite))) || nnz(model.Q(:,removethese(infinite)))))
+    model.infeasible = 1;
+    model.invalidParameters = true;
+    return
+end
 if ~isempty(model.F_struc)
     b = model.F_struc(:,1);
     B = model.F_struc(:,1+removethese);
-    model.F_struc(:,1) = b+B*value;
+    if any(infinite)
+        % Even a sparse column times scalar Inf produces NaNs at zero
+        % entries. Accumulate just the nonzero terms, including opposite
+        % infinities that cancel to NaN in the same row.
+        [rows,cols,coeffs] = find(B(:,infinite));
+        limits = value(infinite);
+        value(infinite) = 0;
+        delta = sparse(rows,1,coeffs(:).*limits(cols(:)),numel(b),1);
+        shifted = b+B*value+delta;
+    else
+        shifted = b+B*value;
+    end
+    bad = find(isinf(shifted) | isnan(shifted));
+    if ~isempty(bad)
+        % Classify the signed shift, including overflow in B*value.
+        if any(isnan(shifted(bad))) || any(bad>model.K.f+model.K.l)
+            model.infeasible = 1;
+            model.invalidParameters = true;
+            return
+        elseif any(bad<=model.K.f) || any(shifted(bad)<0)
+            model.infeasible = 1;
+            return
+        end
+        % All remaining infinite rows are +Inf >= 0. Remove them with
+        % the other constant inequalities below.
+        model.F_struc(bad,2:end) = 0;
+    end
+    model.F_struc(:,1) = shifted;
     model.F_struc(:,1+removethese) = [];
     model.F_struc = model.F_struc*diag(sparse([1;monomgain]));
 else
-    % Clean up 0-dim row
     model.F_struc = [];
+    value(infinite) = 0;
 end
 
 if model.K.f + model.K.l
@@ -112,14 +132,6 @@ if model.K.f + model.K.l
         model.F_struc(candidates,:) = [];
         model.K.f = model.K.f-nnz(eq);
         model.K.l = model.K.l-nnz(~eq);
-    end
-end
-if any(model.K.l)
-    % Find constraints f(x) <= inf and remove these
-    candidates = find(isinf(model.F_struc(model.K.f + (1:model.K.l),1)) & (model.F_struc(model.K.f + (1:model.K.l),1))>0);
-    if ~isempty(candidates)                       
-        model.F_struc(model.K.f + candidates,:) = [];
-        model.K.l = model.K.l - length(candidates);        
     end
 end
 if any(model.K.q)
