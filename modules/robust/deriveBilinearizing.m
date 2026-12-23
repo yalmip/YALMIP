@@ -15,7 +15,6 @@ Fi = Fi(:);
 for i = 1:length(Fi)
     pij = Fi(i);
     [c,v] = coefficients(pij,w);
-    c = clean(c,1e-12);
     for k = 1:length(c)
         if degree(v(k)) > order
             if isa(c(k),'double')
@@ -24,7 +23,16 @@ for i = 1:length(Fi)
                     return
                 end
             else
-                BilinearizeringConstraints = BilinearizeringConstraints + (c(k) == 0);
+                % Even a small coefficient can multiply an arbitrarily
+                % large uncertainty. Normalize the equation as a whole.
+                ck = c(k);
+                scale = max(abs(nonzeros(getbase(ck))));
+                if ~isempty(scale)
+                    if scale~=1
+                        ck = ck/scale;
+                    end
+                    BilinearizeringConstraints = BilinearizeringConstraints + (ck == 0);
+                end
             end
         end
     end

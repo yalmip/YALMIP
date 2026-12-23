@@ -7,7 +7,9 @@ function p = addSDPextendable(p)
 % Waste of memory, but models are small normally
 
 p.sdpextendable = 0;
-if ~(length(p.K.s)==1 && any(p.K.s))    
+% Changing the continuous coordinate alone is valid only for affine data.
+% It may be an evaluated variable or affect a dependent expression.
+if ~(length(p.K.s)==1 && any(p.K.s)) || ~isempty(p.evalMap) || any(p.variabletype)
     return
 end
 simplecase = length(p.noninteger_variables)==1;

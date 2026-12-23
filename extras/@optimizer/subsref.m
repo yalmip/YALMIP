@@ -289,6 +289,9 @@ elseif isequal(subs.type,'{}')
         % Turn off equality presolving for simple programs. equality
         % presolve has benefits when the are stuff like log
         self.model.presolveequalities = length(self.model.evalMap) > 0;
+        if ~NoSolve && ~self.model.infeasible && ~isempty(self.model.semicont_variables)
+            self.model = restrictSemicontinuousDomains(self.model);
+        end
         if ~self.model.infeasible
             if self.model.options.warmstart
                 if ~isempty(self.lastsolution)
@@ -413,6 +416,22 @@ elseif isequal(subs.type,'{}')
     varargout{5} = self;
     varargout{6} = output;
 end
+
+function model = restrictSemicontinuousDomains(model)
+% Solver adapters can fold singleton rows into the optional interval.
+% Original interval bounds are already in lb/ub. Remaining singleton
+% rows are mandatory, so first rule out any branches they exclude.
+j = model.semicont_variables;
+[L,U] = find_lp_bounds(model.F_struc,struct('f',model.K.f,'l',model.K.l));
+zero = L(j)<=0 & U(j)>=0;
+interval = max(L(j),model.lb(j))<=min(U(j),model.ub(j));
+if any(~zero & ~interval)
+    model.infeasible = 1;
+    return
+end
+model.lb(j(~interval)) = 0;
+model.ub(j(~interval)) = 0;
+model.semicont_variables = j(zero & interval);
 
 function [model,kept] = instantiate(self,removed,data,parameters,preserveColumns)
 partial = numel(removed)<numel(parameters);

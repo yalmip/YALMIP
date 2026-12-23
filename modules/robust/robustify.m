@@ -147,12 +147,20 @@ end
 [UncertainModel.F_xw,F_elimination] = filter_eliminatation(UncertainModel.F_xw,w,1,ops);
 F_robust = F_robust + F_elimination;
 
-% Equality constraints cannot be part of an uncertain problem. Any
-% dependence w.r.t w in equalities has to be removed
 F_eq = extractConstraints(UncertainModel.F_xw,'equality');
 UncertainModel.F_xw = UncertainModel.F_xw - F_eq;
-[F_eq_left,F_eliminate_equality] = filter_eliminatation(F_eq,w,0,ops);
-F_robust = F_robust + F_eliminate_equality + F_eq_left;
+if length(F_eq)>0 && hasAffineDependencies(Uncertainty)
+    % With affine dependencies in W, the individual coefficients of an
+    % identity need not vanish. Bound both signs over the actual set.
+    residual = sdpvar(F_eq);
+    if ~isreal(residual)
+        residual = [real(residual(:));imag(residual(:))];
+    end
+    UncertainModel.F_xw = UncertainModel.F_xw + (residual(:)>=0) + (residual(:)<=0);
+else
+    [F_eq_left,F_eliminate_equality] = filter_eliminatation(F_eq,w,0,ops);
+    F_robust = F_robust + F_eliminate_equality + F_eq_left;
+end
 
 % The problem should now be linear in the uncertainty, with no uncertain
 % equality constraints. Hence, now we apply explicit maximization,
@@ -249,6 +257,20 @@ if ops.verbose
     disp('***** Derivation of robust counterpart done ***********************');
 end
 
+
+function yes = hasAffineDependencies(uncertainty)
+yes = uncertainty.Zmodel.K.f>0;
+if ~yes
+    for i = 1:numel(uncertainty.uncertaintyTypes)
+        group = uncertainty.separatedZmodel{i};
+        kind = uncertainty.uncertaintyTypes{i};
+        if (strcmp(kind,'inf-norm') && any(group.lb==group.ub)) || ...
+                (ismember(kind,{'1-norm','2-norm'}) && group.r==0)
+            yes = true;
+            return
+        end
+    end
+end
 
 function [F_xw,F_robust] = pruneCertain(F_new,F_robust,F_xw,w);
 for i = 1:length(F_new)

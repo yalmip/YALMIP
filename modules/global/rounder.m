@@ -44,7 +44,12 @@ if ismember('shifted round',p.options.bnb.rounding)
         xtemp = fix_downforce(p,xtemp);
         xtemp = fix_cardinality(p,xtemp,xtest);
         xtemp = fix_semivar(p,xtemp);        
-        xtemp = setnonlinearvariables(p,xtemp);
+        if ~isempty(p.nonlinears)
+            xtemp = evaluate_nonlinear(p,xtemp);
+            if ~isreal(xtemp) || any(~isfinite(xtemp))
+                continue
+            end
+        end
               
         if ~isequal(xtemp,oldxtemp)
             oldxtemp=xtemp;

@@ -1,8 +1,12 @@
 function p = smashFixed(p,action)
-if p.feasible && ~isempty(p.F_struc)
+% Even with no constraint rows the column count determines the number
+% of variables for solver interfaces that infer it from F_struc.
+if p.feasible && size(p.F_struc,2)>0
     r = find(p.lb == p.ub);
     if ~isempty(r)
-        p.F_struc(:,1) = p.F_struc(:,1) + p.F_struc(:,1+r)*p.lb(r);
+        if ~isempty(p.F_struc)
+            p.F_struc(:,1) = p.F_struc(:,1) + p.F_struc(:,1+r)*p.lb(r);
+        end
         if nargin == 1 || strcmp(action,'keep')
             p.F_struc(:,1+r) = 0;
         elseif strcmp(action,'reduce')

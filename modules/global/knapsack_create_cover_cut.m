@@ -36,7 +36,10 @@ elseif any(a<0)
     a_(neg) = -a(neg);
     x_ = x;
     x_(neg) = 1-x(neg);
-    cut = knapsack_create_cover_cut(a_,b-sum(a(neg)),x_,alg);
+    % Complementation can nearly cancel b. Bound the sum before adding b.
+    [~,shift] = knapsackPrefixBounds(-a(neg));
+    capacity = b+shift(end);
+    cut = knapsack_create_cover_cut(a_,capacity+eps(full(capacity)),x_,alg);
     % we know have a cut, cut(1) + cut(2:end)*y >=0
     %                     cut(1) + cut(2:end)(1-x) >= 0
     %                     cut(1) + sum(cut(2:end)) + (-cut(2))*x >= 0
@@ -61,7 +64,7 @@ switch alg
         error('Unsupport cover cut separation')
 end
 % Initial cover
-C = min(find(cumsum(a(loc))>b));
+C = find(knapsackPrefixBounds(a(loc))>b,1);
 if isempty(C)
     % Summation order can erase a rounding-sized cover violation.
     cut = [];

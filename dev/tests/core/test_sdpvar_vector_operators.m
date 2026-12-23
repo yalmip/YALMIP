@@ -50,13 +50,14 @@ function testConvolution(testCase)
 x = sdpvar(3,1);
 a = [1;2;3];
 assign(x,a);
-for kernel = {0,[1;0],[0;2;0],[0 2 0],[1 0]}
+for kernel = {0,[1;0],[0;2;0],[0 2 0],[1 0],[1;1i]}
     b = kernel{1};
     verifyEqual(testCase,value(conv(x,b)),conv(a,b));
     verifyEqual(testCase,value(conv(b,x)),conv(b,a));
     verifyEqual(testCase,value(conv(x.',b)),conv(a.',b));
     verifyEqual(testCase,value(conv(b,x.')),conv(b,a.'));
 end
+verifyEqual(testCase,value(conv(1i*x+2,[1 2])),conv(1i*a+2,[1 2]));
 end
 
 function testVectorTransforms(testCase)

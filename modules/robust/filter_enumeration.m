@@ -16,36 +16,37 @@ else
             if any(isinf((separatedZmodel{1}.lb))) | any(isinf(separatedZmodel{1}.ub))
                 error('You have unbounded uncertain variables')
             else
-                n = length(separatedZmodel{1}.lb);
-                vertices = [];
-                lb = separatedZmodel{1}.lb(:)';
-                ub = separatedZmodel{1}.ub(:)';
-                E = dec2bin(0:2^n-1,n)';
-                E = double(E(:))-48;
-                E = reshape(E,n,2^n);
-                vertices = (repmat(lb(:),1,2^n) + E.*(repmat(ub(:),1,2^n)-repmat(lb(:),1,2^n)))';
-                %for i = 0:2^n-1
-                %    vertices = [vertices;lb+dec2decbin(i,n).*(ub-lb)];
-                %end
+                % Branch only on free coordinates. Select the endpoints
+                % directly since lb+(ub-lb) can lose the upper endpoint.
+                lb = separatedZmodel{1}.lb(:);
+                ub = separatedZmodel{1}.ub(:);
+                free = find(lb~=ub);
+                n = length(free);
+                vertices = repmat(lb,1,2^n);
+                for i = 1:n
+                    high = logical(bitget(0:2^n-1,n-i+1));
+                    vertices(free(i),high) = ub(free(i));
+                end
                 if ops.verbose
-                    disp([' - Enumerated ' num2str(2^n) ' vertices'])
+                    disp([' - Enumerated ' num2str(size(vertices,2)) ' vertices'])
                 end
-                vertices = unique(vertices,'rows');
-                if ops.verbose & 2^n > size(vertices,1)
-                    disp([' - Reduced to ' num2str( size(vertices,1)) ' unique vertices'])
-                end
-                F = replaceVertices(F_xw,w,vertices',VariableType,ops);
+                F = replaceVertices(F_xw,w,vertices,VariableType,ops);
             end
             
         elseif length(uncertaintyTypes)==1 & isequal(uncertaintyTypes{1},'simplex')
             
             k = separatedZmodel{1}.simplexSum;
             n = length(w);
-            vertices = k*speye(n);
-            if ops.verbose
-                disp([' - Enumerated ' num2str(n) ' vertices'])
+            if k==0
+                vertices = sparse(n,1);
+            else
+                vertices = k*speye(n);
             end
-            vertices = pruneequalities(vertices,Zmodel);
+            if ops.verbose
+                disp([' - Enumerated ' num2str(size(vertices,2)) ' vertices'])
+            end
+            % These vertices already satisfy the defining equality by
+            % construction, independently of the scaling of its row.
             F = replaceVertices(F_xw,w,vertices,VariableType,ops);
             
             
@@ -76,15 +77,33 @@ else
             A = -aux.F_struc((1+K.f):(K.f + K.l),2:end);
             b =  aux.F_struc((1+K.f):(K.f + K.l),1);
             
-            % Extract equalities Ex == f and project
-            % Bunch of try-catch definsive as this assumes MPT
-            % If fails we try internal crappy enumerator
+            % Project onto the affine space E*x=f before enumeration.
             P = [];
             if any(K.f)
-                f = aux.F_struc(1:K.f,1);
+                f = full(aux.F_struc(1:K.f,1));
                 E = -full(aux.F_struc(1:K.f,2:end));
-                En = null(E);
-                x0 = (E\f);
+                scale = max(abs(E),[],2);
+                scale(scale==0) = 1;
+                E = bsxfun(@rdivide,E,scale);
+                f = f./scale;
+                % Use the same numerical rank for a particular solution
+                % and the null space, including repeated equality rows.
+                [U,S,V] = svd(E,0);
+                sigma = diag(S(:,1:min(size(S))));
+                r = nnz(sigma>max(size(E))*eps(max(sigma)));
+                x0 = V(:,1:r)*((U(:,1:r)'*f)./sigma(1:r));
+                En = V(:,r+1:end);
+                checkEqualities(x0,Zmodel);
+                if isempty(En)
+                    % Equalities fix every uncertain coordinate. There is
+                    % no reduced polytope to pass to the hull algorithm.
+                    scale = abs(b)+sum(abs(A),2)*norm(x0,inf);
+                    if any(A*x0-b > 16*eps*(size(A,2)+1)*scale)
+                        error('YALMIP:EmptyUncertaintySet','The uncertainty space is infeasible.')
+                    end
+                    F = replaceVertices(F_xw,w,x0,VariableType,ops);
+                    return
+                end
                 % x = null(E)*z + x0, A*(null(E)*z + x0) <= b
                 b = full(b-A*x0);
                 A = full(A*En);                
@@ -94,7 +113,7 @@ else
                 end
             else
                 x0 = zeros(size(A,2),1);
-                En = eye(size(A,2));
+                En = speye(size(A,2));
                 try
                     P = polytope(full(A),full(b));
                 catch
@@ -122,9 +141,7 @@ else
             % Map back to original variables
             vertices = repmat(x0,1,size(vertices,2)) + En*vertices;
             
-            % The vertex enumeration was done without any equality constraints.
-            % We know check all vertices so see if they satisfy equalities.
-            vertices = pruneequalities(vertices,Zmodel);
+            checkEqualities(vertices,Zmodel);
             if ops.verbose
                 disp([' - Enumerated ' num2str(size(vertices,2)) ' vertices'])
             end
@@ -141,37 +158,39 @@ F_xw_lp = F_xw(find(is(F_xw,'elementwise')));
 F_xw_socp_sdp = F_xw -  F_xw_lp;
 F = ([]);
 
-x_Flp = depends(F_xw_lp);
-uncAux = yalmip('auxvariablesW');
-uncAux = recover(intersect(x_Flp,VariableType.aux_with_w_dependence));
-if isequal(ops.robust.auxreduce,'none')
-    uncAux = [];
+uncAux = [];
+if ~isequal(ops.robust.auxreduce,'none') && ~isempty(VariableType.aux_with_w_dependence)
+    uncAux = recover(intersect(depends(F_xw),VariableType.aux_with_w_dependence));
+end
+if ~isempty(uncAux)
+    % LP and conic rows at the same vertex share their auxiliaries.
+    n = size(vertices,2);
+    z = sdpvar(repmat(length(uncAux),1,n),ones(1,n),'full');
+    if n==1
+        z = {z};
+    end
 end
 
 if length(F_xw_lp)>0
     rLP = [];
-    if ~isempty(uncAux)
-        z = sdpvar(repmat(length(uncAux),1,size(vertices,2)),repmat(1,1,size(vertices,2)),'full');
-    end
+    lp = sdpvar(F_xw_lp);
     for i = 1:size(vertices,2)
-        temp = replace(sdpvar(F_xw_lp),w,vertices(:,i),0);
+        temp = replace(lp,w,vertices(:,i),0);
         if ~isempty(uncAux)
             temp = replace(temp,uncAux,z{i});
         end
         rLP = [rLP;temp];
     end
     
-    % FIXME: More general detection of silly constraints
-    if isa(rLP,'double') & all(rLP>=-eps^0.75)
-        F = ([]);
-    else
-        % Easily generates redundant constraints
-        [aux,index] = uniquesafe(getbase(rLP),'rows');
-        try
-            F = (rLP(index(randperm(length(index)))) >= 0);
-        catch
-            1
+    if isnumeric(rLP)
+        if any(rLP(:)<0)
+            t = sdpvar(1);
+            F = [t;-t-1]>=0;
+            return
         end
+    else
+        [~,index] = uniquesafe(getbase(rLP),'rows');
+        F = (rLP(index) >= 0);
     end
 end
 
@@ -182,10 +201,13 @@ for j = 1:length(F_xw_socp_sdp)
         if ~isempty(uncAux)
             temp = replace(temp,uncAux,z{i});
         end
-        if is(F_xw_socp_sdp(j),'socp')
+        if length(temp)==0
+            continue
+        end
+        if is(temp,'socp')
             B = getbase(temp);
             % Has this been simplified to norm(constant)<=
-            if ~any(B(2:end,2:end))
+            if ~nnz(B(2:end,2:end))
                 temp = sdpvar(temp);
                 F = F + [temp(1)>=norm(B(2:end,1))];
             else
@@ -197,16 +219,18 @@ for j = 1:length(F_xw_socp_sdp)
     end
 end
 
-function vertices = pruneequalities(vertices,Zmodel)
-K = Zmodel.K;
-% The vertex enumeration was done without any equality constraints.
-% We know check all vertices so see if they satisfy equalities.
-if any(K.f)
-    Aeq = -Zmodel.F_struc(1:K.f,2:end);
-    beq =  Zmodel.F_struc(1:K.f,1);
-    feasible = sum(abs(Aeq*vertices - repmat(beq,1,size(vertices,2))),1) < 1e-6;
-    vertices = vertices(:,feasible);
-    if isempty(feasible)
-        error('The uncertainty space is infeasible.')
+function checkEqualities(vertices,Zmodel)
+% Dropping a vertex would weaken the robust counterpart. Check the
+% backward error of each projected equation instead of filtering points.
+if isempty(vertices) || any(~isfinite(vertices(:)))
+    error('YALMIP:InvalidVertices','No finite uncertainty vertices were obtained.')
+end
+if Zmodel.K.f
+    A = -Zmodel.F_struc(1:Zmodel.K.f,2:end);
+    b = Zmodel.F_struc(1:Zmodel.K.f,1);
+    residual = abs(bsxfun(@minus,A*vertices,b));
+    scale = bsxfun(@plus,sum(abs(A),2)*max(abs(vertices),[],1),abs(b));
+    if any(any(residual>16*eps*(size(A,2)+1)*scale))
+        error('YALMIP:InvalidVertices','The vertices do not satisfy the uncertainty equalities.')
     end
 end

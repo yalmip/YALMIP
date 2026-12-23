@@ -37,7 +37,13 @@ end
 if ~isinf(upper) && p.all_integers && all(p.ub <= 1) && all(p.lb >= 0)
     % Normal exclusion on binary
     for i = 1:min(size(allSolutions,2),10)
-        [b,a] = exclusionCut(allSolutions(:,end-i+1),1);
+        % An integer may have a binary domain only in this subtree. A
+        % sibling incumbent containing 2 would otherwise exclude 1 here.
+        incumbent = allSolutions(:,end-i+1);
+        if ~all(incumbent==0 | incumbent==1) || any(incumbent<p.lb | incumbent>p.ub)
+            continue
+        end
+        [b,a] = exclusionCut(incumbent,1);
         p = addInequality(p,[b a]);
     end
 end

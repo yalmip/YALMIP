@@ -49,6 +49,17 @@ if ~isempty(model.precalc.jj2)
     aux(model.precalc.index2) = value(model.precalc.jj2);
 end
 
+% A fractional power or a callback outside its real domain can give a
+% finite complex factor. Reject this sample before comparing residuals
+% (relational operators ignore imaginary parts) or invoking a solver.
+if ~isreal(aux)
+    if any(imag(aux(:)))
+        model.infeasible = 1;
+        model.invalidParameters = true;
+        return
+    end
+    aux = real(aux);
+end
 monomvalue = prod(aux,2);
 
 removethese = model.removethese;

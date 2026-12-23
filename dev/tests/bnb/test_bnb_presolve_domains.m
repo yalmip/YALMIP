@@ -13,6 +13,88 @@ testCase.assertEqual(sol.problem,0);
 testCase.verifyEqual(value([t;b]),[0;0],'AbsTol',1e-5);
 testCase.verifyEqual(value(h),1,'AbsTol',1e-5);
 
+function test_callback_incumbent_cost(testCase)
+% Counting exp(0) as zero at the root would prune the better b=1 node.
+t = sdpvar(1);
+b = binvar(1);
+h = exp(t)-2*b;
+ops = sdpsettings('solver','bnb','bnb.solver','fmincon','verbose',0,'savesolveroutput',1);
+sol = optimize([0<=t<=2,t>=b],h,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value([t;b]),[1;1],'AbsTol',1e-5);
+testCase.verifyEqual([value(h) sol.solveroutput.lower sol.solveroutput.upper], ...
+    (exp(1)-2)*ones(1,3),'AbsTol',1e-5);
+
+function test_callback_bounds_survive_presolve(testCase)
+% Each nonlinear bound forces t>0, hence b=1. The lifted callback value
+% is neither a free solver variable nor an independent root guess.
+t = sdpvar(1);
+b = binvar(1);
+ops = sdpsettings('solver','bnb','bnb.solver','fmincon','verbose',0,'savesolveroutput',1);
+for bound = {exp(-t)<=.5,log(t+1)>=.5,.4<=exp(-t)<=.5}
+    F = [0<=t<=2,t<=b,bound{1}];
+    sol = optimize(F,b,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-6);
+    testCase.verifyEqual([value(b) sol.solveroutput.lower sol.solveroutput.upper], ...
+        ones(1,3),'AbsTol',1e-6);
+end
+
+function test_sibling_general_integer_incumbent(testCase)
+% The upper branch finds [2;1]. In the lower branch i=1, so a binary
+% exclusion cut for the sibling would incorrectly exclude [1;1].
+i = intvar(1);
+b = binvar(1);
+F = [1<=i<=2,b>=i-1.5,b>=1.5-i];
+ops = sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0,'savesolveroutput',1);
+sol = optimize(F,i+2*b,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value([i;b]),[1;1],'AbsTol',1e-8);
+testCase.verifyEqual([sol.solveroutput.lower sol.solveroutput.upper],[3 3],'AbsTol',1e-8);
+
+function test_callback_bound_kept_once(testCase)
+t = sdpvar(1);
+[~,~,~,p] = export(exp(t)<=2,t,sdpsettings('solver','+none','verbose',0));
+p = compile_nonlinear_table(p);
+p.KCut.f = [];
+p.KCut.l = [];
+for remove = [0 1]
+    q = presolve_bounds_from_modelbounds(p,remove);
+    model = yalmip2nonlinearsolver(q);
+    testCase.verifyEqual(full(model.Anonlinineq),[0 1]);
+    testCase.verifyEqual(full(model.bnonlinineq),2);
+end
+
+function test_product_bounds_stronger_than_factor_box(testCase)
+% The box implies [0,4] for both products. Imposing the same bounds a
+% second time can make the local solve degenerate at zero.
+x = sdpvar(2,1);
+y = x(1)*x(2);
+z = x(2)^2;
+[~,~,~,p] = export([0<=x<=2,0<=y<=4,0<=z<=4],x(1),sdpsettings('solver','+none','verbose',0));
+p = compile_nonlinear_table(p);
+p.KCut.f = [];
+p.KCut.l = [];
+q = presolve_bounds_from_modelbounds(p,1);
+q.ub(q.nonlinears) = 4;
+model = yalmip2nonlinearsolver(q);
+testCase.verifyEmpty(model.Anonlinineq);
+q.ub(q.nonlinears) = 3;
+model = yalmip2nonlinearsolver(q);
+testCase.verifyEqual(full(model.Anonlinineq(:,q.nonlinears)),eye(2));
+testCase.verifyEqual(full(model.bnonlinineq),[3;3]);
+
+function test_invalid_callback_relaxation(testCase)
+% An adapter reporting a zero solution has ignored the bound on exp(-t).
+t = sdpvar(1);
+b = binvar(1);
+opts = sdpsettings('solver','bnb','bnb.solver','fmincon','verbose',0,'savesolveroutput',1);
+[~,~,~,p] = export([0<=t<=2,t<=b,exp(-t)<=.5],b,opts);
+p.solver.lower.call = @(node) struct('problem',0,'solvertime',0,'Primal',zeros(size(node.c)));
+out = bnb(p);
+testCase.verifyEqual(out.problem,4);
+testCase.verifyEqual(out.solveroutput.upper,inf);
+
 function test_knapsack_uses_global_columns(testCase)
 % Column 1 is continuous and column 5 is a binary outside the knapsack.
 % Exercise a cardinality row and a weighted row with a derived cover.

@@ -496,7 +496,15 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         if output.problem ~= 0
             x = zeros(length(p.c),1);
         else
-            x = setnonlinearvariables(p,output.Primal);
+            x = output.Primal(:);
+            if ~isempty(p.nonlinears)
+                x = evaluate_nonlinear(p,x);
+                % Callback bounds may no longer be present as LP rows.
+                % Check the evaluated relaxation before using its cost.
+                if ~isreal(x) || any(~isfinite(x)) || ~checkfeasiblefast(p,x,p.options.bnb.feastol)
+                    output.problem = 4;
+                end
+            end
             if unboundedRelaxation
                 if isfinite(p.lower) || ~checkfeasiblefast(p_node,x,p.options.bnb.feastol)
                     output.problem = 4;
@@ -544,8 +552,10 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             % caller requests the unrounded solution.
             trial = x;
             trial(p.integral_variables) = round(trial(p.integral_variables));
-            trial = setnonlinearvariables(p,trial);
-            accept = checkfeasiblefast(p,trial,p.options.bnb.feastol);
+            if ~isempty(p.nonlinears)
+                trial = evaluate_nonlinear(p,trial);
+            end
+            accept = isreal(trial) && all(isfinite(trial)) && checkfeasiblefast(p,trial,p.options.bnb.feastol);
             if accept && ~unboundedRelaxation
                 incumbentCost = computecost(p.f,p.c,p.Q,trial,p);
                 scale = 1e-3 + abs(cost) + abs(incumbentCost);
@@ -577,8 +587,6 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         non_integer_integer = p.integer_variables;
         non_semivar_semivar = p.semicont_variables;
     end
-    
-    x  = setnonlinearvariables(p,x);
     
     TotalIntegerInfeas = sum(abs(round(x(non_integer_integer))-x(non_integer_integer)));
     TotalBinaryInfeas = sum(abs(round(x(non_integer_binary))-x(non_integer_binary)));

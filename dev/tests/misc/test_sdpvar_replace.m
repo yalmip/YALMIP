@@ -14,3 +14,19 @@ sdpvar x t
 p = x^2+t;
 y = replace(p,t,0);
 testCase.assertTrue(isequal(getbase(y), getbase(x^2)))
+
+function testConstantConstraints(testCase)
+x = sdpvar(1);
+u = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for G = {u>=1,u==1,cone([1;0],u),[u 1;1 1]>=0,...
+        blkdiag(1e18,[u .5;.5 1])>=0}
+    F = [x>=2,G{1}];
+    violated = replace(F,u,0);
+    s = optimize([violated,x<=3],x,ops);
+    verifyEqual(testCase,s.problem,1,s.info);
+    satisfied = replace(F,u,1);
+    s = optimize([satisfied,x<=3],x,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(x),2,'AbsTol',1e-7);
+end

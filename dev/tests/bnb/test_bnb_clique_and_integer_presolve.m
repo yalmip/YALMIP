@@ -66,6 +66,41 @@ for s = [-1 1]
 end
 end
 
+function testDecimalKnapsackBoundary(testCase)
+% .1+.2 rounds just above .3. Both items still fit at the boundary.
+x = binvar(2,1);
+ops = settings('linprog');
+ops.savesolveroutput = 1;
+for scale = [.01 1 10 1e3]
+    for rhs = [.3 .29]
+        F = scale*[.1 .2]*x<=scale*rhs;
+        sol = optimize(F,-sum(x),ops);
+        testCase.assertEqual(sol.problem,0,sol.info);
+        expected = -(1+(rhs==.3));
+        testCase.verifyEqual([-value(sum(x)) sol.solveroutput.lower sol.solveroutput.upper], ...
+            expected*ones(1,3),'AbsTol',1e-8);
+        testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-8);
+    end
+end
+end
+
+function testRoundoffInCoverSeparation(testCase)
+for scale = [1e-8 1 1e8]
+    testCase.verifyEmpty(derivecliques(scale*[.1 .2],scale*.3));
+    testCase.verifyNotEmpty(derivecliques(scale*[.1 .2],scale*.29999));
+    for algorithm = {'crowder','gu'}
+        % The first two items fit exactly. Only the third makes a cover.
+        cut = knapsack_create_cover_cut(scale*[.1 .2 .3],scale*.3,[1;1;.5],algorithm{1});
+        testCase.assertNotEmpty(cut);
+        testCase.verifyGreaterThanOrEqual(full(cut*[1;1;1;0]),0);
+        testCase.verifyLessThan(full(cut*[1;1;1;1]),0);
+    end
+    % .1+.7 can also round below .8 in a covering row.
+    cut = knapsack_cheapcut(scale*[-.8 .1 .7 .8]);
+    testCase.verifyGreaterThanOrEqual(full(cut*[1;1;1;0]),0);
+end
+end
+
 function ops = settings(solver)
 ops = sdpsettings('solver','bnb','bnb.solver',solver,'verbose',0);
 end

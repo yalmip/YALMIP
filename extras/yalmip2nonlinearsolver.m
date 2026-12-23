@@ -29,6 +29,8 @@ nonlinearindicies = union(find(model.variabletype~=0),model.evalVariables);
 linearindicies    = setdiff(find(model.variabletype==0),nonlinearindicies);
 model.nonlinearindicies = nonlinearindicies;
 model.linearindicies    = linearindicies;
+model = compile_bilinearslist(model);
+model = compile_quadraticslist(model);
 
 model.Anonlinineq = [];
 model.bnonlinineq = [];
@@ -54,7 +56,7 @@ else
     beq = [];
 end
 
-% Find nonlinear eualities implied by lower and upper bounds
+% Find nonlinear equalities implied by lower and upper bounds
 if ~isempty(ub) && ~isempty(lb)
     nonlinearequality = find(lb(nonlinearindicies) == ub(nonlinearindicies));
     if ~isempty(nonlinearequality)
@@ -85,6 +87,50 @@ if any(model.K.l)
 else
     A = [];
     b = [];
+end
+
+% Presolve can move e.g. exp(x)<=2 into an upper bound on the evaluated
+% variable. The solver sees only the independent variables, so preserve
+% such bounds as constraint rows before projecting the box below. Fixed
+% expressions already have an equality above.
+if ~isempty(nonlinearindicies) && ~isempty(lb) && ~isempty(ub)
+    j = nonlinearindicies(lb(nonlinearindicies)~=ub(nonlinearindicies));
+    L = -inf(length(c),1);
+    U = inf(length(c),1);
+    % BMIBNB also propagates the factor box onto every product. Adding
+    % those bounds again as active nonlinear constraints can make a
+    % feasible local problem degenerate, particularly at zero.
+    bidx = model.Bilinears;
+    if ~isempty(bidx)
+        i1 = model.BilinearsList(bidx,1);
+        i2 = model.BilinearsList(bidx,2);
+        corners = [lb(i1).*lb(i2) lb(i1).*ub(i2) ub(i1).*lb(i2) ub(i1).*ub(i2)];
+        corners(isnan(corners)) = 0; % zero times an unbounded endpoint
+        L(bidx) = min(corners,[],2);
+        U(bidx) = max(corners,[],2);
+    end
+    qidx = model.Quadratics;
+    if ~isempty(qidx)
+        i1 = model.QuadraticsList(qidx,1);
+        L(qidx) = max(0,max(lb(i1),-ub(i1))).^2;
+        U(qidx) = max(abs(lb(i1)),abs(ub(i1))).^2;
+    end
+    lower = j(lb(j)>L(j));
+    upper = j(ub(j)<U(j));
+    if ~isempty(lower) || ~isempty(upper)
+        if ~isempty(model.Anonlinineq)
+            % Some callers retain the original one-variable rows.
+            [L,U] = remove_bounds_from_Ab(model.Anonlinineq,model.bnonlinineq, ...
+                -inf(length(c),1),inf(length(c),1));
+            lower = lower(lb(lower)>L(lower));
+            upper = upper(ub(upper)<U(upper));
+        end
+        columns = [lower(:);upper(:)];
+        signs = [-ones(numel(lower),1);ones(numel(upper),1)];
+        rows = sparse(1:numel(columns),columns,signs,numel(columns),length(c));
+        model.Anonlinineq = [model.Anonlinineq;rows];
+        model.bnonlinineq = [model.bnonlinineq;-lb(lower);ub(upper)];
+    end
 end
 
 if ~isempty(lb)
@@ -199,11 +245,6 @@ requested = model.c | any(model.Q,2);
 [i,j,k] = find((model.deppattern(find(requested),:)));
 requested(j) = 1;
 model.frecursivederivativeprecompute = precomputeDerivative(model,requested);
-
-% Precomputed list of bilinear expressions, used in
-% apply_recursive_differentiation
-model = compile_bilinearslist(model);
-model = compile_quadraticslist(model);
 
 model.binary_variables  = find(ismember(linearindicies,model.binary_variables));
 model.integer_variables  = find(ismember(linearindicies,model.integer_variables));

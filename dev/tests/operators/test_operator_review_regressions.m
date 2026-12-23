@@ -1,6 +1,26 @@
 function tests = test_operator_review_regressions
 tests = functiontests(localfunctions);
 
+function test_hinge(testCase)
+x = sdpvar(2,1);
+z = [-2;2];
+h = [hinge(x) hinge(x,1) hinge(x,2) hinge(x,3) hinge(x,4)];
+expected = [0 0 4 0 16;2 2 4 8 16];
+assign(x,z);
+testCase.verifyEqual(value(h),expected);
+testCase.verifyEqual(hinge(z),expected(:,1));
+for p = 1:4
+    testCase.verifyEqual(hinge(z,p),expected(:,p+1));
+end
+% The epigraph must agree with direct evaluation for both signs.
+t = sdpvar(2,5,'full');
+d = optimize([x==z,t>=h],sum(t(:)),sdpsettings('solver','sedumi','verbose',0));
+testCase.assertEqual(d.problem,0,d.info);
+testCase.verifyEqual(value(t),expected,'AbsTol',1e-6);
+for p = {0,-1,1.5,Inf,NaN,[1 2]}
+    testCase.verifyError(@()hinge(x,p{1}),'YALMIP:hinge:InvalidPower');
+end
+
 function test_logsumexp(testCase)
 x = sdpvar(2,1);
 y = logsumexp(x);

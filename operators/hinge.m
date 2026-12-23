@@ -1,8 +1,7 @@
 function varargout = hinge(varargin)
-%HINGE Models convex operator max(0,x^p) for integer p>=1
+%HINGE Models max(0,x.^p) elementwise for integer p>=1
 %
-% t = hinge(x,p)
-
+% t = hinge(x,p) defaults to p = 1.
 
 switch class(varargin{1})
 
@@ -16,18 +15,16 @@ switch class(varargin{1})
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         X = varargin{1};
         if nargin == 1
-            p = 2;
+            p = 1;
         else
             p = varargin{2};
         end
-        if p <= 1
-            error('HINGE max(0,x^p) must have p>=1')
-        elseif ~(p==ceil(p))
-            error('HINGE max(0,x^p) must have integer p')
+        if ~isnumeric(p) || ~isscalar(p) || ~isreal(p) || ~isfinite(p) || p<1 || p~=floor(p)
+            error('YALMIP:hinge:InvalidPower','The hinge power must be a positive integer.')
         elseif p == 1
             varargout{1} = max(0,X);
         else
-            varargout{1} = yalmip('define',mfilename,X,p);
+            varargout{1} = InstantiateElementWise(mfilename,X,double(p));
         end
         
     case 'char' % YALMIP send 'model' when it wants the epigraph or hypograph
@@ -36,18 +33,18 @@ switch class(varargin{1})
             X = varargin{3}; % Third arg and above are the args user used when defining t.
             p = varargin{4};
 
-            convexity = 'convex';
-            if ~even(p)                    
-                    monotonicity = 'increasing';
-            else                    
-                    monotonicity = 'none';
+            e = sdpvar(1);
+            F = [e >= X, pospower(e,t,p)];
+            if even(p)
+                % For even powers max(0,X^p) equals abs(X)^p.
+                F = [F, e >= -X];
+                monotonicity = 'none';
+            else
+                monotonicity = 'increasing';
             end
             
-            e = sdpvar(1);
-            F = [e >= X, pospower(e,t,p)];                
-            
             varargout{1} = F;
-            varargout{2} = struct('convexity',convexity,'monotonicity',monotonicity,'definiteness','positive','model','graph');
+            varargout{2} = struct('convexity','convex','monotonicity',monotonicity,'definiteness','positive','model','graph');
             varargout{3} = X;
         end
     otherwise

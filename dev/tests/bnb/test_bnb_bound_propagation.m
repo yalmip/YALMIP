@@ -24,6 +24,21 @@ for s = [-1 1]
 end
 end
 
+function testFixedColumnsWithNoConstraintRows(testCase)
+% Branching in a box-constrained QP can fix a variable after all rows
+% have become bounds. The reduced model must have one column per variable
+% plus the constant, even if the matrix has zero rows.
+p.feasible = 1;
+p.F_struc = sparse(0,4);
+p.lb = [0;0;1];
+p.ub = [0;2;1];
+kept = smashFixed(p);
+testCase.verifySize(kept.F_struc,[0 4]);
+reduced = smashFixed(p,'delete');
+testCase.verifySize(reduced.F_struc,[0 2]);
+testCase.verifyTrue(issparse(reduced.F_struc));
+end
+
 function testFixedValueAndDegenerateInterval(testCase)
 x = semivar(1,1);
 for target = [0 1 2 3]

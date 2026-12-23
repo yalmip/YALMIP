@@ -11,6 +11,11 @@ end
 % eliminating a parameter later changes the problem type. Only a strictly
 % weaker bound can be removed, so the defining rows stay in the model.
 [lb,ub] = find_lp_bounds(model.F_struc,model.K,model.lb,model.ub);
+% The stored interval of a semicontinuous variable excludes its isolated
+% zero. Include both branches in the box used to prove redundancy.
+j = model.semicont_variables;
+lb(j) = min(lb(j),0);
+ub(j) = max(ub(j),0);
 if any(lb > ub)
     return
 end

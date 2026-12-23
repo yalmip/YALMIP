@@ -8,6 +8,8 @@ if numel(a)<2
 end
 a = a(:)';
 [a_,index] = sort(a,'ascend');
+% Only infer a conflict when the pair exceeds capacity beyond roundoff.
+b = b + 4*eps(full(b));
 if a_(end-1)+a_(end) <= b
     % There cannot be any cliques here
     cliques = {};

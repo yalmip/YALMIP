@@ -112,8 +112,7 @@ if (any(p.K.l) || any(p.K.f)) && ~isempty(binary)
                 % by deriving a cover
                 sx_ = sort(sx,'ascend');
                 b = p.knapsack.b{end};
-                v = p.knapsack.variables{end};
-                C = min(find(cumsum(sx_) > b));
+                C = find(knapsackPrefixBounds(sx_) > b,1);
                 % Could be a redundant knapsack, should have been
                 % pre-processed away though
                 if ~isempty(C)

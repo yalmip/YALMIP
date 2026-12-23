@@ -97,13 +97,20 @@ testCase.assertTrue(norm(value(x)-[.1;-0.1]) <= 1e-4);
 testCase.assertTrue(abs(value(u)-0) <= 1e-4);
 
 function test12(testCase)
-ops = sdpsettings('quadprog.Algorithm','interior-point-convex');
+% Resolving a 1e-3 displacement in this quadratic objective requires
+% accuracy beyond the default MIP gap of some automatic solver choices.
+ops = sdpsettings('solver','bnb','bnb.solver','quadprog',...
+    'quadprog.Algorithm','interior-point-convex','verbose',0);
 x = sdpvar(2,1);
 u = sdpvar(1);
-optimize([-10 <= [x;u] <= 10,implies(x==0.5,u == pi)],(x-.5)'*(x-.5),ops)
+sol = optimize([-10 <= [x;u] <= 10,implies(x==0.5,u == pi)],(x-.5)'*(x-.5),ops);
+testCase.assertEqual(sol.problem,0,sol.info);
 testCase.assertTrue(norm(value(x)-.5) <= 1e-3);
 
-optimize([-10 <= [x;u] <= 10,implies(x==0.5,u == 15,1e-3)],(x-.5)'*(x-.5),ops)
-testCase.assertTrue(~any(abs(value(x)-0.5)>1e-3));
+sol = optimize([-10 <= [x;u] <= 10,implies(x==0.5,u == 15,1e-3)],(x-.5)'*(x-.5),ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+% u=15 is impossible, so at least one entry must leave the zero band.
+testCase.verifyGreaterThanOrEqual(norm(value(x)-.5,inf),.98e-3);
+testCase.verifyLessThanOrEqual(norm(value(x)-.5,inf),1e-3);
 
 

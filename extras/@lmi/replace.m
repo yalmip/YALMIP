@@ -30,7 +30,18 @@ for i = 1:length(F.LMIid)
         end
         F.clauses{i}.extra.indicators = replace(F.clauses{i}.extra.indicators,X,W,expand);
     end
-    if isempty(F.clauses{i}.data) | isa(F.clauses{i}.data,'double')
+    if isempty(F.clauses{i}.data)
+        keep(i)=0;
+    elseif isa(F.clauses{i}.data,'double')
+        % Substitution can remove the last decision variable at a vertex.
+        % A violated constant must still make the model infeasible.
+        if violatedConstant(F.clauses{i}.type,F.clauses{i}.data)
+            % Keep a symbolic contradiction so optimize can return its
+            % ordinary infeasibility diagnostic, even for an empty model.
+            z = sdpvar(1);
+            F = lmi([z;-z-1]>=0);
+            return
+        end
         keep(i)=0;
     else
         keep(i)=1;
@@ -43,4 +54,42 @@ F.clauses = {F.clauses{find(keep)}};
 F.LMIid = [];
 for i = 1:length(F.clauses)
     F.LMIid = [F.LMIid yalmip('lmiid')];
+end
+
+function violated = violatedConstant(type,data)
+switch type
+    case 1
+        S = full((data+data')/2);
+        % Scale the diagonal before testing eigenvalues so a large
+        % unrelated diagonal entry cannot mask an indefinite block.
+        d = diag(S);
+        if any(d<0) || nnz(S(d==0,:))
+            violated = true;
+        elseif any(d)
+            D = sqrt(d(d>0));
+            S = S(d>0,d>0)./(D*D');
+            violated = min(eig(S)) < -size(S,1)*eps(norm(S,inf));
+        else
+            violated = false;
+        end
+    case 2
+        violated = any(data(:)<0);
+    case 3
+        violated = any(data(:)~=0);
+    case {4,54}
+        if type==4
+            data = data(:);
+        end
+        violated = false;
+        for i = 1:size(data,2)
+            if data(1,i)<norm(data(2:end,i))
+                violated = true;
+                return
+            end
+        end
+    case 5
+        violated = data(1)<0 || data(2)<0 || ...
+            norm(data(3:end))>sqrt(2)*sqrt(data(1))*sqrt(data(2));
+    otherwise
+        violated = false;
 end

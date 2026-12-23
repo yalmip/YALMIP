@@ -20,13 +20,8 @@ for i = 1:length(all_f)
         di = di + ci(1:length(center),:)'*center;
         bi = bi + Bi(:,1:length(center))*center;
         
-        used = find(full(any([full(Bi') ci],2)));
-        %ci = ci(used);
-        %Bi = Bi(:,used);
-        % Shift |w-center|, wtilde = w-center i.e. w=wtilde+center
-        %di = di + ci'*center;
-        %bi = bi + Bi*center;
-        if isequal(lastBici,[Bi' ci])
+        Bici = [Bi' sparse(ci)];
+        if isequal(lastBici,Bici)
             F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0);% + (-s<Bi'*x+ci<s);
         else
             if nnz(Bi)==0
@@ -36,7 +31,7 @@ for i = 1:length(all_f)
                 F =  F + (-s<=Bi'*x+ci<=s);
             end
             F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0);
-            lastBici = [Bi' ci];
+            lastBici = Bici;
         end
     end
 end

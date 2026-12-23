@@ -92,6 +92,22 @@ verifyEqual(testCase,value(M),[3 8;5 5]);
 verifyEqual(testCase,value(N),[2 3]);
 end
 
+function testRegisteredJacobianAfterTransform(testCase)
+x = sdpvar(1);
+y = sdpvar(1);
+assign([x;y],[2;3]);
+p = registerjacobian(x^2);
+q = registerjacobian([x^2;x^3]);
+L = [linearize(-p) linearize(3*p) linearize(registerjacobian(-p))];
+M = linearize(flipud(q));
+% Substitution can change the monomials while preserving the basis.
+N = linearize(replace(registerjacobian(x*y^2),x,1));
+assign([x;y],[3;4]);
+verifyEqual(testCase,value(L),[-8 24 -8]);
+verifyEqual(testCase,value(M),[20;8]);
+verifyEqual(testCase,value(N),15);
+end
+
 function testSparseLinearJacobians(testCase)
 n = 2000;
 x = sdpvar(n,1);

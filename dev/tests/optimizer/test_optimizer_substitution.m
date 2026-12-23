@@ -105,3 +105,59 @@ verifyEqual(testCase,v,[nan -1],'AbsTol',1e-7);
 verifyEqual(testCase,s,[0 1 0 1]);
 verifyEqual(testCase,v,[0 nan -2 nan],'AbsTol',1e-7);
 end
+
+function testSemicontinuousPresolve(testCase)
+a = semivar(1);
+sdpvar x
+ops = sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0);
+for sign = [-1 1]
+    P = optimizer([1<=sign*a<=3,x>=0,x+sign*a>=.5],x,ops,a,x);
+    Q = presolve(P);
+    [v,s] = Q{sign*[0 1 2]};
+    verifyEqual(testCase,s,[0 0 0]);
+    verifyEqual(testCase,v,[.5 0 0],'AbsTol',1e-7);
+end
+end
+
+function testSemicontinuousDecision(testCase)
+y = semivar(1);
+sdpvar a b
+ops = sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0);
+for sign = [-1 1]
+    P = optimizer([1<=sign*y<=3,sign*y>=a],sign*y,ops,a,y);
+    [v,s] = P{[0 .5 2 4 0]};
+    verifyEqual(testCase,s,[0 0 0 1 0]);
+    verifyEqual(testCase,v,sign*[0 1 2 nan 0],'AbsTol',1e-7);
+end
+% The upper row can force zero. The lower row can then exclude it.
+P = optimizer([1<=y<=3,a<=y<=b],-y,ops,{a,b},y);
+Q = P{[],.5};
+[v,s] = Q{[0 .25]};
+verifyEqual(testCase,s,[0 1]);
+verifyEqual(testCase,v,[0 nan],'AbsTol',1e-7);
+P = optimizer([1<=y<=3,y>=a],y,ops,a,y);
+R = [P{0,'nosolve'} P{2,'nosolve'}];
+verifyEqual(testCase,R{[]},2,'AbsTol',1e-7);
+end
+
+function testNonrealSubstitution(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer([x==1,a.^.5<=1],x,ops,a,x);
+[v,s] = P{[-1 0 1 2]};
+verifyEqual(testCase,s,[-10 0 0 1]);
+verifyEqual(testCase,v,[nan 1 1 nan]);
+P = optimizer(x==a.^.5,x,ops,a,x);
+[v,s] = P{[4 -1 9]};
+verifyEqual(testCase,s,[0 -10 0]);
+verifyEqual(testCase,v,[2 nan 3],'AbsTol',1e-7);
+P = optimizer(x==asin(a),x,ops,a,x);
+[v,s] = P{[0 2 .5]};
+verifyEqual(testCase,s,[0 -10 0]);
+verifyEqual(testCase,v,[0 nan pi/6],'AbsTol',1e-7);
+P = optimizer([0<=x<=5],a.^.5*x+b,ops,{a,b},x);
+Q = P{-1,[]};
+[v,s] = Q{[1 2]};
+verifyEqual(testCase,s,[-10 -10]);
+verifyTrue(testCase,all(isnan(v)));
+end

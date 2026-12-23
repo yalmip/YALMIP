@@ -22,10 +22,11 @@ x = recover(depends(p));
 x0 = double(x);
 p0 = double(p);
 
-if ~isfield(p.extra, 'jacobian') || isempty(p.extra.jacobian)
-    J = value(jacobian(reshape(p,[],1),x));
+if isfield(p.extra,'jacobian')
+    p = registerjacobian(p);
+    J = value(p.extra.jacobian);
 else
-    J = reshape(value(p.extra.jacobian),numel(p),numel(x));
+    J = value(jacobian(reshape(p,[],1),x));
 end
 % The rows of J correspond to entries of p in column-major order.
 plin = reshape(p0(:)+J*(x-x0),size(p));
