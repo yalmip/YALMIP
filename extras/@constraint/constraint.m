@@ -25,7 +25,7 @@ if isa(Z,'double')
     
     % The symbolic parts may have cancelled. Apply the same symmetry
     % criterion to the remaining constant matrix.
-    if size(Z,1)>1 && size(Z,1)==size(Z,2) && ~isequal(quantifier,'==') && ...
+    if ndims(Z)==2 && size(Z,1)>1 && size(Z,1)==size(Z,2) && ~isequal(quantifier,'==') && ...
             isSymmetricBasis(Z(:),size(Z,1),true,false)
         checkSDP = 1;
     else
@@ -79,12 +79,15 @@ switch quantifier
     otherwise
         error('Quantifier not supported')
 end
-if isa(Z,'sdpvar') && ~isequal(quantifier,'==')
-    if issquare(Z)
+if isa(Z,'sdpvar')
+    if ~isequal(quantifier,'==') && issquare(Z)
         if ~ishermitian(Z)
             warning('YALMIP:SuspectNonSymmetry','Suspect non-symmetry in square constaint <a href="yalmip.github.io/inside/debuggingnonsymmetricsquare">(Learn more)</a> ')            
         end
     end
+elseif isa(Z,'ndsdpvar')
+    % Keep the original operands for later links in the chain.
+    Z = sdpvar(Z);
 end
 F.List={X,quantifier,Y};
 F.Evaluated{1} = Z;

@@ -1,14 +1,15 @@
-function [X,n] = shiftdim(varargin)
-% SHIFTDIM (overloaded)
+function [X,n] = shiftdim(X,varargin)
+%SHIFTDIM (overloaded)
 
-Y = varargin{1};
-X = Y;
-X.basis = [];
-for i = 1:size(Y.basis,2)
-    base = reshape(full(Y.basis(:,i)),X.dim);
-    [base,n] = shiftdim(base,varargin{2:end});
-    X.basis = [X.basis sparse(base(:))];
+% Every basis column undergoes the same permutation.
+index = reshape(1:prod(X.dim),X.dim);
+[index,n] = shiftdim(index,varargin{:});
+if n>0
+    X.basis = X.basis(index(:),:);
 end
-X.dim = size(base);
+X.dim = size(index);
 X.conicinfo = [0 0];
-X = clean(X);
+X.extra.opname = '';
+if length(X.dim)==2
+    X = sdpvar([],[],[],[],[],[],[],struct(X));
+end

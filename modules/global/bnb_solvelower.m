@@ -121,7 +121,11 @@ if nnz(removethese)>0 && all(p.variabletype == 0) && isempty(p.evalMap) && p.opt
         p.solver.subversion = p.solver.lower.subversion;        
         output = feval(lowersolver,p);        
     end
-    if output.problem == 1 || output.problem == 24
+    if output.problem == 1 || output.problem == 24 || numel(output.Primal) ~= numel(p.c)
+        % Failed or unbounded solves need not return a primal point.
+        if output.problem == 0
+            output.problem = 4;
+        end
         output.Primal = [];
         return
     end

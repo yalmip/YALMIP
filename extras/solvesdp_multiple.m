@@ -13,13 +13,22 @@ if is(h,'complex')
     error('Parts of your matrix objective is complex-valued (which makes no sense since complex numbers have no natural ordering');
 end
 
-% Compile once with all objective variables present, even when their
-% coefficients cancel across objectives.
-varargin{2} = sum(recover(depends(h)));
 if nargin<3 || isempty(varargin{3})
     varargin{3} = sdpsettings;
 end
 ops = varargin{3};
+% Changing a cost can change the constraints of the dual problem or
+% switch an extended operator between a graph and an exact formulation.
+% In these cases replacing just the compiled cost vector is unsafe.
+extended = yalmip('extvariables');
+if ops.dualize || (~isempty(extended) && any(ismember(getvariables(h),extended)))
+    diagnostic = solveSeparately(varargin{:});
+    return
+end
+
+% Compile once with all objective variables present, even when their
+% coefficients cancel across objectives.
+varargin{2} = sum(recover(depends(h)));
 varargin{3}.saveyalmipmodel = 1;
 varargin{3}.pureexport = 1;
 yalmiptime = clock;
@@ -178,6 +187,46 @@ for i = 1:count
 end
 yalmip('selectsolution',1);
 diagnostic.yalmiptime = etime(clock,yalmiptime)-sum(diagnostic.solvertime);
+
+function diagnostic = solveSeparately(varargin)
+start = clock;
+h = varargin{2};
+ops = varargin{3};
+count = numel(h);
+problems = zeros(1,count);
+times = zeros(1,count);
+dimacs = nan(6,count);
+solutions = cell(1,count);
+duals = cell(count,2);
+initial = yalmip('getsolution');
+for i = 1:count
+    % Give each independent solve the same assignments and warm start.
+    yalmip('setallsolution',initial);
+    varargin{2} = h(i);
+    diagnostic = solvesdp(varargin{:});
+    problems(i) = diagnostic.problem;
+    if isfield(diagnostic,'solvertime')
+        times(i) = diagnostic.solvertime;
+    end
+    if ops.dimacs && isfield(diagnostic,'dimacs') && numel(diagnostic.dimacs)==6
+        dimacs(:,i) = diagnostic.dimacs(:);
+    end
+    solutions{i} = yalmip('getsolution');
+    solutions{i}.values = [];
+    if problems(i)==0 && ops.saveduals
+        state = yalmip('getinternalsetstate');
+        duals(i,:) = {state.duals_index,state.duals_data};
+    elseif problems(i)~=0 && problems(i)~=3
+        % A failed compilation can leave the preceding assignment intact.
+        solutions{i}.variables = [];
+        solutions{i}.optvar = [];
+    end
+end
+yalmip('setsolutions',solutions,duals);
+diagnostic.problem = problems;
+diagnostic.solvertime = times;
+diagnostic.dimacs = dimacs;
+diagnostic.yalmiptime = etime(clock,start)-sum(times);
 
 function yesno = warningon
 

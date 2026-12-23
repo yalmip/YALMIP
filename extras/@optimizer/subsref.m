@@ -109,12 +109,16 @@ elseif isequal(subs.type,'{}')
         % Reject invalid single inputs. Batched calls handle NaNs per sample.
         for i = 1:length(subs.subs)
             if numel(subs.subs{i})==prod(self.diminOrig{i}) && any(isnan(subs.subs{i}(:)))
-                if length(self.dimoutOrig)>1
-                    for j = 1:length(self.dimoutOrig)
-                        sol{j} = nan(self.dimoutOrig{j});
+                sol = cell(1,length(self.dimoutOrig));
+                for j = 1:length(sol)
+                    dims = self.dimoutOrig{j};
+                    if self.complexOutput(j)
+                        dims(1) = dims(1)/2;
                     end
-                else
-                    sol = nan(self.dimoutOrig{1});
+                    sol{j} = nan(dims);
+                end
+                if length(sol)==1
+                    sol = sol{1};
                 end
                 varargout{1} = sol;
                 varargout{2} = -10;
@@ -147,9 +151,9 @@ elseif isequal(subs.type,'{}')
             end
         end
         
-        % Just pick out any element, it the number of blocks, as all should
-        % be the same
-        nBlocks = max(dimBlocks(find(dimBlocks)));
+        % An optimizer declared with [] as its input runs once (0/0).
+        nBlocks = max([1;dimBlocks]);
+        invalidData = false(1,nBlocks);
         
         left = ones(1,length(subs.subs));
         aux = [];
@@ -170,7 +174,13 @@ elseif isequal(subs.type,'{}')
                         else
                             temp = data(:,left(j):self.diminOrig{j}(2)+left(j)-1);
                         end
-
+                        layout = self.input.layout{j};
+                        if ~isempty(layout)
+                            values = [0;temp(:)];
+                            if any(values(1+layout(:,1))~=values(1+layout(:,2)))
+                                invalidData(i) = true;
+                            end
+                        end
                         suppliedData(j) = 1;
                     end
                     temp = temp(:);
@@ -190,13 +200,11 @@ elseif isequal(subs.type,'{}')
         u = [];
         %  nBlocks = dimBlocks(1);
         start = 1;
-        if isnan(nBlocks)
-            nBlocks = 1;
-        end
     else
         u = [];
         start = 0;
         nBlocks = 1;
+        invalidData = false;
     end
     
     % Preserve declaration order when writing parameters back into the
@@ -218,9 +226,9 @@ elseif isequal(subs.type,'{}')
         originalModel = self.model;
         
         missing = isnan(thisData);
-        if any(missing) && all(suppliedData)
-            % Explicit NaNs in a batch are invalid data. Only an empty
-            % input block requests partial instantiation.
+        if invalidData(i) || (any(missing) && all(suppliedData))
+            % Inconsistent repeated entries, nonzero structural zeros and
+            % explicit NaNs are invalid only for the affected sample.
             output = createOutputStructure(-10);
             u = [u nan(self.dimout)];
             varargout{2}(i) = output.problem;
@@ -291,6 +299,8 @@ elseif isequal(subs.type,'{}')
             self.dimin = [length(self.model.parameterIndex) 1];                     
             self.diminOrig = {self.diminOrig{find(~suppliedData)}};
             self.input.xoriginal = {self.input.xoriginal{find(~suppliedData)}};
+            self.input.layout = self.input.layout(~suppliedData);
+            self.input.stochastics = self.input.stochastics(~suppliedData);
             self.complexInput = self.complexInput(~suppliedData);
             self.mask = {self.mask{find(~suppliedData)}};
             self = optimizer_precalc(self);
@@ -342,6 +352,9 @@ elseif isequal(subs.type,'{}')
                 self.diminOrig = {};                         
                 varargout{1} = self;
                 return
+            elseif isempty(self.model.c)
+                % All constraints were checked during parameter elimination.
+                output = createOutputStructure(0);
             else
                 output = feval( self.model.solver.call, self.model );
             end
@@ -407,39 +420,35 @@ elseif isequal(subs.type,'{}')
             start = start + self.dimin(2);
         end
     end
-    if length(self.dimoutOrig)>1 || (nBlocks>1 && self.complexOutput(1))
-        % top = 1;
-        % realDimOut = self.dimoutOrig;
+    if length(self.dimoutOrig)==1 && ~self.complexOutput(1) && ...
+            length(self.dimoutOrig{1})==2 && self.dimoutOrig{1}(2)==1
+        varargout{1} = u;
+    else
+        % Each sample adds columns to every requested output, including
+        % a single real matrix. For N-D arrays preserve the trailing pages.
         allu = cell(1, length(self.dimoutOrig));
-        for k = 1:nBlocks
-            top = 1;
-            for i = 1:length(self.dimoutOrig)
-                n = prod(self.dimoutOrig{i});
-                uvec = reshape(u(top:top+n-1,k),self.dimoutOrig{i});
-                if self.complexOutput(i)
-                    uvec = uvec(1:size(uvec,1)/2,:,:) + uvec(1+size(uvec,1)/2:end,:,:)*1i;
-                end
-                allu{i} = [allu{i} uvec];
-                top = top + n;
+        top = 1;
+        for i = 1:length(self.dimoutOrig)
+            dims = self.dimoutOrig{i};
+            n = prod(dims);
+            block = u(top:top+n-1,:);
+            if self.complexOutput(i)
+                dims(1) = dims(1)/2;
+                block = reshape(block,2*dims(1),[]);
+                block = complex(block(1:dims(1),:),block(dims(1)+1:end,:));
             end
+            if nBlocks>1 && length(dims)>2
+                block = permute(reshape(block,dims(1),dims(2),[],nBlocks),[1 2 4 3]);
+            end
+            dims(2) = dims(2)*nBlocks;
+            allu{i} = reshape(block,dims);
+            top = top+n;
         end
         if length(self.dimoutOrig)>1
             varargout{1} = allu;
         else
             varargout{1} = allu{1};
         end
-    elseif nBlocks==1
-        varargout{1} = reshape(u(:),self.dimoutOrig{1});
-        if self.complexOutput(1)
-            if length(self.dimoutOrig{1})==2
-                varargout{1} = varargout{1}(1:self.dimoutOrig{1}(1)/2,:) + sqrt(-1)*varargout{1}(self.dimoutOrig{1}(1)/2+1:end,:);
-            else
-                % FIXME: This only works for 3D...
-                varargout{1} = varargout{1}(1:self.dimoutOrig{1}(1)/2,:,:) + sqrt(-1)*varargout{1}(self.dimoutOrig{1}(1)/2+1:end,:,:);
-            end
-        end
-    else
-        varargout{1} = u;
     end
     varargout{5} = self;
     varargout{6} = output;

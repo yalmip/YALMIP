@@ -7,7 +7,7 @@ center = Zmodel.center;
 F = ([]);
 ci_basis = all_c_w';
 lastBici = [];
-lastusedrows = [];
+lastScalar = [];
 % (bi' + (Bi*w)')*x + (ci'*w + di).
 for i = 1:length(all_f)
     Bi = 2*all_Q_xw(:,length(x)*(i-1)+1:length(x)*i)';
@@ -18,48 +18,37 @@ for i = 1:length(all_f)
     else
         ci = ci_basis(:,i);
         di = all_f(i);
-        used = find(full(any([full(Bi') ci],2)));
-        %        ci = ci(used);
-        %        Bi = Bi(:,used);
         % Shift |w-center|, wtilde = w-center i.e. w=wtilde+center
         di = di + ci'*center;
         bi = bi + Bi*center;
-        if isequal(lastBici,[Bi' ci]) || isequal(lastBici,-[Bi' ci])
-             F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0);            
-      %       F = F + (x'*Q_xx{i}*x+bi'*x + di - r*norm(full(Bi(used_rows,used)))*s >= 0);            
-        else
-            s = sdpvar(1,1);
-            if length(used)==1
-                if nnz(Bi(:,used))==0
-                    s = norm(full(ci(used)));
-                    F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0);
-                else
-                    F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0) + (-s<=Bi(:,used)'*x+ci(used)<=s);                   
-                end
-                used_rows = 1:size(Bi,1);
-                lastBici = [Bi' ci];
+        % Cache the entire norm, including the scale of a scalar factor.
+        % A sign change leaves the norm invariant, but changes the shift.
+        Bici = [Bi' ci];
+        if ~isequal(lastBici,Bici) && ~isequal(lastBici,-Bici)
+            used = find(any(Bici,2));
+            if nnz(Bi)==0
+                support = norm(full(ci(used)));
+            elseif numel(used)==1
+                support = sdpvar(1,1);
+                F = F + (-support<=Bi(:,used)'*x+ci(used)<=support);
             else
-                used_rows = find(any(full(Bi(:,used)')));
-                if length(used_rows)==1 & nnz(ci(used))==0
-                    % Special case norm(double vector*scalar)
-                    if isequal(used_rows,lastusedrows)
-                        F = F + (x'*Q_xx{i}*x+bi'*x + di - r*norm(full(Bi(used_rows,used)))*lasts >= 0)  ;
-                    else
-                        F = F + (x'*Q_xx{i}*x+bi'*x + di - r*norm(full(Bi(used_rows,used)))*s >= 0) + (-s <= x(used_rows)<=s);
-                        lastBici = [Bi' ci];
-                        lastusedrows = used_rows;
-                        lasts = s;
+                rows = find(any(Bi,2));
+                if numel(rows)==1 && nnz(ci)==0
+                    % Only the epigraph of abs(x(j)) can be reused across
+                    % different coefficient vectors multiplying x(j).
+                    if ~isequal(rows,lastScalar)
+                        absX = sdpvar(1,1);
+                        F = F + (-absX<=x(rows)<=absX);
+                        lastScalar = rows;
                     end
+                    support = norm(full(Bi(rows,used)))*absX;
                 else
-                    if nnz(Bi)==0
-                        s = norm(full(ci(used)));
-                        F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0) ;
-                    else
-                        F = F + (x'*Q_xx{i}*x+bi'*x + di - r*s >= 0) + (cone(Bi(:,used)'*x+ci(used),s));
-                    end
-                    lastBici = [Bi' ci];
+                    support = sdpvar(1,1);
+                    F = F + cone(Bi(:,used)'*x+ci(used),support);
                 end
             end
+            lastBici = Bici;
         end
+        F = F + (x'*Q_xx{i}*x+bi'*x + di - r*support >= 0);
     end
 end

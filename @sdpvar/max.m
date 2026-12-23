@@ -61,6 +61,11 @@ switch nargin
         
         X = varargin{1};
         Y = varargin{2};
+        if (~isa(X,'sdpvar') && ndims(X)>2) || (~isa(Y,'sdpvar') && ndims(Y)>2)
+            [X,Y,dim] = expandNDElements(X,Y);
+            y = reshape(max(X,Y),dim);
+            return
+        end
         [nx,mx] = size(X);
         [ny,my] = size(Y);
         if ~((nx*mx==1) | (ny*my==1))

@@ -44,6 +44,11 @@ else
         X.dim = [X.dim ones(1,length(size(Y))-length(size(X)))];
     end
     X = sum(X,length(X.dim));
+    if isnumeric(X)
+        % An entire axis can cancel, leaving a constant array.
+        X = ipermute(X,p);
+        return
+    end
     if isa(X,'sdpvar')
         X = ndsdpvar(X);
         X.dim = [X.dim ones(1,length(size(varargin{1}))-length(size(X)))];

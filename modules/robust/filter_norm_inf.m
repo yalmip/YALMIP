@@ -7,6 +7,8 @@ end
 feasible = 1;
 lower = Zmodel.lb;
 upper = Zmodel.ub;
+T = diag(sparse((upper-lower)))/2;
+e = (upper+lower)/2;
 
 F = ([]);
 
@@ -18,11 +20,10 @@ collectA = [];
 collectb = [];
 collectE = [];
 collectd = [];
-collectC = [];
+groups = [];
            
 allbi = [];
 alldi = [];
-allnormT=[];
 for i = 1:length(all_f)
     Bi = 2*all_Q_xw(:,length(x)*(i-1)+1:length(x)*i)';
     bi = all_c_x(length(x)*(i-1)+1:length(x)*i);
@@ -34,9 +35,6 @@ for i = 1:length(all_f)
         ci = ci_basis(:,i);
 
         di = all_f(i);
-        % Scale to -1,1 uncertainty
-        T = diag(sparse((upper-lower)))/2;
-        e = (upper+lower)/2;
         if nnz(Bi) == 0
             if nnz(bi)==0 & nnz(Q_xx{i})==0
                 % Basically constant + w > 0
@@ -56,40 +54,35 @@ for i = 1:length(all_f)
             % (bi' + (Bi*w)')*x + (ci'*w + di)
             % (bi' + (Bi*(e+Tw))')*x + (ci'*(e+Tw) + di). |w|<1
             % (bi'+e'*Bi')*x + (di+e'*ci) +(ci'T+x'*Bi*T')*w
-            non_zeroBirow = find(sum(abs(Bi'),2));
-            zeroBirow = find(sum(abs(Bi'),2) == 0);
-            if length(non_zeroBirow)>1 & nnz(Q_xx{i})==0
-                % This is what we are doing...
-                %t = sdpvar(length(non_zeroBirow),1);
-                %F = F + ((bi'+e'*Bi')*x + (di+e'*ci) - norm(T(zeroBirow,:)*ci,1)-sum(t) >= 0) + (-t < T(non_zeroBirow,:)*(ci+Bi'*x) < t);
-                % However, to save over-head, we save information and
-                % post-pone the generation of a constraint 
-                % A*x+b+C*t>0,-t<d+E*x<t
-                collectA = [collectA;sparse((bi'+e'*Bi'))];
-                collectb = [collectb;(di+e'*ci) - norm(T(zeroBirow,:)*ci,1)];
-                collectC = blkdiag(collectC,-sparse(ones(1,length(non_zeroBirow))));
-                collectE = [collectE; T(non_zeroBirow,:)*Bi'];
-                collectd = [collectd; T(non_zeroBirow,:)*ci];
-                %F = F + ((bi'+e'*Bi')*x + (di+e'*ci) - norm(T(zeroBirow,:)*ci,1)-sum(t) >= 0) + (-t < T(non_zeroBirow,:)*(ci+Bi'*x) < t);
+            active = any(Bi,1);
+            a = bi'+e'*Bi';
+            b = di+e'*ci - norm(T(~active,:)*ci,1);
+            E = T(active,:)*Bi';
+            d = T(active,:)*ci;
+            if nnz(active)>1 && nnz(Q_xx{i})==0
+                % Batch the affine rows, with one group of absolute values
+                % per robust inequality.
+                collectA = [collectA;sparse(a)];
+                collectb = [collectb;b];
+                groups = [groups;repmat(length(collectb),nnz(active),1)];
+                collectE = [collectE;E];
+                collectd = [collectd;d];
+            elseif nnz(active)>1
+                % Every coordinate of a box can be adverse simultaneously.
+                % The quadratic term does not change the support function.
+                t = sdpvar(nnz(active),1);
+                F = F + (x'*Q_xx{i}*x + a*x + b >= sum(t)) + (-t<=E*x+d<=t);
             else
-                % There is only one expression involving product between x
-                % and w. We explicitly construct the absolut value
-                % constraint projection
-                extremecase = x'*Q_xx{i}*x+(bi'+e'*Bi')*x + (di+e'*ci) - norm(T(zeroBirow,:)*ci,1)-T(non_zeroBirow,:)*(ci+Bi'*x);
-                if isnumeric(extremecase)
-                    if extremecase < 0
-                        error('A worst-case computation reveals a trivially infeasible constraint');
-                    end
-                else
-                    F = F + (extremecase >= 0) ;
-                end
-                extremecase = x'*Q_xx{i}*x+(bi'+e'*Bi')*x + (di+e'*ci) - norm(T(zeroBirow,:)*ci,1)+T(non_zeroBirow,:)*(ci+Bi'*x);
-                if isnumeric(extremecase)
-                    if extremecase < 0
+                % With a single coordinate the two endpoints suffice.
+                base = x'*Q_xx{i}*x + a*x + b;
+                shift = E*x + d;
+                for direction = [-1 1]
+                    extremecase = base + direction*shift;
+                    if ~isnumeric(extremecase)
+                        F = F + (extremecase >= 0);
+                    elseif extremecase < 0
                         error('A worst-case computation reveals a trivially infeasible constraint.');
                     end
-                else
-                    F = F + (extremecase >= 0) ;
                 end
             end
         end
@@ -99,14 +92,21 @@ if ~isempty(allbi)
     F = F+[allbi*x+alldi>=0];
 end
 if ~isempty(collectA)
-    z = collectE*x + collectd;
-    [U,L] = derivebounds(z);
-    if all(L>=0)
-        % All variables are non-negative, hence no reason to introduce an
-        % epigraph variable to model abs(Ex+d)
-          F = F + (collectA*x + collectb+collectC*z >= 0);
-    elseif all(U<=0)
-          F = F + (collectA*x + collectb+collectC*(-z) >= 0);
+    collectC = sparse(groups,1:length(groups),-1,length(collectb),length(groups));
+    % Only use actual bounds to certify the sign of E*x+d. In particular,
+    % a finite lower bound can suffice even with no upper bound. Sparse
+    % products skip absent terms at infinite endpoints.
+    bounds = yalmip('getbounds',getvariables(x));
+    pos = max(sparse(collectE),0);
+    neg = min(sparse(collectE),0);
+    L = collectd + pos*bounds(:,1) + neg*bounds(:,2);
+    U = collectd + pos*bounds(:,2) + neg*bounds(:,1);
+    % A cancellation within the roundoff of the dot product is inconclusive.
+    gamma = (sum(spones(collectE),2)+3)*eps;
+    if all(isfinite(L) & L>=0) && all(L>=gamma.*(abs(collectd)+pos*abs(bounds(:,1))-neg*abs(bounds(:,2))))
+        F = F + ((collectA+collectC*collectE)*x + (collectb+collectC*collectd) >= 0);
+    elseif all(isfinite(U) & U<=0) && all(-U>=gamma.*(abs(collectd)+pos*abs(bounds(:,2))-neg*abs(bounds(:,1))))
+        F = F + ((collectA-collectC*collectE)*x + (collectb-collectC*collectd) >= 0);
     else
         t = sdpvar(size(collectC,2),1);
         %  F = F + (collectA*x + collectb+collectC*t >= 0);

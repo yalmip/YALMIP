@@ -857,8 +857,8 @@ if n_free>0
 end
 
 % Create dual
-if length(b) == 0
-    error('Dual program is somehow trivial (0 variables in dual)');
+if isempty(b)
+    error('YALMIP:dualize:EmptyDual','The dual program has no decision variables.');
 end
 y = sdpvar(length(b),1);
 yvars = getvariables(y);

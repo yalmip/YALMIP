@@ -135,7 +135,7 @@ if model.K.f + model.K.l
     end
 end
 if any(model.K.q)
-    top = startofSOCPCone(model.K);  
+    top = startofSOCPCone(model.K)+2*sum(model.K.c);
     F_struc = model.F_struc(top:top+sum(model.K.q)-1,:);   
     top = 1;
     if ~all(any(F_struc(:,2:end),2))
@@ -148,7 +148,7 @@ if any(model.K.q)
                     model.infeasible = 1;
                     return
                 else
-                    removeRows{i} = model.K.f+model.K.l+rows(:);
+                    removeRows{i} = model.K.f+model.K.l+2*sum(model.K.c)+rows(:);
                 end
             end
             top = top + model.K.q(i);
@@ -162,7 +162,7 @@ if any(model.K.q)
 end
 if any(model.K.s)  
     % Nonlinear semidefinite program with parameter
-    top = startofSDPCone(model.K);
+    top = startofSDPCone(model.K)+2*sum(model.K.c)+sum(model.K.r);
     removeRows = cell(length(model.K.s),1);
     for i = 1:length(model.K.s)
         n = model.K.s(i);
@@ -222,7 +222,23 @@ model.ub(removethese)=[];
 newmonomtable(:,removethese) = [];
 newmonomtable(removethese,:) = [];
 
-if ~isequal(newmonomtable,model.precalc.newmonomtable)%~isempty(removethese)
+if isempty(keptvariablesIndex)
+    % There are no variables to group or send to a solver. Only constant
+    % complementarity, rotated, exponential and power cones may remain.
+    if ~isempty(model.F_struc)
+        if ~constantConesFeasible(model)
+            model.infeasible = 1;
+            return
+        end
+        model.F_struc = sparse(0,1);
+        model.K.c = 0;
+        model.K.r = 0;
+        model.K.e = 0;
+        model.K.p = 0;
+    end
+    skipped = [];
+    model.c = zeros(0,1);
+elseif ~isequal(newmonomtable,model.precalc.newmonomtable)%~isempty(removethese)
     keys = newmonomtable*model.hashCache(1:size(newmonomtable,2));
     [jj,kk] = groupRowsByKey(newmonomtable,keys);
     skipped = setdiff(1:length(kk),jj);
@@ -236,9 +252,11 @@ else
     S = model.precalc.S;
     skipped = model.precalc.skipped;
 end
-model.c = S*model.c;
-if ~isempty(model.F_struc)
-    model.F_struc = model.F_struc*model.precalc.blkOneS;
+if ~isempty(keptvariablesIndex)
+    model.c = S*model.c;
+    if ~isempty(model.F_struc)
+        model.F_struc = model.F_struc*model.precalc.blkOneS;
+    end
 end
 
 model.lb(skipped) = [];
@@ -334,6 +352,26 @@ if ~model.solver.objective.signomial & any(model.variabletype == 4)
         error('Did not manage to instatiate model. Complicating terms remaining');
     end
 end
+
+function feasible = constantConesFeasible(model)
+feasible = false;
+top = 1;
+for n = model.K.c(model.K.c>0)
+    v = reshape(model.F_struc(top:top+2*n-1,1),n,2);
+    if any(v(:)<0) || any(all(v>0,2))
+        return
+    end
+    top = top+2*n;
+end
+for n = model.K.r(model.K.r>0)
+    v = model.F_struc(top:top+n-1,1);
+    if any(v(1:2)<0) || norm(v(3:end))>sqrt(2)*sqrt(v(1))*sqrt(v(2))
+        return
+    end
+    top = top+n;
+end
+model.F_struc = model.F_struc(top:end,:);
+feasible = all(constraint_residuals(model,zeros(0,1))>=0);
 
 function model = compressModel(model)
 model.variabletype = zeros(size(model.monomtable,1),1)';

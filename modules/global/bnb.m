@@ -271,26 +271,9 @@ if ~isempty(x_min) && ~isempty(negated_binary)
     x_min(negated_binary) = -x_min(negated_binary);
 end
 
-% CREATE SOLUTION
-if diagnostics == -4
-    output.problem = -4;
-elseif diagnostics == 9
-    output.problem = 9;
-else
-    output.problem = 0;
-    if isinf(upper)
-        output.problem = 1;
-    end
-    if isinf(-lower)
-        output.problem = 2;
-    end
-    if solved_nodes == p.options.bnb.maxiter
-        output.problem = 3;
-    end
-    if bnbsolvertime > p.options.bnb.maxtime
-        output.problem = 3;
-    end
-end
+% The brancher knows whether a node is still open at the iteration limit
+% and whether an unbounded relaxation has an integer-feasible solution.
+output.problem = diagnostics;
 output.solved_nodes = solved_nodes;
 output.Primal      = x_min;
 output.Dual        = [];

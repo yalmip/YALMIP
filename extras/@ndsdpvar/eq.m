@@ -1,20 +1,4 @@
-function y = eq(X,Y)
+function Z = eq(X,Y)
 %EQ (overloaded)
 
-if isa(X,'ndsdpvar')
-    X = sdpvar(X);
-elseif isa(X,'double')
-    X = X(:);
-end
-
-if isa(Y,'ndsdpvar')
-    Y = sdpvar(Y);
-elseif isa(Y,'double')
-    Y = Y(:);
-end
-
-try
-    y = constraint(X,'==',Y);
-catch
-    error(lasterr)
-end
+Z = constraint(X,'==',Y);

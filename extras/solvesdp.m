@@ -271,10 +271,28 @@ if ~isempty(F)
         end
     end
 end
-if options.dualize == 1   
-    [Fd,objd,aux1,aux2,aux3,complexInfo] = dualize(F,h,[],[],[],options,complexsolver);
+if options.dualize == 1
+    try
+        [Fd,objd,aux1,aux2,aux3,complexInfo] = dualize(F,h,[],[],[],options,complexsolver);
+    catch err
+        if ~strcmp(err.identifier,'YALMIP:dualize:EmptyDual')
+            rethrow(err);
+        end
+        % A constant dual has no solver variables or multipliers from
+        % which to recover the primal solution. Solve the primal directly.
+        options.dualize = 0;
+        diagnostic = solvesdp(F,h,options);
+        return
+    end
     options.dualize = 0;
+    % Even when the caller discards multipliers, we need them internally
+    % to recover the original decision variables.
+    saveDuals = options.saveduals;
+    options.saveduals = 1;
     diagnostic = solvesdp(Fd,-objd,options);
+    if ~saveDuals
+        yalmip('setdual',[],{});
+    end
     if ~isempty(complexInfo)
         for i = 1:length(complexInfo.replaced)
             n = size(complexInfo.replaced{i},1);

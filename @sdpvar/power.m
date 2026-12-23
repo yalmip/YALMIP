@@ -1,6 +1,12 @@
 function y = power(x,d)
 %POWER (overloaded)
 
+if (~isa(x,'sdpvar') && ndims(x)>2) || (~isa(d,'sdpvar') && ndims(d)>2)
+    [x,d,dim] = expandNDElements(x,d);
+    y = reshape(x .^ d,dim);
+    return
+end
+
 % Vectorize x if d is vector
 if numel(x)==1 & (numel(d)>1)
     x = x.*ones(size(d));

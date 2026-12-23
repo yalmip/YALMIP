@@ -74,7 +74,7 @@ if isa(x,'cell')
       end
       sizeOrigIn{i} = size(x{i});
       z = x{i}(:);
-      mask{i} = uniqueNonZeroRows(z);      
+      [mask{i},layout{i}] = uniqueNonZeroRows(z);
       xvec = [xvec;z(mask{i})];
   end
   x = xvec;
@@ -87,7 +87,7 @@ else
     end
     sizeOrigIn{1} = size(x);
     x = x(:);
-    mask{1} = uniqueNonZeroRows(x);
+    [mask{1},layout{1}] = uniqueNonZeroRows(x);
     x = x(mask{1});
 end
 nIn = length(x);
@@ -201,48 +201,32 @@ end
 
 % Try to set up an optimal way to compute the output
 base = getbase(u);
-if isempty(u) || (is(u,'linear') & all(sum(base | base,2) == 1) & all(sum(base,2)==1) & all(base(:,1)==0))
-    % This is just a vector of variables
+vars = depends(u);
+extended = yalmip('extvariables');
+operators = intersect(vars,extended);
+if isempty(u) || (isempty(operators) && is(u,'linear') && ...
+        all(sum(base~=0,2)==1) && all(sum(base,2)==1) && all(base(:,1)==0))
+    % A selection of ordinary variables can be read directly, in output order.
     z = [];
-    map = [];
-    uvec = u(:);
-    % Setup to do fast getvariables(uvec(i))
-    U = getbase(uvec);
-    Uvar = getvariables(uvec);
-    U = U(:,2:end);
-    [ii,jj,ss] = find(U');
-    if 0
-        for i = 1:length(uvec)
-            var = Uvar(ii(i));
-            mapIndex = find(var == model.used_variables);
-            if ~isempty(mapIndex)
-                map = [map;mapIndex];
-            else
-                map = [map;0];
-            end
-        end
-    else
-        vars = Uvar(ii);
-        [isMember, mapIndex] = ismember(vars, model.used_variables);
-        map = zeros(length(vars), 1);
-        map(isMember) = mapIndex(isMember);
-    end
-
+    [ii,~] = find(base(:,2:end)');
+    vars = vars(ii);
 else
-    % Some expression which we will use assign and double to evaluate
-    vars = depends(u);
-    z = recover(vars);    
-    map = [];
-    for i = 1:length(z)        
-        var = vars(i);
-        mapIndex = find(var == model.used_variables);
-        if ~isempty(mapIndex)
-            map = [map;mapIndex];
-        else
-            map = [map;0];
+    % Extended variables may only occur in the requested output, or be
+    % eliminated with a parameter. Evaluate them from their arguments,
+    % following nested operators and monomials down to ordinary variables.
+    if ~isempty(operators)
+        graph = yalmip('getdependence');
+        mt = yalmip('monomtable');
+        while ~isempty(operators)
+            args = find(any(graph(operators,:),1));
+            added = setdiff(find(any(mt(args,:),1)),vars);
+            vars = union(vars,added);
+            operators = intersect(added,extended);
         end
-    end        
+    end
+    z = recover(vars);
 end
+[~,map] = ismember(vars(:),model.used_variables);
 
 if ~isempty(u) && (isempty(map) | min(size(map))==0)
     error('The requested decision variable (argument 4) is not in model');
@@ -266,6 +250,7 @@ sys.complexOutput = complexOutput;
 sys.mask = mask;
 sys.map = map;
 sys.input.xoriginal = xoriginal;
+sys.input.layout = layout;
 sys.input.expression = x;
 sys.output.expression = u;
 sys.output.z = z;
@@ -370,8 +355,9 @@ sys.model.K.f = sys.model.K.f-prod(sys.dimin);
 sys = class(sys,'optimizer');
 sys = optimizer_precalc(sys);
 
-function i = uniqueNonZeroRows(x);
+function [i,layout] = uniqueNonZeroRows(x)
 B = getbase(x);
+layout = [];
 % Quick check for trivially unique rows, typical 99% case
 [n,m] = size(B);
 if n == m-1 && nnz(B)==n
@@ -380,6 +366,13 @@ if n == m-1 && nnz(B)==n
         return
     end
 end
-i = groupRowsByKey(B,B*randn(size(B,2),1));
-i = i(any(B(i,:),2));
-i = i(:);
+[first,group] = groupRowsByKey(B,B*randn(size(B,2),1));
+i = first(any(B(first,:),2));
+if numel(i)<n
+    % Store only entries omitted by the mask and their required source.
+    % A zero source denotes a structural zero.
+    source = first(group);
+    source(~any(B,2)) = 0;
+    omitted = find(source~=(1:n)');
+    layout = [omitted source(omitted)];
+end

@@ -6,6 +6,12 @@ X_class = class(X);
 Y_class = class(Y);
 X_is_spdvar = strcmp(X_class,'sdpvar');
 Y_is_spdvar = strcmp(Y_class,'sdpvar');
+
+if (~X_is_spdvar && ndims(X)>2) || (~Y_is_spdvar && ndims(Y)>2)
+    [X,Y,dim] = expandNDElements(X,Y);
+    y = reshape(X - Y,dim);
+    return
+end
   
 % Convert block objects
 if ~X_is_spdvar && ~strcmp(X_class,'double')

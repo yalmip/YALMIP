@@ -1,0 +1,86 @@
+function tests = test_robust_norm_support
+tests = functiontests(localfunctions);
+end
+
+function testRepeatedDirection(testCase)
+% The support of [3 4] over the unit ball is 5, in either direction.
+sdpvar x
+w = sdpvar(2,1);
+F = [0<=x<=10,uncertain(w),norm(w,2)<=1];
+ops = sdpsettings('solver','linprog','verbose',0);
+for scale = [1 .1]
+    a = scale*([3 4]*w);
+    for direction = [1 -1]
+        loose = x*a<=10*scale;
+        tight = direction*x*a<=5*scale;
+        for G = {[loose,tight],[tight,loose]}
+            sol = optimize([F,G{1}],-x,ops);
+            testCase.assertEqual(sol.problem,0,sol.info);
+            testCase.verifyEqual(value(x),1,'AbsTol',1e-7);
+        end
+    end
+end
+end
+
+function testDifferentScalesSameVariable(testCase)
+% Alternate scaled scalar factors and numeric support functions. The
+% auxiliary variable for abs(x) must retain its link to x.
+sdpvar x
+w = sdpvar(2,1);
+F = [0<=x<=10,uncertain(w),norm(w,2)<=1, ...
+    x*([3 4]*w)<=10,x+w(1)<=3,x*([5 12]*w)<=26,x+w(1)<=2];
+sol = optimize(F,-x,sdpsettings('solver','linprog','verbose',0));
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(x),1,'AbsTol',1e-7);
+end
+
+function testSimultaneousBoxExtremes(testCase)
+% At w=[1;1], the robust constraint is x^2 + 2*x <= 3.
+sdpvar x
+w = sdpvar(2,1);
+F = [0<=x<=10,uncertain(w),-1<=w<=1,x^2+x*sum(w)<=3];
+ops = sdpsettings('solver','sedumi','verbose',0);
+sol = optimize(F,-x,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(x),1,'AbsTol',1e-6);
+end
+
+function testAsymmetricBox(testCase)
+% The extreme corner for x>=0 is [3;-2;4]. The third coefficient
+% is constant, and the first two have opposite signs.
+sdpvar x
+w = sdpvar(3,1);
+F = [0<=x<=10,uncertain(w),[1;-2;0]<=w<=[3;1;4], ...
+    x^2+x*(w(1)-w(2))+w(3)<=18];
+sol = optimize(F,-x,sdpsettings('solver','sedumi','verbose',0));
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(x),2,'AbsTol',1e-6);
+end
+
+function testUnboundedCoefficientSigns(testCase)
+% The true feasible interval is [19999,20001]. Neither a previous
+% solve's bounds nor artificial finite endpoints can certify the sign.
+sdpvar x z
+w = sdpvar(2,1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for direction = [1 -1]
+    y = direction*x;
+    F = [uncertain(w),-1<=w<=1,(y-20000)*sum(w)<=2];
+    for G = {[0<=y<=30000],[y>=0,y+z<=30000,z>=0],[]}
+        sol = optimize([F,G{1}],-y,ops);
+        testCase.assertEqual(sol.problem,0,sol.info);
+        testCase.verifyEqual(value(y),20001,'AbsTol',1e-6);
+    end
+end
+end
+
+function testBatchedBoxRows(testCase)
+% Three coordinates contribute to the first row and two to the second.
+sdpvar x y
+w = sdpvar(3,1);
+F = [uncertain(w),-1<=w<=1,-5<=x<=5,-5<=y<=5, ...
+    x*sum(w)<=6,y*(w(2)-w(3))<=6];
+sol = optimize(F,-x+y,sdpsettings('solver','linprog','verbose',0));
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value([x y]),[2 -3],'AbsTol',1e-7);
+end

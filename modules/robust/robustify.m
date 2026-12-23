@@ -92,10 +92,11 @@ if ops.robust.coniclp.useconicconic || ((any(is(UncertainModel.F_xw,'sdp')) ||  
     return
 end
 
-% FIXME: SYNC with expandmodel?
+% A previous solve may have bounded these variables. Only the current
+% deterministic constraints can certify signs during robustification.
+nv = yalmip('nvars');
+yalmip('setbounds',1:nv,repmat(-inf,nv,1),repmat(inf,nv,1));
 if ~isempty(UncertainModel.F_x)
-    nv = yalmip('nvars');
-    yalmip('setbounds',1:nv,repmat(-inf,nv,1),repmat(inf,nv,1));
     LU = getbounds(UncertainModel.F_x);
     yalmip('setbounds',1:nv,LU(:,1),LU(:,2));
 end

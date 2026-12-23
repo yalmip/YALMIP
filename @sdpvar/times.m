@@ -1,13 +1,16 @@
 function y = times(X,Y)
 %TIMES (overloaded)
 
-% Check dimensions
-[n,m]=size(X);
-if ~((prod(size(X))==1) || (prod(size(Y))==1))
-    if ~((n==size(Y,1) && (m ==size(Y,2))))
-        error('Matrix dimensions must agree.')
-    end
-end;
+% Reuse the operand sizes for both N-D expansion and the matrix check.
+sx = size(X);
+sy = size(Y);
+if numel(sx)>2 || numel(sy)>2
+    [X,Y,dim] = expandNDElements(X,Y);
+    y = reshape(X .* Y,dim);
+    return
+elseif sx(1)*sx(2)~=1 && sy(1)*sy(2)~=1 && (sx(1)~=sy(1) || sx(2)~=sy(2))
+    error('Matrix dimensions must agree.')
+end
 
 % Convert block objects
 if isa(X,'blkvar')

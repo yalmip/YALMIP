@@ -1,18 +1,5 @@
-function F = times(X,Y)
-% times (overloaded)
+function Z = times(X,Y)
+%TIMES (overloaded)
 
-if isa(X,'ndsdpvar')
-    dim = X.dim;
-    X = sdpvar(X);
-else
-    X = X(:);
-end
-if isa(Y,'ndsdpvar')
-    dim = Y.dim;
-    Y = sdpvar(Y);
-else
-    Y = Y(:);
-end
-
-F = X.*Y;
-F = reshape(F,dim);
+[X,Y,dim] = expandNDElements(X,Y);
+Z = reshape(X .* Y,dim);

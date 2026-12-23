@@ -791,7 +791,16 @@ switch varargin{1}
         
     case 'numbersolutions'
         varargout{1} = length(internal_sdpvarstate.optSolution);
-            
+
+    case 'setsolutions'
+        % Independent solves already recovered their primal assignments,
+        % including those obtained from dualized constraints.
+        internal_sdpvarstate.optSolution = varargin{2};
+        internal_setstate.solutionDuals = varargin{3};
+        internal_sdpvarstate.activeSolution = 1;
+        internal_setstate.duals_index = internal_setstate.solutionDuals{1,1};
+        internal_setstate.duals_data = internal_setstate.solutionDuals{1,2};
+
     case 'selectsolution'
         if length(internal_sdpvarstate.optSolution)>=varargin{2}
             internal_sdpvarstate.activeSolution = varargin{2};

@@ -25,6 +25,9 @@ profile.dualcompress_seconds = 0;
 profile.dualcompress_finite = 0;
 profile.dualcompress_last_reason = '';
 lower = NaN;
+% A node discarded within the gap tolerance can still contain a strictly
+% better solution. Keep its bound even after the active stack is empty.
+prunedLower = inf;
 % Integer variable costs can be shifted by a fractional constant.
 % Only the fractional part matters when rounding a lower bound.
 objectiveOffset = p.f-fix(p.f);
@@ -187,6 +190,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % ASSUME THAT WE WON'T FATHOME
     % ********************************************
     keep_digging = 1;
+    unboundedRelaxation = false;
     p.feasible = 1;
     countCuts = [];
     Message = 'Node solved succesfully.';
@@ -438,9 +442,22 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             end
         end
         
-        if (output.problem == 12 || output.problem == 2) && ~(isinf(p.lower) || isnan(p.lower))
+        if output.problem == 12 && isfinite(p.lower)
             output.problem = 1;
             Message = 'Infeasible node.';
+        elseif output.problem == 2 || output.problem == 12
+            % An improving ray says nothing about integer feasibility.
+            % Obtain a point to branch on, without an objective cutoff.
+            elapsed = output.solvertime;
+            output = bnb_solvelower(lowersolver,remove_objective(p_node),inf,-inf,[],[]);
+            output.solvertime = output.solvertime + elapsed;
+            if output.problem == 0
+                unboundedRelaxation = true;
+                output.CertifiedLower = -inf;
+            elseif output.problem == 2
+                % A constant objective cannot be unbounded.
+                output.problem = 4;
+            end
         elseif output.problem == -1
             % This is the dreaded unknown state from mosek. Try without
             % objective to see if it is infeasible?
@@ -472,20 +489,21 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             end
         end
         
-        if output.problem == -4
-            diagnostics = -4;
-            x = nan+zeros(length(p.lb),1);
+        if output.problem == 0 && (numel(output.Primal) ~= numel(p.c) || ...
+                ~isreal(output.Primal) || ~all(isfinite(output.Primal)))
+            output.problem = 4;
+        end
+        if output.problem ~= 0
+            x = zeros(length(p.c),1);
         else
-            if isempty(output.Primal)
-                output.Primal = zeros(length(p.c),1);
-            end
-            % FIXME experimental stuff with eliminated binaries
-            % These are kept, but not in any constraint
-            %x(p.removableVariables) = 0;
             x = setnonlinearvariables(p,output.Primal);
-            if ~isfield(output,'IsCompressed') && (p.K.l>0) && ...
+            if unboundedRelaxation
+                if isfinite(p.lower) || ~checkfeasiblefast(p_node,x,p.options.bnb.feastol)
+                    output.problem = 4;
+                end
+            elseif ~isfield(output,'IsCompressed') && (p.K.l>0) && ...
                     any(p.F_struc(p.K.f+1:p.K.f+p.K.l,:)*[1;x]<-1e-5)
-                output.problem = 1;
+                output.problem = 4;
             end
         end
     end
@@ -554,35 +572,38 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % NODE HEURISTICS (NOTHING CODED)
     % *************************************
     should_be_tight = find([p.lb == p.ub]);
-    if ~isempty(should_be_tight)
+    if output.problem == 0 && ~isempty(should_be_tight)
         % FIX for problems that only report numerical problems but violate
         % binary
         if max(abs(p.lb(should_be_tight)-x(should_be_tight)))>p.options.bnb.inttol
-            output.problem = 1;
+            output.problem = 4;
+        end
+    end
+
+    integerFeasible = isempty(non_integer_binary) && isempty(non_integer_integer) && isempty(non_semivar_semivar);
+    if unboundedRelaxation && output.problem == 0 && integerFeasible
+        output.problem = confirmUnbounded(lowersolver,p_node,p,x);
+        if output.problem == 2
+            diagnostics = 2;
+            lower = -inf;
+            break
         end
     end
     
-    if output.problem==0 || output.problem==3 || output.problem==4 || output.problem==5
-        cost = computecost(p.f,p.c,p.Q,x,p);
+    if output.problem == 0
         if isfield(output,'CertifiedLower')
             cost = output.CertifiedLower;
+        else
+            cost = computecost(p.f,p.c,p.Q,x,p);
         end
-        
-        if output.problem~=1
-            if output.problem == 3 || output.problem == 4 || output.problem == 5
-                if nnz(p.Q)==0 && isempty(p.evalMap)
-                    cost = sum(p.c(p.c>0).*p.lb(p.c>0))+sum(p.c(p.c<0).*p.ub(p.c<0));
-                else
-                    cost = -inf;
-                end
-            end
-            
+        if isnan(cost) || cost == inf
+            output.problem = 4;
+        else
             if isnan(lower)
                 lower = cost;
             end
             
-            if cost <= upper & ~isfield(output,'IsCompressed') & ...
-                    ~(isempty(non_integer_binary) & isempty(non_integer_integer) & isempty(non_semivar_semivar))
+            if cost <= upper && ~isfield(output,'IsCompressed') && ~integerFeasible && ~unboundedRelaxation
                 for k = 1:length(upperSolversList)
                     if heuristics.gramBudget(k) > 0
                         if p.depth ~= 0 || output.problem ~= 0
@@ -617,7 +638,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                         allFeasibleSolutions = [allFeasibleSolutions x_min1];
                         upper = upper1;
                         if length(stack.nodes)>0
-                            [stack,stacklower] = prune(stack,upper,p.options,solved_nodes,p,allFeasibleSolutions);
+                            [stack,stacklower,prunedLower] = prune(stack,upper,p,prunedLower);
                             lower = min(lower,stacklower);
                         end
                         [p,stack] = simpleConvexDiagonalQuadraticPropagation(p,upper,stack);
@@ -630,7 +651,6 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                         allFeasibleSolutions = [allFeasibleSolutions x_min1];
                     end
                 end
-            elseif isempty(non_integer_binary) && isempty(non_integer_integer) && isempty(non_semivar_semivar)
             end
         end
     end
@@ -642,40 +662,44 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % *************************************
     feasible = 1;
     switch output.problem
-        case {-1,3,4,5,11}
+        case {-1,3,4,5,9,11}
             Message = 'Numerical problems, will try to recover.';
-            % Solver behaved weird. Make sure we continue digging if possible
-            % keep_digging = length(integer_variables)>0 || length(binary_variables)>0 || length(semicont_variables)>0;
-            keep_digging = any(p.lb(p.integral_variables)~=p.ub(p.integral_variables));
-            feasible = 1;
-            cost = lower;
-            x = p.lb + (p.ub-p.lb)*(1/pi);
-            unbounded = find(isinf(p.ub) & isinf(p.lb));
-            if ~isempty(unbounded)
-                x(unbounded) = 0;
+            % Only a proper split can recover from a failed relaxation.
+            % Its children inherit the parent's bound, never a primal cost.
+            j = p.integral_variables;
+            retryBranch = j(find(p.lb(j)<p.ub(j) & isfinite(p.lb(j)) & isfinite(p.ub(j)),1));
+            if isempty(retryBranch)
+                diagnostics = output.problem;
+                break
             end
+            cost = p.lower;
+            if isnan(cost), cost = -inf; end
+            x = min(max(zeros(size(p.lb)),p.lb),p.ub);
+            x(retryBranch) = floor(p.lb(retryBranch)/2+p.ub(retryBranch)/2)+.5;
+            if x(retryBranch)<=p.lb(retryBranch) || x(retryBranch)>=p.ub(retryBranch)
+                diagnostics = output.problem;
+                break
+            end
+            p.x0 = x;
         case 0
             if p.IntegerCost
                 lower = min(upper,objectiveOffset+ceil(lower-objectiveOffset-1e-5));
             end
-        case {1,12,-4,22,24}
+        case {1,24}
             Message = 'Infeasible node.';
             keep_digging = 0;
             cost = inf;
             feasible = 0;
             
-        case 2
-            cost = -inf;
         otherwise
-            % This part has to be much more robust because this could be a
-            % numerical problem leading to a non-trustworthy solution
-            cost = p.f+p.c'*x+x'*p.Q*x;
+            diagnostics = output.problem;
+            break
     end
     
     % **************************************
     % YAHOO! INTEGER SOLUTION FOUND
     % **************************************
-    if isempty(non_integer_binary) & isempty(non_integer_integer)  & isempty(non_semivar_semivar) & ~(output.problem == -1) &  ~(output.problem == 4) & ~(output.problem == 2)
+    if output.problem == 0 && integerFeasible
         Message = 'Integer solution in relaxation.';
         if strcmp(p.fixdir,'up')
             NodeSelector.directionWhenFoundFeasible =  NodeSelector.directionWhenFoundFeasible + 1;
@@ -691,7 +715,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             x_min = x;
             upper = cost;
             allFeasibleSolutions = [allFeasibleSolutions x_min];
-            [stack,lower] = prune(stack,upper,p.options,solved_nodes,p,allFeasibleSolutions);
+            [stack,lower,prunedLower] = prune(stack,upper,p,prunedLower);
             [p,stack] = simpleConvexDiagonalQuadraticPropagation(p,upper,stack);
             % Remove trivially bad nodes
             stack = probeStackForNewUpper(stack,upper,p);
@@ -702,7 +726,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         end
         p = adaptivestrategy(p,upper,solved_nodes);
         keep_digging = 0;
-    elseif output.problem == 0 && ~isempty(p.binary_variables) && ...
+    elseif output.problem == 0 && ~unboundedRelaxation && ~isempty(p.binary_variables) && ...
             ~isfield(output,'IsCompressed')
         
         % Not integer feasible,
@@ -817,6 +841,9 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % Stop digging if it won't give sufficient improvement anyway
     % **************************************
     if cost>upper*(1-p.options.bnb.gaptol) || p.feasible == 0
+        if keep_digging && p.feasible && cost < upper
+            prunedLower = min(prunedLower,cost);
+        end
         keep_digging = 0;
         if output.problem ~=1
             Message = '-> Node terminated from bound.';
@@ -896,19 +923,16 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             tempstack = push(tempstack,node0);
         end
         
-        tempstack = prune(tempstack,upper,p.options,solved_nodes,p,allFeasibleSolutions);
+        [tempstack,~,prunedLower] = prune(tempstack,upper,p,prunedLower);
         stack = mergeStack(stack,tempstack);
     end
     
+    lower = min(upper,prunedLower);
     if stackLength(stack)>0
-        lower = stackLower(stack);
-        if isinf(lower) && lower > 0 && ~isinf(upper)
-            lower = upper;
-        else
-            if p.IntegerCost
-                lower = min(upper,objectiveOffset+ceil(lower-objectiveOffset-1e-5));
-            end
-        end
+        lower = min(lower,stackLower(stack));
+    end
+    if p.IntegerCost
+        lower = min(upper,objectiveOffset+ceil(lower-objectiveOffset-1e-5));
     end
     
     % Close current and proceed to next if gap large
@@ -916,17 +940,6 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     [node,stack,NodeSelector] = pull(stack,p.options.bnb.method,x_min,upper,NodeSelector);
     if ~isempty(node)
         p = copyNode(p,node);
-    else
-        % There are no nodes left
-        if isfinite(upper)
-            % Root heuristics can find the optimum before the first
-            % relaxation. Infeasibility of the improving search then
-            % certifies the incumbent without yielding a relaxation cost.
-            if isnan(lower) && (output.problem==1 || output.problem==24)
-                lower = upper;
-            end
-            gap = 0;
-        end
     end
     if isnan(gap)
         gap = inf;
@@ -980,8 +993,48 @@ if p.options.bnb.maxiter >= 0 && p.options.bnb.verbose
         disp(['* Added ' num2str(AddedCoverCuts) ' global cover cuts']);
     end
 end
-if unknownErrorCount == 10
+if isnan(lower)
+    lower = -inf;
+end
+if diagnostics ~= 0
+    return
+elseif unknownErrorCount == 10
     diagnostics = 9;
+elseif isempty(node)
+    if isinf(upper)
+        diagnostics = 1;
+    end
+elseif upper > p.options.bnb.target && gap > p.options.bnb.gaptol
+    % A live node remains and neither stopping criterion has been met.
+    diagnostics = 3;
+end
+
+function problem = confirmUnbounded(lowersolver,relaxed,p,x)
+% An integer-feasible point and an improving LP ray suffice for a MILP:
+% a rational ray can be scaled to preserve integrality. With cones or
+% disjunctive bounds the ray need not survive the discrete assignment.
+j = p.integral_variables;
+s = p.semicont_variables;
+linear = size(p.F_struc,1) == p.K.f+p.K.l && ~nnz(p.Q) && ...
+    ~any(p.variabletype) && isempty(p.evalMap) && isequal(p.K.m,0);
+if isempty(s) && (linear || all(p.lb(j)==p.ub(j)))
+    problem = 2;
+    return
+end
+relaxed.lb(j) = round(x(j));
+relaxed.ub(j) = relaxed.lb(j);
+if ~isempty(s)
+    zero = x(s)==0;
+    relaxed.lb(s(zero)) = 0;
+    relaxed.ub(s(zero)) = 0;
+    relaxed.lb(s(~zero)) = max(relaxed.lb(s(~zero)),p.semibounds.lb(~zero));
+    relaxed.ub(s(~zero)) = min(relaxed.ub(s(~zero)),p.semibounds.ub(~zero));
+end
+fixed = bnb_solvelower(lowersolver,relaxed,inf,-inf,[],[]);
+problem = fixed.problem;
+if problem == 0 || problem == 1 || problem == 24
+    % A bounded or infeasible restriction cannot settle the other branches.
+    problem = 4;
 end
 
 % **********************************
@@ -1170,7 +1223,7 @@ end
 s = [repmat(' ',1,d-length(s)) s];
 
 
-function [stack,lower] = prune(stack,upper,options,solved_nodes,p,allSolutions)
+function [stack,lower,prunedLower] = prune(stack,upper,p,prunedLower)
 % *********************************
 % PRUNE STACK W.R.T NEW UPPER BOUND
 % *********************************
@@ -1180,7 +1233,10 @@ if stackLength(stack)>0 && ~isinf(upper)
         tooLarge = find(~isinf(L) & L>=upper-0.999);
     else
         L = stack.lower;
-        tooLarge = find(~isinf(L) & L>=upper*(1-options.bnb.prunetol));
+        tooLarge = find(~isinf(L) & L>=upper*(1-p.options.bnb.prunetol));
+        if ~isempty(tooLarge)
+            prunedLower = min(prunedLower,min(L(tooLarge)));
+        end
     end
     if ~isempty(tooLarge)
         stack.nodeCount = stack.nodeCount - length(tooLarge);
@@ -1191,7 +1247,7 @@ end
 % Prune simple linear model w.r.t bound constraints only
 if nnz(p.Q) == 0 && isempty(p.evalMap) && nnz(p.variabletype)==0 && isequal(p.K.m,0)
     tooLarge = [];
-    for i = find(~isinf(stack.lower))
+    for i = find(stack.lower < inf)
         pi = stack.nodes{i};
         neg = find(p.c < 0);
         pos = find(p.c > 0);
@@ -1210,9 +1266,9 @@ if nnz(p.Q) == 0 && isempty(p.evalMap) && nnz(p.variabletype)==0 && isequal(p.K.
         % if lb is 1, it is infeasible
         r = find(p.c > upper - p.f);
         if ~isempty(r)
-            for i = find(~isinf(stack.lower))
+            for i = find(stack.lower < inf)
                 if any(stack.nodes{i}.lb(r))
-                    stack.lower(i) = inf;
+                    stack = removeStackNode(stack,i);
                 else
                     stack.nodes{i}.ub(r) = 0;
                 end
@@ -1293,11 +1349,9 @@ stack.nodes = {stack.nodes{used}};
 function [p,stack,NodeSelector] = pull(stack,method,x_min,upper,NodeSelector)
 
 if stackLength(stack) > 0
-    if length(stack.lower)>0 && all(isinf(stack.lower))
-        p = [];
-        return
-    end
-    if numel(stack.lower) > 100 && nnz(isinf(stack.lower)) > 0.25*numel(stack.lower)
+    % Only +Inf marks a removed node. An unbounded relaxation gives its
+    % children a live lower bound of -Inf.
+    if numel(stack.lower) > 100 && nnz(stack.lower==inf) > 0.25*numel(stack.lower)
         stack = compressStack(stack);
     end
     switch method
@@ -1349,15 +1403,16 @@ if stackLength(stack) > 0
             stack = stack([1:1:j-1 j+1:1:end]);
             
         case 'breadth'
-            error
-            [i,j]=min([stack.depth]);
-            p=stack(j);
-            stack = stack([1:1:j-1 j+1:1:end]);
+            depths = getStackDepths(stack);
+            depths(stack.lower==inf) = inf;
+            [~,j] = min(depths);
+            p = getStackNode(stack,j);
+            stack = removeStackNode(stack,j);
             
         case 'best'
             lowers = getStackLowers(stack);
             [i,j] = min(lowers);
-            candidates = find(abs(lowers-i)<=1e-10);
+            candidates = find(lowers<=i+1e-10);
             
             fixed = [];
             p = [];
@@ -1483,7 +1538,7 @@ end
 
 function stack = probeStackForNewUpper(stack,upper,p)
 for i = 1:length(stack.nodes)
-    if ~isinf(stack.lower(i))
+    if stack.lower(i) < inf
         stack.nodes{i} = probeForNewUpper(stack.nodes{i},upper,p);
     end
 end
@@ -1532,11 +1587,11 @@ end
 
 function stack = tightenStackBounds(stack,L,U)
 for i = 1:length(stack.nodes)
-    if ~isinf(stack.lower(i))
+    if stack.lower(i) < inf
         stack.nodes{i}.lb = max(stack.nodes{i}.lb,L);
         stack.nodes{i}.ub = min(stack.nodes{i}.ub,U);
         if any(stack.nodes{i}.lb > stack.nodes{i}.ub)
-            stack.lower(i) = inf;
+            stack = removeStackNode(stack,i);
         end
     end
 end
