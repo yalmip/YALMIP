@@ -27,6 +27,7 @@ try
     lmi_variables = getvariables(X);
     nv = length(lmi_variables);
     y  = X;
+    y.conicinfo = [0 0];
     n = X.dim(1);
     m = X.dim(2);    
     if (n==1) & (m==1) % SPECIAL CODE FOR FREAKY MATLAB BUG        

@@ -23,7 +23,10 @@ end
 
 if isa(Z,'double')
     
-    if  size(Z,1)>1 && size(Z,1)==size(Z,2) &&  norm(Z-Z',inf)<1e-12 && ~isequal(quantifier,'==')
+    % The symbolic parts may have cancelled. Apply the same symmetry
+    % criterion to the remaining constant matrix.
+    if size(Z,1)>1 && size(Z,1)==size(Z,2) && ~isequal(quantifier,'==') && ...
+            isSymmetricBasis(Z(:),size(Z,1),true,false)
         checkSDP = 1;
     else
         checkSDP = 0;
@@ -88,4 +91,3 @@ F.Evaluated{1} = Z;
 F.ConstraintID = yalmip('ConstraintID');
 F.tag{1} = '';
 F = class(F,'constraint');
-	

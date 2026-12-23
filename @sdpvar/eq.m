@@ -11,7 +11,8 @@ end
 
 try
     Z = X - Y;
-    if ishermitian(Z)
+    % Dropping the lower triangle must preserve every equation.
+    if isa(Z,'sdpvar') && ishermitian(Z,true)
     	if isreal(Z)
 		    mask = triu(true(length(Z)));
 		    y = constraint(extsubsref(Z,mask),'==', 0);

@@ -9,6 +9,7 @@ try
   lmi_variables = getvariables(Y);
   nv = length(lmi_variables);
   y  = Y;
+  y.conicinfo = [0 0];
   n = Y.dim(1);
   m = Y.dim(2);
   if m==1     

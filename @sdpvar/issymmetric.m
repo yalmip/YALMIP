@@ -1,18 +1,12 @@
-function issym=issymmetric(X)
-%ISSYMMETRIC Check if variable is symmetric
+function issym = issymmetric(X)
+%ISSYMMETRIC Check whether each coefficient matrix is symmetric.
 
 n = X.dim(1);
-m = X.dim(2);
-if (n==m)
-    % What are the linar indicies to the transposed matrices
-    if isa(X.basis,'lazybasis')
-        issym = 1;
-    else
-        ind = reshape(reshape(1:n^2,n,n)',n^2,1);
-        % We use mid in case there is interval data
-        issym = norm(mid(X.basis-X.basis(ind,:)),1)<1e-10;   
-    end
+if n ~= X.dim(2)
+    issym = false;
+elseif n == 1 || isequal(X.conicinfo,[1 0]) || isa(X.basis,'lazybasis')
+    issym = true;
 else
-    issym = 0;
+    issym = isSymmetricBasis(X.basis,n,false,false);
 end
 
