@@ -61,3 +61,48 @@ Q = sdpvar(2);
 assign(Q,[1 2;2 3]);
 verifyEqual(testCase,value(jacobian(trace(Q*Q),Q)),[2 8 8 6]);
 end
+
+function testComplexIntegrals(testCase)
+x = sdpvar(1);
+y = sdpvar(1);
+f = (1+2i)*x^2;
+verifyEqual(testCase,int(f,x,0,3),9+18i);
+assign(x,3);
+verifyEqual(testCase,value(int(f,x)),9+18i);
+q = int((1+2i)*y*x,x,0,1);
+s = optimize([0<=y<=5,imag(q)<=1],-y,sdpsettings('solver','linprog','verbose',0));
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(y),1,'AbsTol',1e-7);
+end
+
+function testRowAndMatrixLinearization(testCase)
+x = sdpvar(1);
+y = sdpvar(1);
+assign([x;y],[1;2]);
+row = [x^2 y^2];
+P = [row;x*y x+y];
+L = linearize(row);
+M = linearize(registerjacobian(P));
+N = linearize([x x^2]);
+verifyEqual(testCase,value(jacobian(row,[y;x])),[0 2;4 0]);
+verifyEqual(testCase,value(jacobian(x^2*y,[x;y],2)),[4 2;2 0]);
+assign([x;y],[2;3]);
+verifyEqual(testCase,value(L),[3 8]);
+verifyEqual(testCase,value(M),[3 8;5 5]);
+verifyEqual(testCase,value(N),[2 3]);
+end
+
+function testSparseLinearJacobians(testCase)
+n = 2000;
+x = sdpvar(n,1);
+y = sdpvar(n,1);
+J = jacobian(x,x);
+Z = jacobian(x,y);
+verifyTrue(testCase,issparse(J));
+verifyTrue(testCase,issparse(Z));
+verifyEqual(testCase,J,speye(n));
+verifyEqual(testCase,Z,sparse(n,n));
+A = spdiags((1:n)',0,n,n);
+verifyEqual(testCase,jacobian(A*x,x(n:-1:1)),A(:,n:-1:1));
+verifyEqual(testCase,jacobian([1 2;3 4]*x(1:2),x(1:2)),[1 2;3 4]);
+end

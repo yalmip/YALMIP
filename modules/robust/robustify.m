@@ -128,7 +128,8 @@ if ~isnan(ops.robust.polya) & any(strcmp(Uncertainty.uncertaintyTypes,'simplex')
     F_polya = [];
     % Recursively apply Polya relaxation w.r.t each simplex
     for i = find(strcmp(Uncertainty.uncertaintyTypes,'simplex'))
-        [UncertainModel.F_xw, F_polya] = filter_polya(UncertainModel.F_xw+F_polya,w(Uncertainty.uncertaintyGroups{i}),ops.robust.polya);
+        [UncertainModel.F_xw, F_polya] = filter_polya(UncertainModel.F_xw+F_polya, ...
+            w(Uncertainty.uncertaintyGroups{i}),ops.robust.polya,Uncertainty.separatedZmodel{i}.simplexSum);
     end
     [UncertainModel.F_xw,F_robust] = pruneCertain(F_polya,F_robust,UncertainModel.F_xw,w);
 end

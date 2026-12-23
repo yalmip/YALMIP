@@ -1219,13 +1219,15 @@ end
 function p = propapagate_bounds_from_concavity(p)
 if ~isempty(p.possibleSol)
     k = p.possibleSol(:,1);
-    i = find(p.lb(k) > max(p.possibleSol(:,2)));
+    % Each concave coordinate can attain its own original endpoints.
+    % If one endpoint has been excluded, only the other can remain.
+    i = find(p.lb(k) > p.possibleSol(:,2));
     if ~isempty(i)
-        p.lb(k(i)) = p.possibleSol(i,3);
+        p.lb(k(i)) = max(p.lb(k(i)),p.possibleSol(i,3));
     end
-    i = find(p.ub(k) < max(p.possibleSol(:,3)));
+    i = find(p.ub(k) < p.possibleSol(:,3));
     if ~isempty(i)
-        p.ub(k(i)) = p.possibleSol(i,2);
+        p.ub(k(i)) = min(p.ub(k(i)),p.possibleSol(i,2));
     end
     if any(p.lb > p.ub)
         p.feasible = 0;

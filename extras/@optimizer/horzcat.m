@@ -16,6 +16,7 @@ end
 % only needs one sparse projection and one pass over the constraints.
 P = varargin{1};
 model = P.model;
+defer = isfield(model,'callbackModels');
 data = cell(nargin,1);
 rows = cell(nargin,8);
 dims = cell(nargin,8);
@@ -47,6 +48,12 @@ for i = 1:nargin
             error('YALMIP:optimizer:IncompatibleDomains', ...
                 'Optimizers must have compatible semicontinuous and SOS declarations.')
         end
+        % Partially fixed callbacks can share the same symbolic output
+        % column despite having different argument values. Their rows and
+        % costs can only be combined after evaluating each callback.
+        defer = defer || isfield(other,'callbackModels') || ...
+            ((~isempty(model.evalMap) || ~isempty(other.evalMap)) && ...
+            differentArguments(model.evalMap,other.evalMap));
         if ~isequal(model.integer_variables,other.integer_variables) || ...
                 ~isequal(model.binary_variables,other.binary_variables)
             binary = union(model.binary_variables,other.binary_variables);
@@ -56,7 +63,9 @@ for i = 1:nargin
         end
         model.lb = max(model.lb,other.lb);
         model.ub = min(model.ub,other.ub);
-        model.infeasible = model.infeasible || other.infeasible || any(model.lb>model.ub);
+        crossed = model.lb>model.ub;
+        crossed(model.semicont_variables) = false;
+        model.infeasible = model.infeasible || other.infeasible || any(crossed);
         if other.infeasible && isfield(other,'invalidParameters')
             model.invalidParameters = true;
         end
@@ -76,6 +85,12 @@ for i = 1:nargin
     for k = find(lengths)
         rows{i,k} = top:top+lengths(k)-1;
         top = top + lengths(k);
+    end
+end
+if defer && nargin>1
+    model.callbackModels = cell(1,nargin);
+    for i = 1:nargin
+        model.callbackModels{i} = varargin{i}.model;
     end
 end
 % Use average objective.
@@ -126,6 +141,21 @@ end
 model.F_struc = data([selected{:}],:);
 checkMergedSolver(model);
 P.model = model;
+
+function different = differentArguments(left,right)
+different = numel(left)~=numel(right);
+if ~different
+    for i = 1:numel(left)
+        a = left{i};
+        b = right{i};
+        if ~isequal(a.variableIndex,b.variableIndex) || ~isequal(a.computes,b.computes) || ...
+                isfield(a,'parameterBasis')~=isfield(b,'parameterBasis') || ...
+                (isfield(a,'parameterBasis') && ~isequal(a.parameterBasis,b.parameterBasis))
+            different = true;
+            return
+        end
+    end
+end
 
 function checkMergedSolver(model)
 % Concatenation keeps the first solver. Its adapter receives the merged

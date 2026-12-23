@@ -13,30 +13,34 @@ if ~isempty(model.evalMap)
             Q(k) = inf;
         end
     end    
-    for i = 1:length(model.evalMap)
-        if ~isempty(model.evalMap{i}.properties.periodic)
-            k = model.evalMap{i}.variableIndex;
-            P = Q(k);
-            if ~isinf(Q(k))                               
-                    if nnz(model.monomtable(:,k)) == 1
-                        % It is  ot used in any monomial
-                        if (isempty(model.F_struc) || nnz(model.F_struc(:,k+1))==0) && model.c(k)==0 && nnz(model.Q(k,:))==0 && nnz(model.Q(:,k))==0
-                            % and not used in any constraint
-                            % Hence, since variable is used nowhere except as
-                            % argument in this periodic function, we can bound
-                            if isinf(model.lb(k)) && isinf(model.ub(k))
-                                model.lb(k) = 0;
-                                model.ub(k) = P;
-                            elseif ~isinf(model.lb(k))
-                                model.ub(k) = min(model.ub(k),model.lb(k)+P);
-                            elseif ~isinf(model.ub(k))
-                                model.lb(k) = max(model.lb(k),model.ub(k)-P);
-                        end
-                    end
-                end
-            end
+    % A shift by a period such as 2*pi need not preserve integrality or
+    % the isolated zero of a semicontinuous variable.
+    if isfield(model,'integer_variables')
+        Q(model.integer_variables) = inf;
+    end
+    if isfield(model,'binary_variables')
+        Q(model.binary_variables) = inf;
+    end
+    if isfield(model,'semicont_variables')
+        Q(model.semicont_variables) = inf;
+    end
+    for k = find(isfinite(Q))
+        if nnz(model.monomtable(:,k))~=1 || ...
+                (~isempty(model.F_struc) && nnz(model.F_struc(:,k+1))) || ...
+                model.c(k)~=0 || nnz(model.Q(k,:)) || nnz(model.Q(:,k))
+            continue
+        end
+        P = Q(k);
+        if isinf(model.lb(k)) && isinf(model.ub(k))
+            model.lb(k) = 0;
+            model.ub(k) = P;
+        elseif ~isinf(model.lb(k))
+            model.ub(k) = min(model.ub(k),model.lb(k)+P);
+        elseif ~isinf(model.ub(k))
+            model.lb(k) = max(model.lb(k),model.ub(k)-P);
         end
     end
+end
 end
 
 

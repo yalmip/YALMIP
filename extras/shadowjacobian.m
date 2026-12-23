@@ -5,7 +5,7 @@ if nargin==1
     x = recover(depends(f));
 end
 if isa(f,'double')
-    dfdx = zeros(size(f,1),numel(x));
+    dfdx = zeroJacobian(numel(f),numel(x));
     return
 end
 if size(f,2)>1
@@ -21,7 +21,7 @@ nf = numel(f);
 nx = numel(xvars);
 [term,col,power] = find(mt(fvars,xvars));
 if isempty(term)
-    dfdx = zeros(nf,numel(x));
+    dfdx = zeroJacobian(nf,numel(x));
     return
 end
 term = term(:);
@@ -30,8 +30,7 @@ power = power(:);
 nt = numel(term);
 basis = getbase(f);
 [row,k,v] = find(basis(:,1+term));
-row = row(:) + nf*(col(k(:))-1);
-coeff = sparse(row,k(:),v(:).*power(k(:)),nf*nx,nt);
+weights = v(:).*power(k(:));
 
 % Subtract one only from the exponent being differentiated. No conjugate
 % transpose is involved, even when the polynomial coefficients are complex.
@@ -39,8 +38,15 @@ vars = find(any(mt(fvars,:),1));
 [~,wrt] = ismember(xvars,vars);
 powers = mt(fvars(term),vars) - sparse(1:nt,wrt(col),1,nt,numel(vars));
 if nnz(powers)==0
-    dfdx = reshape(full(sum(coeff,2)),nf,nx);
+    % Form the numeric Jacobian directly. In particular, avoid an nf*nx
+    % workspace when differentiating a large sparse linear mapping.
+    dfdx = sparse(row(:),col(k(:)),weights,nf,nx);
+    if 2*nnz(dfdx)+nx+1 >= nf*nx
+        dfdx = full(dfdx);
+    end
 else
+    row = row(:) + nf*(col(k(:))-1);
+    coeff = sparse(row,k(:),weights,nf*nx,nt);
     monomials = recovermonoms(powers,recover(vars));
     dfdx = reshape(coeff*monomials,nf,nx);
 end
@@ -57,4 +63,11 @@ if nargin==2
     if numel(order)~=nx || any(order~=(1:nx))
         dfdx = dfdx(:,order);
     end
+end
+
+function J = zeroJacobian(n,m)
+if n<=1 || m<=1
+    J = zeros(n,m);
+else
+    J = sparse(n,m);
 end

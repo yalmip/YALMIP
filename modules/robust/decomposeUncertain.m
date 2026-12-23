@@ -132,20 +132,29 @@ if ~isempty(VariableType.aux_with_w_dependence)
     end
 end
 
-% Separate the uncertainty models accroding to uncertainty groups
+% Bounded independent intervals are combined into one box below. Avoid
+% extracting and scanning a separate copy of the rows for every variable.
+if numel(uncertaintyGroups)==numel(Zmodel.c) && Zmodel.K.f==0 && ...
+        ~any(Zmodel.K.q) && ~any(Zmodel.K.s)
+    A = Zmodel.F_struc(:,2:end);
+    if all(any(A>0,1) & any(A<0,1))
+        uncertaintyGroups = {1:numel(Zmodel.c)};
+    end
+end
 separatedZmodel = separateUncertainty(Zmodel,uncertaintyGroups);
 
 % Conversion of bounded variables that have been modelled using
 % the norm operator (remove the epigraph variable to ensure explicit
 % maximization is used). This will be generalized in the next version
-[separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,depends(F_xw));
+used = depends(F_xw);
+[separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,used);
 
 % Code will be added to detect uncertainty cases in a more general and
 % modular way. Additional code will also be added to find hidden simple
 % structures, such as norm(w,1)<1, which currently is treated as a general
 % polytopic uncertainty, since the expansion hides the simplicity
 % 'Bounds', 'Simplex', 'Conic', 'Polytopic', '2-norm', '1-norm', 'inf-norm'
-[uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w);
+[uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w,used);
 
 % Misplaced constraints. Really isn't uncertain, but when we expanded an
 % uncertain operator, a new auxilliary variable was introduced, but has not
@@ -198,46 +207,34 @@ end
 
 function groups = findSeparate(model)
 
-% This is an early bail-out to avoid any errors during the devlopment of
-% new features. Separable constraints are only support for Polya models
-if any(model.K.s) %| any(model.K.q >0)
-    groups{1} = 1:size(model.F_struc,2)-1;
+n = size(model.F_struc,2)-1;
+if any(model.K.s)
+    groups = {1:n};
     return
 end
 
-X = zeros(size(model.F_struc,2)-1);
-top  = 1;
-if model.K.f + model.K.l > 0
-    A = model.F_struc(top:model.K.f+model.K.l,2:end);
-    for i = 1:size(A,1)
-        X(find(A(i,:)),find(A(i,:))) = 1;
-    end
-    top = top + model.K.f + model.K.l;
-end
-
+% Variables in one linear row or one cone belong to the same component.
+% Link them to one representative per block. A dense constraint then
+% needs only one edge per variable, even for a large simplex.
+[rows,vars] = find(model.F_struc(:,2:end));
+rows = rows(:);
+vars = vars(:);
 if any(model.K.q)
-    for j = 1:length(model.K.q)
-        A = model.F_struc(top:top+model.K.q(j)-1,2:end);top = top + model.K.q(j);
-        A = sum(abs(A),1);
-        for i = 1:size(A,1)
-            X(find(A),find(A)) = 1;
-        end
+    top = model.K.f + model.K.l;
+    block = (1:size(model.F_struc,1))';
+    for k = 1:numel(model.K.q)
+        block(top+(1:model.K.q(k))) = top+1;
+        top = top+model.K.q(k);
     end
+    rows = block(rows);
 end
-
-if any(model.K.s)
-    for j = 1:length(model.K.s)
-        A = model.F_struc(top:top+model.K.s(j)^2-1,2:end);top = top + model.K.s(j)^2;
-        A = sum(abs(A),1);
-        for i = 1:size(A,1)
-            X(find(A),find(A)) = 1;
-        end
-    end
-end
-
-[a,b,c,d] = dmperm(X);
-for i = 1:length(d)-1
-    groups{i} = sort(a(d(i):d(i+1)-1));
+anchor = zeros(size(model.F_struc,1),1);
+anchor(rows) = vars;
+edges = sparse(anchor(rows),vars,1,n,n);
+[order,~,starts,~] = dmperm(edges + edges' + speye(n));
+groups = cell(1,numel(starts)-1);
+for i = 1:numel(groups)
+    groups{i} = sort(order(starts(i):starts(i+1)-1));
 end
 
 function newModels = separateUncertainty(Zmodel,uncertaintyGroups);
@@ -272,7 +269,7 @@ for i = 1:length(uncertaintyGroups)
         newModels{i}.K.q = 0;
     end
     newModels{i}.K.s = [];
-    top = Zmodel.K.q+Zmodel.K.f+Zmodel.K.l+1;
+    top = sum(Zmodel.K.q)+Zmodel.K.f+Zmodel.K.l+1;
     if Zmodel.K.s(1)>0
         for j = 1:length(Zmodel.K.s)
             data_s = data(top:top+Zmodel.K.s(j)^2-1,:);
@@ -291,40 +288,29 @@ for i = 1:length(uncertaintyGroups)
     newModels{i}.variabletype = Zmodel.variabletype(uncertaintyGroups{i});
 end
 
-function Zmodel = convertuncertainty(Zmodel);
-% Temoporary hack, will be generalized once the framework for multiple
-% uncertainty models is supported
-% We are looking for k>t, -tw<t
-if size(Zmodel,1) == 1+(size(Zmodel,2)-1)*2 & Zmodel.K.f==0 & Zmodel.K.l==size(Zmodel.F_struc,1)
-    n = size(Zmodel.F_struc,2)-1;
-    if isequal(Zmodel.F_struc(:,2:end),sparse([zeros(1,n-1) -1;[eye(n-1);-eye(n-1)] ones(2*(n-1),1)]))
-        Zmodel.F_struc = [ones(2*n,1)*Zmodel.F_struc(1,1) [eye(n);-eye(n)]];
-        Zmodel.K.l = 2*n;
-    end
-end
-
 function [separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,used)
-% Temporary hack, will be generalized once the framework for multiple
-% uncertainty models is supported
 
-% We are looking for k>t, -t<w<t. This is the slightly redundant model for
 for i = 1:length(separatedZmodel)
-    % -k<w<k genrated when YALMIP encounters norm(w,inf)<k
-    if size(separatedZmodel{i},1) == 1+(size(separatedZmodel{i},2)-1)*2 & separatedZmodel{i}.K.f==0 & separatedZmodel{i}.K.l==size(separatedZmodel{i}.F_struc,1)
-        n = size(separatedZmodel{i}.F_struc,2)-1;
-        if isequal(separatedZmodel{i}.F_struc(:,2:end),sparse([zeros(1,n-1) -1;[eye(n-1);-eye(n-1)] ones(2*(n-1),1)]))
-            k = separatedZmodel{i}.F_struc(1,1);
-            c = separatedZmodel{i}.F_struc(2:2+n-2,1);
-            separatedZmodel{i}.F_struc = [[k-c;k;c+k;k] [-eye(n);eye(n)]];
-            separatedZmodel{i}.K.l = 2*n;
+    D = separatedZmodel{i}.F_struc;
+    group = uncertaintyGroups{i};
+    K = separatedZmodel{i}.K;
+    n = numel(group)-1;
+    if n>0 && K.f==0 && K.l==2*n+1 && K.l==size(D,1) && ...
+            ~ismember(VariableType.w_variables(group(end)),used)
+        % For t<=k, w+a+t>=0 and -w+b+t>=0 the projection onto w is
+        % exactly -k-a<=w<=k+b. Keep t at k to preserve the vertex layout.
+        % If a constraint uses t itself, retain the coupled polytope.
+        if isequal(D(:,2:end),[sparse(1,n) -1; speye(n) ones(n,1); -speye(n) ones(n,1)])
+            k = D(1,1);
+            lower = [-k-D(2:n+1,1);k];
+            upper = [k+D(n+2:end,1);k];
+            I = speye(n+1);
+            separatedZmodel{i}.F_struc = [upper -I;-lower I];
+            separatedZmodel{i}.K.l = 2*(n+1);
         end
-        
-    elseif separatedZmodel{i}.K.l==1 && separatedZmodel{i}.K.f==0 && ...
-            ~any(separatedZmodel{i}.K.s) && numel(separatedZmodel{i}.K.q)==1 && separatedZmodel{i}.K.q>0
+    elseif K.l==1 && K.f==0 && ~any(K.s) && numel(K.q)==1 && K.q>0
         % Project out an unused epigraph t from ||A*w+b|| <= t+c, t <= r.
         % Each independent ball has its own epigraph and variable indices.
-        D = separatedZmodel{i}.F_struc;
-        group = uncertaintyGroups{i};
         if numel(group)>1 && D(1,end)==-1 && D(2,end)==1 && ...
                 ~nnz(D(1:2,2:end-1)) && ~any(D(3:end,end)) && ...
                 ~ismember(VariableType.w_variables(group(end)),used)
@@ -337,16 +323,17 @@ for i = 1:length(separatedZmodel)
 end
 
 
-function [uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w)
+function [uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w,used)
 
 for i = 1:length(separatedZmodel)
     uncertaintyTypes{i} = 'unclassified';
 end
 
-% Look for simplicies, which can be used in Polya
-simplex_members = find_simplex_models(separatedZmodel);
+% Look for simplices, which can be used in Polya
+[simplex_members,simplexSum] = find_simplex_models(separatedZmodel);
 for i = find(simplex_members)
     uncertaintyTypes{i} = 'simplex';
+    separatedZmodel{i}.simplexSum = simplexSum(i);
 end
 
 % Look for simple bounds, and them combine them
@@ -360,6 +347,9 @@ for i = 1:length(separatedZmodel)
         end
         if all(simplebounds)
             if aux.K.l == 0
+                if any(lower > upper)
+                    error('There are inconsistent bounds in the uncertainty model');
+                end
                 uncertaintyTypes{i} = 'inf-norm';
                 separatedZmodel{i}.lb = lower;
                 separatedZmodel{i}.ub = upper;
@@ -377,9 +367,6 @@ if length(j)>1
         allBounded = [allBounded; uncertaintyGroups{j(i)}(:)];
         lb = [lb;separatedZmodel{j(i)}.lb];
         ub = [ub;separatedZmodel{j(i)}.ub];
-        if any(lb > ub)
-            error('There are inconsistent bounds in the uncertainty model');
-        end
     end
     [allBounded,order] = sort(allBounded);
     separatedZmodel{j(1)}.lb = lb(order);
@@ -449,42 +436,27 @@ for i = 1:length(separatedZmodel)
     end
 end
 
-% Look for 1-norm balls |w|1 < r^2
-% We are looking for the auto-generate model -t<w<t, sum(t)<s,s<r^2
-for i = 1:length(separatedZmodel)
-    if strcmp(uncertaintyTypes{i},'unclassified')
-        if ~any(separatedZmodel{i}.K.s > 0) &  separatedZmodel{i}.K.l>0 & separatedZmodel{i}.K.f==0 & ~any(separatedZmodel{i}.K.q > 0)
-            %if all(separatedZmodel{i}.F_struc(2:end,1)==0)
-            if separatedZmodel{i}.F_struc(1,1)>0
-                n = (size(separatedZmodel{i}.F_struc,2)-2)/2;
-                if n==fix(n)
-                    try
-                        if all(separatedZmodel{i}.F_struc(n+2:end-1,1)==-separatedZmodel{i}.F_struc(2:2+n-1,1))
-                            shouldbe = [zeros(1,n) -1 zeros(1,n);eye(n) zeros(n,1) eye(n);-eye(n) zeros(n,1) eye(n);zeros(1,n) 1 -ones(1,n)];%; zeros(n,n+1)  eye(n)];;zeros(1,n) 1 zeros(1,n)];
-                            if  isequal(full(separatedZmodel{i}.F_struc(:,2:end)),shouldbe)
-                                %if all(separatedZmodel{i}.F_struc(2:end,1)==0)
-                                uncertaintyTypes{i} = '1-norm';
-                                separatedZmodel{i}.r = separatedZmodel{i}.F_struc(1,1);
-                                separatedZmodel{i}.center =separatedZmodel{i}.F_struc(n+2:end-1,1);
-                                %end
-                            end
-                        end
-                    catch
-                        %FIX ME, caught by -1<w<1, sum(w)<1
-                    end
-                end
-            end
-            %end
-        end
+% Recognize the epigraph of norm(w-center,1) only when the extra
+% variables do not appear in the constraints being robustified.
+wvars = getvariables(w);
+for i = 1:numel(separatedZmodel)
+    K = separatedZmodel{i}.K;
+    D = separatedZmodel{i}.F_struc;
+    group = uncertaintyGroups{i};
+    n = (numel(group)-1)/2;
+    if ~strcmp(uncertaintyTypes{i},'unclassified') || K.f || any(K.q) || any(K.s) || ...
+            n<1 || n~=fix(n) || K.l~=2*n+2 || D(1,1)<=0 || D(end,1)~=0 || ...
+            any(ismember(wvars(group(n+1:end)),used))
+        continue
     end
-end
-
-
-% Look for polytopes
-for i = 1:length(separatedZmodel)
-    if strcmp(uncertaintyTypes{i},'unclassified')
-        if ~any(separatedZmodel{i}.K.q > 0) | any(separatedZmodel{i}.K.s > 0)
-        end
+    I = speye(n);
+    pattern = [sparse(1,n) -1 sparse(1,n); I sparse(n,1) I; ...
+              -I sparse(n,1) I; sparse(1,n) 1 -ones(1,n)];
+    center = D(n+2:end-1,1);
+    if isequal(D(:,2:end),pattern) && isequal(center,-D(2:n+1,1))
+        uncertaintyTypes{i} = '1-norm';
+        separatedZmodel{i}.r = D(1,1);
+        separatedZmodel{i}.center = center;
     end
 end
 
@@ -493,23 +465,28 @@ function Fnew = projectOut(F,w,newAuxVariables,uncertaintyGroups,ops)
 w_variables = getvariables(w);
 
 Graph = yalmip('getdependence');
-for i = 1:length(uncertaintyGroups)
-    Graph(w_variables(uncertaintyGroups{i}),w_variables(uncertaintyGroups{i}))=1;
-end
 aux_and_w = union(newAuxVariables,w_variables);
+for i = 1:length(uncertaintyGroups)
+    group = w_variables(uncertaintyGroups{i});
+    Graph(group,group(1)) = 1;
+    Graph(group(1),group) = 1;
+end
 F_lp = F(find(is(F,'elementwise')));
 X = sdpvar(F_lp);
 Xvars = getvariables(X);
-G = getbase(X);G = G(:,2:end);
-for i = 1:size(G,1)
-    j = Xvars(find(G(i,:)));
-    Graph(j,j) = 1;
-end
-Graph(:,setdiff(1:size(Graph,2),aux_and_w))=0;
-Graph(setdiff(1:size(Graph,2),aux_and_w),:)=0;
-Graph2 = Graph(1:max(aux_and_w),1:max(aux_and_w));
-Graph2 = Graph2 + speye(length(Graph2));
-[aa,bb,cc,dd] = dmperm(Graph2);
+G = getbase(X);
+% Connect only variables that survive the projection graph restriction.
+keep = ismember(Xvars,aux_and_w);
+[rows,vars] = find(G(:,[false keep(:)']));
+ids = Xvars(keep);
+vars = ids(vars);
+anchor = zeros(size(G,1),1);
+anchor(rows) = vars;
+edges = sparse(anchor(rows),vars(:),1,size(Graph,1),size(Graph,2));
+Graph = Graph + edges + edges';
+Graph2 = Graph(aux_and_w,aux_and_w) + speye(numel(aux_and_w));
+[aa,~,~,dd] = dmperm(Graph2);
+aa = aux_and_w(aa);
 commonProjections = {};
 for r = 1:length(dd)-1
     comps = dd(r):dd(r+1)-1;

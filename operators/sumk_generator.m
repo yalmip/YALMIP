@@ -1,43 +1,56 @@
-function [Model,Properties] = sumk_generator(X,k,t,w)
-[n,m] = size(X);
-if min(n,m)==1 && length(w)==1
-    % Non-weighted sum of k largest vector elements    
-    Z = sdpvar(n,m);
-    s = sdpvar(1,1);
-    Model = (t-k*s-sum(Z) >= 0) + (Z >= 0) + (Z + s >= X);
-    Properties = struct('convexity','convex','monotonicity','increasing','definiteness','none','model','graph');
-elseif min(n,m)==1
-    % Weighted sum of k largest vector elements
-    s = sdpvar(k,1);
-    Z = sdpvar(n,k,'full');
-    Model = [Z>=0];
-    for i = 1:k-1
-        Model = [Model, s(i) + Z(:,i) >= (w(i)-w(i+1))*X];
-    end
-    Model = [Model, s(k) + Z(:,k) >= w(k)*X];
-    Model = [Model, t >= (1:k)*s+sum(sum(Z))];    
-    Properties = struct('convexity','convex','monotonicity','increasing','definiteness','none','model','graph');
-elseif length(w)==1
-    % Non-weighted sum of k largest eigenvalues
-    [n,m] = size(X);
-    Z = sdpvar(n,m);
-    s = sdpvar(1,1);
-    Model = (t-k*s-trace(Z) >= 0) + (Z >= 0) + (Z + s*eye(n) >= X);
-    Properties = struct('convexity','convex','monotonicity','none','definiteness','none','model','graph');
-else
-    % Weighted sum of k largest eigenvalues
-    s = sdpvar(k,1);
-    Z = sdpvar(n*ones(1,k),n*ones(1,k));
-    Model = [Z{k} >= 0];
-    for i = 1:k-1
-        Model = [Model, Z{i} >= 0];
-        Model = [Model, s(i)*eye(n) + Z{i} >= (w(i)-w(i+1))*X];
-    end
-    Model = [Model, s(k)*eye(n) + Z{k} >= w(k)*X];
-    r = 0;
-    for i = 1:k
-        r = r + i*s(i) + trace(Z{i});
-    end
-    Model = [Model, t >= r];    
-    Properties = struct('convexity','convex','monotonicity','none','definiteness','none','model','graph');
+function [Model,Properties] = sumk_generator(X,k,t,w,absolute)
+% Weighted sums of largest entries or eigenvalues, optionally in magnitude.
+if nargin < 5
+    absolute = false;
 end
+n = size(X,1);
+vector = min(size(X))==1;
+Properties = struct('convexity','convex','monotonicity','none','definiteness','none','model','graph');
+if absolute
+    Properties.definiteness = 'positive';
+elseif vector
+    Properties.monotonicity = 'increasing';
+end
+
+% Sum the first j entries with coefficient w(j)-w(j+1), taking w(k+1)=0.
+% A repeated weight needs only one epigraph at the end of its run.
+if isscalar(w)
+    ranks = k;
+    weights = w;
+else
+    w = w(:);
+    delta = -diff([w(1:k);0]);
+    ranks = find(delta);
+    weights = delta(ranks);
+end
+if k==0 || ~any(weights)
+    Model = (t>=0);
+    return
+end
+
+r = numel(ranks);
+s = sdpvar(r,1);
+cost = (weights.*ranks).'*s;
+if vector
+    % Each active rank has one nonnegative slack per input entry.
+    Z = sdpvar(numel(X),r,'full');
+    U = Z + repmat(s.',numel(X),1);
+    V = repmat(X(:),1,r);
+    Model = [Z(:)>=0,U(:)>=V(:)];
+    if absolute
+        Model = [Model,U(:)>=-V(:)];
+    end
+    cost = cost + sum(Z,1)*weights;
+else
+    Model = [];
+    for i = 1:r
+        Z = sdpvar(n,n);
+        U = Z + s(i)*speye(n);
+        Model = [Model,Z>=0,U>=X];
+        if absolute
+            Model = [Model,U>=-X];
+        end
+        cost = cost + weights(i)*trace(Z);
+    end
+end
+Model = [Model,t>=cost];

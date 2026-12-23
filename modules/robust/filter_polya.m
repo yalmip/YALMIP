@@ -1,10 +1,13 @@
-function [F_xw,F_polya] = filter_polya(F_xw,w,N)
+function [F_xw,F_polya] = filter_polya(F_xw,w,N,simplexSum)
 
+if nargin < 4
+    simplexSum = 1;
+end
 F_polya = [];
 Fvars = getvariables(F_xw);
 wvars = getvariables(w);
-[mt,vt] = yalmip('monomtable');
-if ~(N==ceil(N)) & (N>=0)
+mt = yalmip('monomtable');
+if ~isscalar(N) || ~isfinite(N) || N<0 || N~=ceil(N)
     error('The power in robust.polya must be a non-negative integer');
 end
 F_new = [];
@@ -12,32 +15,15 @@ if any(sum(mt(Fvars,wvars),2)>1)
     removeF = zeros(length(F_xw),1);
     for i = 1:length(F_xw)
         Fi = sdpvar(F_xw(i));
-        if length(Fi)>1 & is(Fi,'symmetric')
-            % FIXME: SUUUUUPER SLOW
-            P = polyapolynomial(sdpvar(Fi),w,N);
-            C = [];
-            V = [];
-            for ii=1:length(P)
-                t2 = [];
-                for jj=1:length(P)
-                    if isa(P(ii,jj),'double')
-                        cc = cc*0;
-                    else
-                        [cc,vv] = (coefficients(P(ii,jj),w));
-                    end
-                    try
-                        C = [C cc];
-                        V = [V vv];
-                    catch
-                        error('Polya filter not yet implemented for all SDP cone cases. Please report bug')
-                    end
-                end
-            end
-            if ~isa(diff(V'),'double')
-                error('Polya filter not yet implemented for all SDP cone cases. Please report bug')                
-            end
+        if length(Fi)>1 && is(Fi,'symmetric')
+            C = polyaCoefficients(Fi,w,N,simplexSum);
             for k = 1:size(C,1)
-                F_new = F_new + (reshape(C(k,:),size(P,1),size(P,1)) >= 0);
+                Q = reshape(C(k,:),size(Fi));
+                if isa(Q,'sdpvar')
+                    F_new = F_new + (Q >= 0);
+                elseif any(eig(full(Q))<0)
+                    error('Trivially infeasible. A constant Polya coefficient matrix is not positive semidefinite.')
+                end
             end
             removeF(i) = 1;
         else
@@ -45,24 +31,14 @@ if any(sum(mt(Fvars,wvars),2)>1)
             removeFi = zeros(length(Fi),1);
             if ~isempty(intersect(depends(Fi),wvars))
                 for k = 1:length(Fi)
-                    % disp('This was changed from >1')
                     if any(sum(mt(getvariables(Fi(k)),wvars),2)>=1)
-                        p_polya = polyapolynomial(Fi(k),w,N);
-
-                        ci = coefficients(p_polya,w);
+                        ci = polyaCoefficients(Fi(k),w,N,simplexSum);
                         if isa(ci,'sdpvar')
                             F_polya = F_polya + (ci >= 0);
-                        else
-                            if any(ci < 0)
-                                error('Trivially infeasible. there are unparameterized negative coefficients in Polya relaxation')
-                            end
-                            %                        disp('Whoops, take care of this silly case in filter_polya...')
+                        elseif any(ci < 0)
+                            error('Trivially infeasible. There are negative constant coefficients in the Polya relaxation.')
                         end
-                        %F_polya = F_polya + (coefficients(p_polya,w) > 0);
-                        % this element has been taken care of
                         removeFi(k) = 1;
-                    else
-                        %    1
                     end
                 end
             end
@@ -81,64 +57,34 @@ end
 F_polya = F_polya + F_new;
 
 
-function  pi_monoms = homogenize_(pi_monoms,precalc)%w,Nmax,Nj)
-%pi_monoms = pi_monoms*sum(w)^(Nmax - Nj);
-pi_monoms = pi_monoms*precalc;
+function C = polyaCoefficients(p,w,N,simplexSum)
+% Collect the coefficients of each matrix entry in column-major order.
+% Each row of v is a single monomial in w, possibly the constant 1.
+coeff = cell(numel(p),1);
+monom = cell(numel(p),1);
+for i = 1:numel(p)
+    [coeff{i},monom{i}] = coefficients(p(i),w);
+end
+v = vertcat(monom{:});
+c = vertcat(coeff{:});
+if numel(p)>1
+    entry = repelem((1:numel(p))',cellfun(@numel,coeff));
+    c = sparse(1:numel(c),entry,c,numel(c),numel(p));
+end
 
-function P = polyapolynomial(p,w,N)
-for i = 1:size(p,1)
-    for j = 1:size(p,2)
-        [pi_coeffs{i,j},pi_monoms{i,j}] = coefficients(p(i,j),w);
-    end
-end
-Nmax = -inf;
+% On the unit simplex a degree-d term in p(simplexSum*w) acquires
+% a factor simplexSum^d before homogenization to the common degree.
 mt = yalmip('monomtable');
-for i = 1:size(p,1)
-    for j = 1:size(p,2)
-        for k = 1:length(pi_monoms{i,j})
-         %   deg_pi_monom{i,j}(k) = degree(pi_monoms{i,j}(k));
-            if isa(pi_monoms{i,j}(k),'double')
-                deg_pi_monom{i,j}(k) = 0;
-            else
-                deg_pi_monom{i,j}(k) = sum(mt(getvariables(pi_monoms{i,j}(k)),:));
-            end
-            Nmax = max(Nmax,deg_pi_monom{i,j}(k));
-        end
-    end
+degrees = getbase(v)*[0;sum(mt(getvariables(v),:),2)];
+maxDegree = max(degrees);
+s = sum(w);
+for d = unique(full(degrees(:)))'
+    k = find(degrees==d);
+    v(k) = v(k)*(simplexSum^d * s^(maxDegree-d));
 end
-for i = 1:size(p,1)
-    for j = 1:size(p,2)
-        if isa(pi_monoms{i,j},'sdpvar')
-            preCalc = cell(Nmax+1,1);
-            InvolvedDegrees = unique(deg_pi_monom{i,j});
-            for degrees = InvolvedDegrees(:)'
-                k = find(deg_pi_monom{i,j} == degrees);
-            %for k = 1:length(pi_monoms{i,j})
-            %    Nj = 1+Nmax-deg_pi_monom{i,j}(k);
-                Nj = 1+Nmax-degrees;
-                if isempty(preCalc{Nj})
-                    preCalc{Nj} = sum(w)^(Nj-1);
-%                    pi_monoms{i,j}(k) = homogenize_(pi_monoms{i,j}(k),w,Nmax,deg_pi_monom{i,j}(k));
-                    pi_monoms{i,j}(k) = homogenize_(pi_monoms{i,j}(k),preCalc{Nj});                    
-                else
-                    pi_monoms{i,j}(k) = homogenize_(pi_monoms{i,j}(k),preCalc{Nj});                    
-                end
-            end
-        end
-    end
-end
-P = [];
-sumNmax = sum(w)^(N + Nmax);
-sumN    = sum(w)^(N);
-for i = 1:size(p,1)
-    temp = [];
-    for j = 1:size(p,2)
-        if isa(pi_monoms{i,j},'sdpvar')
-            pij = (pi_coeffs{i,j}'*pi_monoms{i,j})*sumN;
-        else
-            pij = p(i,j)*sumNmax;
-        end
-        temp = [temp pij];
-    end
-    P = [P;temp];
-end
+
+% The basis of the stacked monomials aligns equal powers across all
+% entries, including zeros and terms missing from part of the matrix.
+B = getbase(v*s^N);
+B = B(:,any(B,1));
+C = B.'*c;

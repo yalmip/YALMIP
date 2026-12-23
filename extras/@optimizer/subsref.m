@@ -244,10 +244,7 @@ elseif isequal(subs.type,'{}')
                         
             allParametricIndex = self.model.parameterIndex;
             
-            % Create an object with a reduced set of variables to eliminate.
-            self.model.parameterIndex = currentParametricIndex;
-            self = optimizer_precalc(self);                 
-            [self.model,keptvariablesIndex] = eliminatevariables(self.model,currentParametricIndex,thisData(:),allParametricIndex);
+            [self.model,keptvariablesIndex] = instantiate(self,currentParametricIndex,thisData(:),allParametricIndex,false);
             if self.model.infeasible
                 % Elimination can stop midway through a substitution.
                 invalid = isfield(self.model,'invalidParameters');
@@ -286,7 +283,7 @@ elseif isequal(subs.type,'{}')
     
             % Standard case where we eliminate all variables left
             self.instatiatedvalues(parameterMap) = thisData(:);
-            [self.model,keptvariablesIndex] = eliminatevariables(self.model,self.model.parameterIndex,thisData(:),self.model.parameterIndex);
+            [self.model,keptvariablesIndex] = instantiate(self,self.model.parameterIndex,thisData(:),self.model.parameterIndex,false);
         end
 
         % Turn off equality presolving for simple programs. equality
@@ -416,6 +413,40 @@ elseif isequal(subs.type,'{}')
     varargout{5} = self;
     varargout{6} = output;
 end
+
+function [model,kept] = instantiate(self,removed,data,parameters,preserveColumns)
+partial = numel(removed)<numel(parameters);
+if ~isfield(self.model,'callbackModels') || self.model.infeasible
+    if partial
+        self.model.parameterIndex = removed;
+        self = optimizer_precalc(self);
+    end
+    [model,kept] = eliminatevariables(self.model,removed,data,parameters,preserveColumns);
+    return
+end
+
+% Each member has the same parameter and output layout, but a different
+% substitution for at least one callback. Keep nested objective averages
+% by merging in the original order once each member has been reduced.
+members = self.model.callbackModels;
+remaining = setdiff(parameters,removed,'stable');
+for i = 1:numel(members)
+    part = self;
+    part.model = members{i};
+    [model,kept] = instantiate(part,removed,data,parameters,true);
+    if model.infeasible
+        return
+    end
+    [~,model.parameterIndex] = ismember(remaining,kept);
+    part.model = model;
+    if partial
+        part = optimizer_precalc(part);
+    end
+    members{i} = part;
+end
+merged = horzcat(members{:});
+model = merged.model;
+model.options = self.model.options;
 
 function cells = parameterAssignments(self,List)
 % Read scalar equalities c+a*p=0, then pack the values in the declared

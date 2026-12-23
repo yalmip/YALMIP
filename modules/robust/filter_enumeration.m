@@ -39,15 +39,9 @@ else
             
         elseif length(uncertaintyTypes)==1 & isequal(uncertaintyTypes{1},'simplex')
             
-            k = abs(Zmodel.F_struc(1,1));
+            k = separatedZmodel{1}.simplexSum;
             n = length(w);
-            
-            vertices = zeros(n,1);
-            for i = 1:n
-                v = zeros(n,1);
-                v(i) = k;
-                vertices = [vertices v];
-            end
+            vertices = k*speye(n);
             if ops.verbose
                 disp([' - Enumerated ' num2str(n) ' vertices'])
             end
@@ -113,7 +107,7 @@ else
                     error('The uncertainty space is unbounded (could be an artefact of YALMIPs modelling of nonolinear oeprators).')
                 end
             else
-                if ~all(b>0)
+                if size(A,2)>1 && ~all(b>0)
                     % Crappy enumeration requires feasible point
                     [x_c,R] = chebyball(A*sdpvar(size(A,2),1) <= b);                   
                 else

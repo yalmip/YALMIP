@@ -1,4 +1,4 @@
-function [model,keptvariablesIndex] = eliminatevariables(model,removedparameters,value,parameters)
+function [model,keptvariablesIndex] = eliminatevariables(model,removedparameters,value,parameters,preserveColumns)
     
 keptvariablesIndex = 1:length(model.c);
 if isempty(removedparameters) || model.infeasible
@@ -17,6 +17,15 @@ end
 if ~isempty(model.binary_variables)
     v = value(ismember(removedparameters,model.binary_variables));
     if any(v~=0 & v~=1)
+        model.infeasible = 1;
+        return
+    end
+end
+if ~isempty(model.semicont_variables)
+    fixed = ismember(removedparameters,model.semicont_variables);
+    j = removedparameters(fixed);
+    v = value(fixed);
+    if any(~isfinite(v) | (v~=0 & (v<model.lb(j) | v>model.ub(j))))
         model.infeasible = 1;
         return
     end
@@ -267,13 +276,7 @@ x0wasempty = isempty(model.x0);
 model.x0 = zeros(length(model.c),1);
 
 % Try to reduce to QP
-[model,keptvariablesIndex,newmonomtable] = setupQuadratics(model,keptvariablesIndex,newmonomtable);
-
-if nnz(model.Q) > 0
-    if  model.solver.objective.quadratic.convex == 0 &  model.solver.objective.quadratic.nonconvex == 0
-        error('The objective instantiates as a quadratic after fixing parameters, but this is not directly supported by the solver. YALMIP will not reformulate models if they structurally change in call to optimizer. A typical trick to circumvent this is to define a new set of variable e, use the quadratic function e''e, and add an equality constraint e = something. The SOCP formulation can then be done a-priori by YALMIP.Alternatively, use a formulation using norm or cone');
-    end
-end
+[model,keptvariablesIndex] = setupQuadratics(model,keptvariablesIndex,newmonomtable,nargin>4 && preserveColumns);
 
 if x0wasempty
     model.x0 = [];
@@ -316,35 +319,35 @@ for k = 1:numel(model.evalMap)
 end
 model.evalVariables = sort(model.evalVariables);
 
-% Check if there are remaining strange terms. This occurs in #152
-% FIXME: Use code above recursively instead...
-if ~model.solver.objective.signomial & any(model.variabletype == 4)
-    % Bugger. There are signomial terms left, despite elimination, and the
-    % solver does not handle this. YALMIP has introduced an intermediate
-    % variable which is a nasty function of the parameter.      
-    signomials = find(model.variabletype == 4);
-    involved = [];
-    for i = 1:length(signomials)
-        m = model.monomtable(signomials(i),:);
-        involved = [involved;find(m ~= fix(m) | m < 0)];
-    end
-    involved = unique(involved);
+% The auxiliary denominator in x/(1+a^2) can be fixed by an equality
+% after substituting a (#152). Replace a signomial by an affine equality
+% only if the product of its remaining factors is constant or linear.
+if ~model.solver.objective.signomial && any(model.variabletype == 4)
     [lb,ub] = find_lp_bounds(model.F_struc,model.K,model.lb,model.ub);
-    if all(lb(involved) == ub(involved))
-        % Now add equality constraints to enforce       
-        for i = signomials
-            m = model.monomtable(i,:);
-            involved = find(m ~= fix(m) | m < 0);
-            gain = lb(involved).^m(involved);
-            s = zeros(1,size(model.F_struc,2));
-            multiplies = setdiff(find(m),involved);
-            s(i+1) = 1;
-            s(multiplies+1) = -gain;
-            model.F_struc = [s;model.F_struc];
-            model.K.f = model.K.f + 1;
+    for i = find(model.variabletype == 4)
+        m = model.monomtable(i,:);
+        j = find(m);
+        fixed = lb(j)==ub(j);
+        free = j(~fixed);
+        if numel(free)>1 || (~isempty(free) && m(free)~=1)
+            continue
         end
-    else
-        error('Did not manage to instatiate model. Complicating terms remaining');
+        gain = prod(lb(j(fixed)).^full(m(j(fixed)))');
+        if ~isreal(gain) || ~isfinite(gain)
+            continue
+        end
+        s = sparse(1,size(model.F_struc,2));
+        s(i+1) = 1;
+        if isempty(free)
+            s(1) = -gain;
+        else
+            s(1+free) = -gain;
+        end
+        model.F_struc = [s;model.F_struc];
+        model.K.f = model.K.f+1;
+        model.variabletype(i) = 0;
+        model.monomtable(i,:) = 0;
+        model.monomtable(i,i) = 1;
     end
 end
 
@@ -469,9 +472,14 @@ end
 
 
 
-function [model,keptvariables,newmonomtable] = setupQuadratics(model,keptvariables,newmonomtable);
-if any(model.variabletype) & all(model.variabletype <= 2)
-    monomials = find(model.variabletype);
+function [model,keptvariables] = setupQuadratics(model,keptvariables,newmonomtable,preserveColumns)
+if any(model.variabletype)
+    % A higher-degree term can disappear for just one sample. It must
+    % not prevent conversion of the surviving quadratic objective to Q.
+    monomials = find(model.variabletype>0 & model.variabletype<=2);
+    if isempty(monomials)
+        return
+    end
     if nnz(model.F_struc(:,1+monomials))==0
         if all(isinf(model.lb(monomials)))
             if all(isinf(model.ub(monomials)))     
@@ -502,7 +510,13 @@ if any(model.variabletype) & all(model.variabletype <= 2)
                 else
                     m =  model.precalc.Qmap.M*sparse(model.c);
                     m = reshape(m,sqrt(length(m)),[]);
-                    model.Q = (m+m')/2;
+                    model.Q = model.Q+(m+m')/2;
+                end
+                if preserveColumns
+                    % All members must keep the same columns until they
+                    % are combined, even when only one loses a quadratic row.
+                    model.c(monomials) = 0;
+                    return
                 end
                 model.c(monomials)=[];
                 model.F_struc(:,1+monomials) = [];

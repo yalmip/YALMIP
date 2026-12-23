@@ -7,7 +7,7 @@ function dfdx = jacobian(f,x,d)
 % See also INT, HESSIAN, LINEARIZE, SDISPLAY
 
 [n,m] = size(f);
-if min([n m]) > 1
+if m > 1
     f = reshape(f,[],1);
 end
 

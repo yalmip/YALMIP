@@ -351,6 +351,23 @@ end
 sys.model.F_struc(1:prod(sys.dimin),:)=[];
 sys.model.K.f = sys.model.K.f-prod(sys.dimin);
 
+% Bounds on a semicontinuous parameter describe its nonzero interval.
+% Extract only explicit bounds, before partial substitution can turn a
+% coupling constraint into a row with a single nonzero coefficient.
+if ~isempty(sys.model.semicont_variables) && sys.model.K.l
+    j = intersect(sys.model.semicont_variables,sys.model.parameterIndex);
+    if ~isempty(j)
+        rows = sys.model.K.f+(1:sys.model.K.l);
+        A = sys.model.F_struc(rows,:);
+        [L,U,~,bounds] = find_lp_bounds(A,struct('f',0,'l',numel(rows)));
+        bounds = bounds(any(A(bounds,1+j),2));
+        sys.model.lb(j) = max(sys.model.lb(j),L(j));
+        sys.model.ub(j) = min(sys.model.ub(j),U(j));
+        sys.model.F_struc(rows(bounds),:) = [];
+        sys.model.K.l = sys.model.K.l-numel(bounds);
+    end
+end
+
 sys = class(sys,'optimizer');
 sys = optimizer_precalc(sys);
 

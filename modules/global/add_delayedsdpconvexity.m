@@ -9,24 +9,21 @@ else
 end
 
 function p = checkSingle(p,spliton)
-if any(p.hiddendelayedconvex.variable)
-    loc = find(spliton == p.hiddendelayedconvex.variable(1,:));
-    if any(loc)
-        % x >= u or x <= l
-        u = p.hiddendelayedconvex.variable(2,loc);
-        l = p.hiddendelayedconvex.variable(3,loc);
-        if p.ub(spliton) <= l
-            p.delayedconvex = mergeNumericalModels(p.delayedconvex,p.hiddendelayedconvex.modeldown{loc});
-            p.hiddendelayedconvex.variable(3,loc)=nan;
-        end
-        if p.lb(spliton) >= u
-            p.delayedconvex = mergeNumericalModels(p.delayedconvex,p.hiddendelayedconvex.modelup{loc});
-            p.hiddendelayedconvex.variable(2,loc)=nan;
-        end
+if isempty(p.hiddendelayedconvex.variable)
+    return
+end
+% Several principal minors can involve the same squared variable.
+% Activate each implied cone once on the current branch.
+for loc = find(spliton == p.hiddendelayedconvex.variable(1,:))
+    if p.ub(spliton) <= p.hiddendelayedconvex.variable(3,loc)
+        p.delayedconvex = mergeNumericalModels(p.delayedconvex,p.hiddendelayedconvex.modeldown{loc});
+        p.hiddendelayedconvex.variable(3,loc) = nan;
     end
-    a=isnan(p.hiddendelayedconvex.variable(2,loc));
-    b=isnan(p.hiddendelayedconvex.variable(3,loc));
-    if any(a) && any(b)
-        p.hiddendelayedconvex.variable(1,loc)=0;
+    if p.lb(spliton) >= p.hiddendelayedconvex.variable(2,loc)
+        p.delayedconvex = mergeNumericalModels(p.delayedconvex,p.hiddendelayedconvex.modelup{loc});
+        p.hiddendelayedconvex.variable(2,loc) = nan;
+    end
+    if all(isnan(p.hiddendelayedconvex.variable(2:3,loc)))
+        p.hiddendelayedconvex.variable(1,loc) = 0;
     end
 end

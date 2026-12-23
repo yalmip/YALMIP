@@ -1,6 +1,23 @@
 function V = vertexenumerate(A,b,x0)
 A = full(A);
 b = full(b);
+if size(A,2)==1
+    % A projected interval can be translated or even a singleton.
+    % Compute its endpoints directly, without dividing by shifted slacks.
+    pos = A>0;
+    neg = A<0;
+    lo = max(b(neg)./A(neg));
+    hi = min(b(pos)./A(pos));
+    if any(b(A==0)<0)
+        error('The polytope is empty.');
+    elseif isempty(lo) || isempty(hi)
+        error('Polytope is unbounded');
+    elseif lo>hi + 16*eps(max([1 abs(lo) abs(hi)]))
+        error('The polytope is empty.');
+    end
+    V = unique([lo hi]);
+    return
+end
 % Shift origin
 b = b - A*x0;
 if any(b<0)
@@ -10,11 +27,6 @@ n = size(A,2);
 m = size(A,1);
 % Scale b
 A = A ./ repmat(b,1,n);
-if n == 1
-    % Silly
-    V = [1/max(A) 1/min(A)];
-    return
-end
 % Lift and find rays
 k = convhulln([A;zeros(1,n)]);
 if any(k(:)>size(A,1))

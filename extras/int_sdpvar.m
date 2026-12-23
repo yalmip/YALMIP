@@ -21,5 +21,5 @@ for i = 1:length(x)
         di = degree(v(j),x(i));
         vnew = [vnew;to(i)^(di+1)/(di+1)-from(i)^(di+1)/(di+1)];
     end
-    f = c'*vnew;
+    f = c.'*vnew;
 end

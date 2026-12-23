@@ -14,29 +14,23 @@ if any(p.K.s)
         for j = possible_q(:)'
             q = find(f(j,2:end));
             if f(j,q+1) > 0 && p.variabletype(q)==2
-                y = p.QuadraticsList(q);
+                y = p.QuadraticsList(q,1);
+                a = f(j,q+1);
                 for k = possible_constant(:)'
-                    % we have something like [y^2-w ?;? c]
                     w = -f(j,1);
                     c = f(k,1);
                     off_index = (j-1)*n + k;
                     r = p.F_struc(top + off_index-1,:);
                     vars = find(r(2:end));
                     if ~any(p.variabletype(vars))
-                        % So [y^2-w r;r c]>=0
-                        % y^2 >= w + r^2/c  dvs y >=norm([w^.5;r/sqrt(c)])
+                        % [a*y^2-w r;r c] >= 0 implies
+                        % sqrt(a)*abs(y) >= norm([sqrt(w);r/sqrt(c)]).
                         U = emptyNumericalModel;
-                        U.F_struc = [zeros(1,m);
-                            sqrt(w) zeros(1,m-1);
-                            r/sqrt(c)];
-                        U.F_struc(1,1+y)=1;
+                        U.F_struc = [sparse(1,1+y,sqrt(a),1,m);
+                            sparse(1,1,sqrt(w),1,m); r/sqrt(c)];
                         U.K.q = 3;
-                        L = emptyNumericalModel;
-                        L.F_struc = [zeros(1,m);
-                            sqrt(w) zeros(1,m-1);
-                            r/sqrt(c)];
-                        L.F_struc(1,1+y)=-1;
-                        L.K.q = 3;
+                        L = U;
+                        L.F_struc(1,1+y) = -sqrt(a);
                         p.hiddendelayedconvex.variable = [p.hiddendelayedconvex.variable [y;0;0]];
                         p.hiddendelayedconvex.modelup{end+1}=U;
                         p.hiddendelayedconvex.modeldown{end+1}=L;                            
