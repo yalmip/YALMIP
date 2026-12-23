@@ -176,10 +176,8 @@ if p.K.f >0
         end
     end
 end
-close = find(abs(p.lb - p.ub) < 1e-12);
-p.lb(close) = (p.lb(close)+p.ub(close))/2;
-p.ub(close) = p.lb(close);
-% Numerical issues easily propagates, so widen weird close to feasible box 
+% Repair small inversions only. A narrow feasible interval can still
+% have a large effect in another row with a large coefficient.
 p = widenSmashedBox(p);
 p = update_integer_bounds(p);
 

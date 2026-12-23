@@ -92,27 +92,19 @@ if all(variabletype(x_lmi_variables)==0) % is(X,'linear')
     v = v + sparse(i2,ones(length(i2),1),feas_var(v2),length(x_lmi_variables),1);
     Z = Z + X.basis(:,2:end)*v;
 else
-    base = getbase(Y);base = base(:,2:end);
-    [i,j,k] = find(base);
-    replaced_vars = getvariables(Y);
-    replaced_vars = replaced_vars(i);
-    %for i = 1:length(Y)
-    %    replaced_vars(i) = getvariables(extsubsref(Y,i));
-    %end
-    % used_variables = getvariables(X);
-    used_variables = x_lmi_variables;
-    %  monomtable = yalmip('monomtable');
-    local_monom = monomtable(used_variables,replaced_vars);
-    W = W(:)';
-    gain = zeros(length(used_variables),1);
-    for i = 1:length(used_variables)
-        % F**N 6.5 0^sparse(0) and 0^0 differ
-        gain(i) = prod(W.^full(local_monom(i,:)));
+    % A\b gives the underlying variables in Y's basis order, including
+    % when the supplied values are for shifted or scaled expressions.
+    local_monom = monomtable(x_lmi_variables,y_lmi_variables);
+    values = full(feas_var(:).');
+    gain = zeros(length(x_lmi_variables),1);
+    for i = 1:length(x_lmi_variables)
+        % Use dense exponents so that 0^0 evaluates to one.
+        gain(i) = prod(values.^full(local_monom(i,:)));
     end
 
-    local_monoms_left = monomtable(used_variables,:);
-    local_monoms_left(:,replaced_vars) = 0;
-    used_left = find(sum(local_monoms_left,1));
+    local_monoms_left = monomtable(x_lmi_variables,:);
+    local_monoms_left(:,y_lmi_variables) = 0;
+    used_left = find(any(local_monoms_left,1));
     base = recovermonoms(local_monoms_left(:,used_left),recover(used_left));
     base = base.*gain(:);
     Z = X.basis(:,1);

@@ -22,80 +22,9 @@ function [Fimage,objimage,x,y] = imgmodel(F,obj,options)
 %
 % See also DUALIZE, PRIMALIZE
 
-% Check for unsupported problems
-err = 0;
-p1 = ~(isreal(F) & isreal(obj));
-p2 = ~(islinear(F) & islinear(obj));
-p3 = any(is(F,'integer')) | any(is(F,'binary'));
-if p1 | p2 | p3
-    if nargout == 5
-        Fdual = ([]);objdual = [];y = []; X = []; t = []; err = 1;
-    else
-        problems = {'Cannot imagalize complex-valued problems','Cannot imagalize nonlinear problems','Cannot imagalize discrete problems'};
-        error(problems{min(find([p1 p2 p3]))});
-    end
-end
-
+% A single constraint uses the same reduction as a list of constraints.
 if nargin < 3
-    options = sdpsettings('solver','sedumi','remove',1);
-end
-    
-if any(is(F,'equality'))
-    [model,recoverdata,solver,diagnostic,F] = compileinterfacedata(F,[],[],obj,options,0);
-    if isfield(diagnostic,'problem')
-        if diagnostic.problem == 1
-            warning('Problem is infeasible');
-            Fimage = [];
-            objimage = [];
-            x = [];
-            y = [];
-            return
-        end
-    end
-    if isempty(model)
-            Fimage = [];
-            objimage = [];
-            x = [];
-            y = [];
-            warning('Reduced problem does not have free variables. Optimal solution computed');
-            return
-    end
+    [Fimage,objimage,x,y] = imgmodel(lmi(F),obj);
 else
-    Fimage = F;
-    objimage = obj;
-    x  = recover(unique([depends(obj) depends(F)]));
-    y = x;
-    return
+    [Fimage,objimage,x,y] = imgmodel(lmi(F),obj,options);
 end
-
-y = sdpvar(length(model.c),1);
-
-vecF = model.F_struc*[1;y];
-K = model.K;
-Fimage = ([]);
-start = 1;
-if any(model.K.l)
-    Fimage = Fimage + (vecF(start:start+K.l-1) >= 0);
-    start = start + K.l;
-end
-
-if any(model.K.q)
-    for i = 1:length(model.K.q)
-        z = vecF(start:start+K.q(i)-1)
-        Fimage = Fimage + (cone(z(2:end),z(1)));
-        start = start + K.q(i);
-    end
-end
-
-if any(model.K.s)
-    for i = 1:length(model.K.s)
-        z = vecF(start:start+K.s(i)^2-1);
-        Fimage = Fimage + (reshape(z,K.s(i),K.s(i)));
-        start = start + K.s(i)^2;
-    end
-end
-
-objimage = model.c'*y+y'*model.Q*y+model.f;
-
-x = recover(recoverdata.used_variables);
-y = recoverdata.H*y+recoverdata.x_equ;

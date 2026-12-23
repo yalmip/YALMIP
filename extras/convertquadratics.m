@@ -67,89 +67,32 @@ for i = 1:1:length(F)
                     f = -f;
                     % Semi-definite case when only part of x in Q
                     % Occurs, e.g, in constraints like y'*Q*y < t
-                    used = find(any(Q));Qred=Q(:,used);Qred = Qred(used,:);xred = x(used);
-                    [R,p] = factorize(Qred);
-                    done = 0;
-                    if p                                                
-                        % Try to detect rotated SOCP (x-d)'*A*(x-d)+k<= C*y*z
-                        yzCandidates = find(~diag(Qred));
-                        if length(yzCandidates) == 2 && nnz(c(yzCandidates))==0                            
-                            LU = LUhere(getvariables(xred(yzCandidates)),:);
-                            if all(LU(:,1)>=0)
-                                yzSubQ = Qred(yzCandidates,yzCandidates);
-                                if yzSubQ(1,2) < 0
-                                    C = -2*yzSubQ(1,2);
-                                    xCandidates = setdiff(1:length(used),yzCandidates);
-                                    A = Qred(xCandidates,xCandidates);
-                                    [B,p]=chol(A);
-                                    if ~p
-                                        y = xred(yzCandidates(1));
-                                        z = xred(yzCandidates(2));
-                                        d = -A\(c(xCandidates)/2);
-                                        k = f-d'*A*d;
-                                        if abs(k)<= 1e-12
-                                            Fconv=Fconv + lmi(rcone(B*(xred(xCandidates)-d),.5*C*y,z));
-                                            no_changed = no_changed + 1;
-                                            i_changed = [i_changed i];
-                                            done = 1;
-                                        elseif k >= -1e-12
-                                            Fconv=Fconv + lmi(rcone([B*(xred(xCandidates)-d);sqrt(abs(k))],.5*C*y,z));
-                                            no_changed = no_changed + 1;
-                                            i_changed = [i_changed i];
-                                            done = 1;
-                                        else
-                                            p = 1;
-                                        end
-                                    end
-                                end
-                            end
-                        else
-                            % Detect (x-c)'*(x-c) + k <= z^2, z>=0
-                            zCandidates = find(diag(Qred)<0);
-                            if length(zCandidates) == 1 && nnz(c(zCandidates))==0
-                                LU = LUhere(getvariables(xred(zCandidates)),:);
-                                q = Qred(zCandidates,zCandidates);
-                                xCandidates = setdiff(1:length(used),zCandidates);
-                                A = Qred(xCandidates,xCandidates);                                
-                                [B,p]=factorize(A);
-                                if ~p
-                                    z = xred(zCandidates);                                  
-                                    d = -pinv(full(B'))*(c(xCandidates)/2);                                    
-                                    k = f-d'*d;
-                                    if abs(k)<= 1e-12
-                                        Fconv=Fconv + lmi(cone([B*xred(xCandidates)-d],z));
-                                        no_changed = no_changed + 1;
-                                        i_changed = [i_changed i];
-                                        done = 1;
-                                    elseif k >= -1e-12
-                                        Fconv=Fconv + lmi(cone([B*xred(xCandidates)-d;sqrt(abs(k))],z));                                        
-                                        no_changed = no_changed + 1;
-                                        i_changed = [i_changed i];
-                                        done = 1;
-                                    else
-                                        p = 1;
-                                    end
-                                end
-                            end
-                        end
-                    end
-                    if p==0 && ~done
-                        % Write as second order cone
+                    used = any(Q,1);
+                    Qred = Q(used,used);
+                    xred = x(used);
+                    [R,p] = factorizeQuadratic(Qred);
+                    G = [];
+                    if ~p
+                        % Write x'*Q*x <= d as a second order cone.
                         d = -c'*x-f;
                         if isa(d,'double')
                             if d<0
                                 infeasible = 1;
                                 return
-                            else
-                                Fconv=Fconv + lmi(cone([R*xred],sqrt(d)));
                             end
+                            G = cone(R*xred,sqrt(d));
                         else
-                            Fconv=Fconv + lmi(cone([R*xred;.5*(1-d)],.5*(1+d)));
+                            G = cone([R*xred;.5*(1-d)],.5*(1+d));
                         end
+                    elseif ~nnz(c(~used))
+                        G = specialCone(Qred,c(used),f,xred,LUhere);
+                    end
+                    if isempty(G)
+                        Fconv = Fconv + lmi(fi(j));
+                    else
+                        Fconv = Fconv + G;
                         no_changed = no_changed + 1;
                         i_changed = [i_changed i];
-                    elseif ~done
-                        Fconv = Fconv + lmi(fi(j));
                     end
                 end
             else
@@ -166,20 +109,75 @@ else
     Fconv = F;
 end
 
-function [R,p] = factorize(A)
-if isempty(A)
-    R = [];
-    p = 1;
-else
-    [R,p]=chol(A);
-    if p
-        % Low rank problems?
-        if all(eig(full(A)) >= -1e-12)
-            [u,s,v] = svd(full(A));
-            r = find(diag(s)>1e-12);
-            R = (u(:,r)*sqrt(s(r,r)))';
-            R(abs(R)<eps) = 0;
-            p = 0;
-        end
+function G = specialCone(Q,c,f,x,LU)
+% Recognize a squared norm bounded by either a scaled square or a
+% product. The signs of the right-hand variables must be known.
+G = [];
+diagonal = full(diag(Q));
+rhs = find(diagonal==0);
+if isempty(rhs)
+    rhs = find(diagonal<0);
+    if length(rhs)~=1
+        return
     end
+elseif length(rhs)~=2 || Q(rhs(1),rhs(2))>=0
+    return
+end
+lhs = find(diagonal>0);
+if isempty(lhs) || length(lhs)+length(rhs)~=length(diagonal) || ...
+        nnz(Q(lhs,rhs)) || nnz(c(rhs)) || f<0
+    return
+end
+z = x(rhs);
+bounds = LU(getvariables(z),:);
+if all(bounds(:,2)<=0)
+    z = -z;
+elseif ~all(bounds(:,1)>=0)
+    return
+end
+
+% Complete the square only if B'*d = c/2 in every coordinate, including
+% those dependent on other columns. A least squares fit alone could lose
+% a linear term in a null direction.
+if f==0 && nnz(c(lhs))
+    return
+end
+A = Q(lhs,lhs);
+[B,p,cols] = factorizeQuadratic(A);
+if p
+    return
+end
+u = B*x(lhs);
+if nnz(c(lhs))
+    b = c(lhs)/2;
+    n = length(cols);
+    D = spdiags(1./sqrt(diagonal(lhs(cols))),0,n,n);
+    U = B(:,cols)*D;
+    d = U'\(D*b(cols));
+    residual = B'*d-b;
+    tol = 16*n*eps;
+    linearScale = abs(B')*abs(d);
+    if n<length(lhs)
+        % Account for the solve that produced dependent columns without
+        % letting a large shift in one block hide an error in another.
+        linearScale = linearScale + abs(A(:,cols))*abs(D*(U\d));
+    end
+    if any(~isfinite(residual)) || any(~isfinite(linearScale)) || ...
+            any(abs(residual)>tol*(linearScale+abs(b)))
+        return
+    end
+    shift = d'*d;
+    if ~isfinite(shift) || f-shift < -tol*max(f,shift)
+        return
+    end
+    f = f-shift;
+    u = u+d;
+end
+if f>0
+    u = [u;sqrt(f)];
+end
+if length(rhs)==1
+    G = cone(u,sqrt(-diagonal(rhs))*z);
+else
+    G = rcone(u,-Q(rhs(1),rhs(2))*z(1),z(2));
 end

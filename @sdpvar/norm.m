@@ -13,7 +13,8 @@ function varargout = norm(varargin)
 %      NORM(X,inf)   models the infinity norm of X, the largest row sum, max(sum(abs(X'))).
 %      NORM(X,'inf') same as above
 %      NORM(X,'fro') models the Frobenius norm, sqrt(sum(diag(X'*X))).
-%      NORM(X,'nuc') models the Nuclear norm, sum of singular values.
+%      NORM(X,'nuc') models the nuclear norm, sum of singular values.
+%      NORM(X,'nuclear') same as above
 %      NORM(X,'*')   same as above
 %      NORM(X,'tv')  models the (isotropic) total variation semi-norm 
 %    For vectors...
@@ -53,9 +54,10 @@ switch class(varargin{1})
                         return
                     end
                     varargout{1} = yalmip('define','norm_tv',varargin{:});
-                case {'nuclear','*'}
+                case {'nuclear','nuc','*'}
                     if min(size(varargin{1}))==1
-                        varargout{1} = norm(varargin{1},1);
+                        % A vector has just one singular value.
+                        varargout{1} = norm(varargin{1},2);
                     else
                         varargout{1} = yalmip('define','norm_nuclear',varargin{:});
                     end

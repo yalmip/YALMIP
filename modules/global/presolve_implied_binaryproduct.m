@@ -63,9 +63,15 @@ if p.feasible
     end
     p.integer_variables = setdiff(p.integer_variables,p.binary_variables);
     p.integral_variables = union(p.integer_variables,p.binary_variables);
-    % We can have many more true no
-    % Normally no preprocessing has been done so no work lost
     if ~isempty(p.binaryProduct)
+        % Keep the membership masks used by cardinality propagation and
+        % the lists used by the rounding heuristics in sync after promotion.
+        p.isbinary = ismember(1:length(p.lb),p.binary_variables);
+        p.isinteger = ismember(1:length(p.lb),p.integer_variables);
+        p.isintegral = p.isbinary | p.isinteger;
+        if isfield(p,'noninteger_variables')
+            p.noninteger_variables = setdiff(p.noninteger_variables,p.binary_variables);
+        end
         p.binarycardinality.up = length(p.binary_variables);
     end
 end

@@ -950,21 +950,24 @@ if (K.f>0)
     else
         badLower = 0;
     end
-    % reduce if user explicitely says remove, or user says nothing but
-    % solverdefinitions does, and there are no nonlinear variables
-    if ~badLower && ((options.removeequalities==1 | options.removeequalities==2) & isempty(intersect(used_variables,nonlinearvariables))) | ((options.removeequalities==0) & (solver.constraint.equalities.linear==-1))
+    % A change of basis does not preserve discrete domains or the
+    % variable indices used by nonlinear operators.
+    requested = options.removeequalities==1 || options.removeequalities==2 || ...
+        (options.removeequalities==0 && solver.constraint.equalities.linear==-1);
+    if requested && ~badLower && isempty(integer_variables) && isempty(binary_variables) && ...
+            isempty(old_binary_variables) && isempty(parametric_variables) && ...
+            isempty(semicont_variables) && isempty(K.sos.type) && isempty(evalMap) && ...
+            isempty(intersect(used_variables,nonlinearvariables))
         showprogress('Solving equalities',options.showprogress);
         [x_equ,H,A_equ,b_equ,factors] = solveequalities(F_struc,K,options.removeequalities==1);
-        % Exit if no consistent solution exist
-        if (norm(A_equ*x_equ-b_equ,'inf')>1e-5)%sqrt(eps)*size(A_equ,2))
+        % Test consistency in each equation's own units.
+        residual = abs(A_equ*x_equ-b_equ);
+        scale = max(max(abs(A_equ),[],2),abs(b_equ));
+        roundoff = 32*eps*(abs(A_equ)*abs(x_equ)+abs(b_equ));
+        if any(~isfinite(residual)) || any(residual>1e-8*min(1,scale)+roundoff)
             diagnostic.solvertime = 0;
             diagnostic.info = yalmiperror(1,'YALMIP');
             diagnostic.problem = 1;
-            solution = diagnostic;
-            solution.variables = used_variables(:);
-            solution.optvar = x_equ;
-            % And we are done! Save the result
-            % sdpvar('setSolution',solution);
             return
         end
         % We dont need the rows for equalities anymore
@@ -990,9 +993,9 @@ if (K.f>0)
             solution.optvar = x_equ;
             % And we are done! Save the result
             % Note, no dual is saved
-            yalmip('setSolution',solution);
+            yalmip('setsolution',solution);
             p = check(F);
-            if any(p<1e-5)
+            if any(isnan(p)) || any(p < -1e-8)
                 diagnostic.info = yalmiperror(1,'YALMIP');
                 diagnostic.problem = 1;
             end
@@ -1001,7 +1004,7 @@ if (K.f>0)
         showprogress('Converting problem to new basis',options.showprogress)
 
         % objective in new basis
-        f = f + x_equ'*Q*x_equ;
+        f = f + c'*x_equ + x_equ'*Q*x_equ;
         c = H'*c + 2*H'*Q*x_equ;
         Q = H'*Q*H;Q=((Q+Q')/2);
         % LMI in new basis
@@ -1010,7 +1013,7 @@ if (K.f>0)
         % Solver does not support equality constraints and user specifies
         % double-sided inequalitis to remove them, or solver is used from
         % lmilab or similiar solver
-        if (solver.constraint.equalities.linear==0 | options.removeequalities==-1 | badLower)
+        if (solver.constraint.equalities.linear<=0 | options.removeequalities==-1 | badLower)
             % Add equalities
             F_struc = [-F_struc(1:1:K.f,:);F_struc];
             K.l = K.l+K.f*2;

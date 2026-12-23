@@ -22,19 +22,19 @@ function [Fimage,objimage,x,y] = imgmodel(F,obj,options)
 %
 % See also DUALIZE, PRIMALIZE
 
-% Check for unsupported problems
 F = flatten(F);
-err = 0;
-p1 = ~(isreal(F) & isreal(obj));
-p2 = ~(islinear(F) & islinear(obj));
-p3 = any(is(F,'integer')) | any(is(F,'binary'));
-if p1 | p2 | p3
-    if nargout == 5
-        Fdual = lmi([]);objdual = [];y = []; X = []; t = []; err = 1;
-    else
-        problems = {'Cannot imagalize complex-valued problems','Cannot imagalize nonlinear problems','Cannot imagalize discrete problems'};
-        error(problems{min(find([p1 p2 p3]))});
-    end
+if ~isreal(F) || ~isreal(obj)
+    error('Cannot construct an image model for a complex-valued problem.')
+end
+if ~islinear(F) || ~islinear(obj)
+    error('Cannot construct an image model for a nonlinear problem.')
+end
+% A binvar or intvar declaration need not appear as a separate clause.
+discrete = union(yalmip('binvariables'),yalmip('intvariables'));
+discrete = union(discrete,yalmip('semicontvariables'));
+if any(is(F,'integer')) || any(is(F,'binary')) || ...
+        (~isempty(discrete) && any(ismember([getvariables(F) getvariables(obj)],discrete)))
+    error('YALMIP:imgmodel:Discrete','Cannot construct an image model for a discrete problem.')
 end
 
 if nargin < 3
@@ -44,10 +44,7 @@ else
 end
     
 if any(is(F,'equality'))
-    [model,recoverdata,solver,diagnostic,F] = compileinterfacedata(F,[],[],obj,options,0);
-    if ~isempty(model.F_struc)
-        model.F_struc(abs(model.F_struc) <= 1e-12)=0;
-    end
+    [model,recoverdata,~,diagnostic] = compileinterfacedata(F,[],[],obj,options,0);
     if isfield(diagnostic,'problem')
         if diagnostic.problem == 1
             warning('Problem is infeasible');
@@ -56,15 +53,19 @@ if any(is(F,'equality'))
             x = [];
             y = [];
             return
+        elseif diagnostic.problem~=0
+            error('YALMIP:imgmodel:Compilation','%s',diagnostic.info)
         end
     end
     if isempty(model)
-            Fimage = [];
-            objimage = [];
-            x = [];
-            y = [];
-            warning('Reduced problem does not have free variables. Optimal solution computed');
-            return
+        Fimage = [];
+        objimage = [];
+        x = [];
+        y = [];
+        warning('Reduced problem does not have free variables. Optimal solution computed');
+        return
+    elseif model.K.f || isfield(model.K,'fold')
+        error('YALMIP:imgmodel:Equalities','The model does not support a change of basis.')
     end
 else
     Fimage = F;
@@ -87,7 +88,7 @@ end
 
 if any(model.K.q)
     for i = 1:length(model.K.q)
-        z = vecF(start:start+K.q(i)-1)
+        z = vecF(start:start+K.q(i)-1);
         Fimage = Fimage + lmi(cone(z(2:end),z(1)));
         start = start + K.q(i);
     end

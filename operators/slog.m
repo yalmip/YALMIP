@@ -54,19 +54,25 @@ if all(variabletype(vars)==4)
             return
         end           
     end
-    % OK, everything is xi/yi    
-    for i = 1:length(g)
-         gi = extsubsref(g,i);       
-         [~,common] = find(mt(getvariables(gi),:) < 0);
-         y = recover(common(1));
-         x = gi*y;
-         if length(g)==1
-             % Testing some display issues
-             f =slogfrac([x;y]);
-         else
-            f = [f;slogfrac([x;y])];
-         end
-    end    
-else
-    return
+    % Each entry can have a different denominator or be a constant.
+    terms = cell(numel(g),1);
+    for i = 1:numel(g)
+        gi = extsubsref(g,i);
+        if isnumeric(gi)
+            terms{i} = log1p(gi);
+            continue
+        end
+        [~,common] = find(mt(getvariables(gi),:) < 0);
+        if isempty(common) || any(common~=common(1))
+            terms{i} = yalmip('define',mfilename,gi);
+        else
+            y = recover(common(1));
+            terms{i} = slogfrac([gi*y;y]);
+        end
+    end
+    if numel(g)==1
+        f = terms{1};
+    else
+        f = reshape(vertcat(terms{:}),size(g));
+    end
 end

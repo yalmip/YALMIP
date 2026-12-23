@@ -125,14 +125,32 @@ for j = 1:nlmi
         case 4
             res(j,1) = full(F0(1)-norm(F0(2:end)));
         case 5
-            res(j,1) = full(2*F0(1)*F0(2)-norm(F0(3:end))^2);
+            res(j,1) = rotatedConeResidual(F0);
         case 7
             res(j,1) = -full(max(max(abs(F0-round(F0)))));            
         case 8
             res(j,1) = -full(max(max(abs(F0-round(F0)))));
             res(j,1) = min(res(j,1),-(any(F0>1) | any(F0<0)));
-        case 20
-            res(j,1) = F0(1)^F0(end)*F0(2)^(1-F0(end)) - norm(F0(3:end-1));
+        case {20,58}
+            % Both leading coordinates must be nonnegative. Record any
+            % violation before evaluating powers at the domain boundary.
+            slack = inf;
+            for k = 1:size(F0,2)
+                x = F0(1,k);
+                y = F0(2,k);
+                a = F0(end,k);
+                if imag(x)~=0 || imag(y)~=0 || imag(a)~=0
+                    slack = -inf;
+                    break
+                end
+                if x<0 || y<0
+                    slack = min(slack,min(x,y));
+                    x = max(x,0);
+                    y = max(y,0);
+                end
+                slack = min(slack,x^a*y^(1-a)-norm(F0(3:end-1,k)));
+            end
+            res(j,1) = full(slack);
         case {21,22}
             % Each column is one exponential cone. At zero scale the
             % closure requires x <= 0 and z >= 0.
@@ -151,11 +169,6 @@ for j = 1:nlmi
             res(j,1) = inf;
             for k = 1:size(F0,2)
                 res(j,1) = min(res(j,1),full(F0(1,k)-norm(F0(2:end,k))));
-            end 
-        case 58
-            res(j,1) = inf;
-            for k = 1:size(F0,2)
-                res(j,1) = min(res(j,1),F0(1,k)^F0(end,k)*F0(2,k)^(1-F0(end,k)) - norm(F0(3:end-1,k)));
             end 
         case 11
                  
@@ -192,7 +205,7 @@ for j = 1:nlmi
             case 4
                 resdual(j,1) = dual(1)-norm(dual(2:end));
             case 5
-                resdual(j,1) = 2*dual(1)*dual(2)-norm(dual(3:end))^2;
+                resdual(j,1) = rotatedConeResidual(dual);
             case 7
                 resdual(j,1) = nan;
             case 54
@@ -251,6 +264,19 @@ else
     post{end+1} = 'https://yalmip.github.io/faq/solutionviolated/';
     yalmiptable('',header,data,[],post);
     disp(' ');
+end
+
+function slack = rotatedConeResidual(v)
+% A positive product alone cannot distinguish the two sign branches.
+x = v(1);
+y = v(2);
+if imag(x)~=0 || imag(y)~=0
+    slack = -inf;
+else
+    slack = full(2*x*y-norm(v(3:end))^2);
+    if x<0 || y<0
+        slack = min(slack,min(x,y));
+    end
 end
 
 function res = logicSatisfaction(clause);

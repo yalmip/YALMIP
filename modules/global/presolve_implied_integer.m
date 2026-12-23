@@ -33,9 +33,11 @@ if ~isempty(p.binary_variables)
     for i = 1:p.K.f
         if all(p.F_struc(i,:) == fix(p.F_struc(i,:)))
             involved = find(p.F_struc(i,2:end));
-            % One variable is linear combination of binary variables
-            if (nnz(ismember(involved,p.binary_variables)) == length(involved)-1) & length(involved)>1
-                p.integer_variables = [p.integer_variables involved];
+            % For an integer right-hand side, a unit coefficient proves
+            % integrality. For example, 2*x = b can also give x = 1/2.
+            other = involved(~ismember(involved,p.binary_variables));
+            if length(involved)>1 && isscalar(other) && abs(p.F_struc(i,1+other))==1
+                p.integer_variables = [p.integer_variables other];
             end
         end
     end

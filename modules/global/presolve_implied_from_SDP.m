@@ -24,7 +24,9 @@ if p.feasible && nnz(p.K.q)==0 && nnz(p.K.e)==0 && nnz(p.K.s) > 0
                 row = F(pos(j),2:end);
                 used = find(row);
                 if ~isempty(used)
-                    if ~any(row(p.noninteger_variables))
+                    % Semi-continuous variables are listed separately from
+                    % the other continuous variables. They can be in (0,1).
+                    if ~any(row(p.noninteger_variables)) && ~any(row(p.semicont_variables))
                         if all(row <=0) && all(p.ub(used)<=0)
                             row(find(row)) = 1;
                             newF = [newF;-1 -row];

@@ -1,6 +1,8 @@
 function p = presolve_dualreductions(p)
 
-if p.feasible && nnz(p.Q)==0
+% The monomial table does not encode callback dependencies. A variable
+% with zero linear cost may still affect the objective through exp(x).
+if p.feasible && nnz(p.Q)==0 && isempty(p.evalMap)
     n = 0;
     enters_linearly = (sum(p.monomtable | p.monomtable,1) == 1) & (sum(p.monomtable,1) == 1);
     for i = 1:length(p.c)

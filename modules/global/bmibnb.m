@@ -453,9 +453,7 @@ p = presolveloop(p,upper);
 % *************************************************************************
 % Try a little more root node tigthening
 % *************************************************************************
-close = find(abs(p.lb - p.ub) < 1e-12);
-p.lb(close) = (p.lb(close)+p.ub(close))/2;
-p.ub(close) = p.lb(close);
+% Keep both endpoints of narrow feasible intervals for root tightening.
 if p.options.bmibnb.verbose>0 && p.options.bmibnb.roottight
     disp('* -Performing LP-based bound-propagation ');
 end

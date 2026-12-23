@@ -415,11 +415,9 @@ if (~isempty(h)) & ~isa(h,'double') & ~h_is_linear &~(relax==1) &~(relax==3)
         if ~isreal(Q) % Numerical noise common on imaginary parts
             Qr = real(Q);
             Qi = imag(Q);
-            Qr(abs(Qr)<1e-10) = 0;
             Qi(abs(Qi)<1e-10) = 0;
             cr = real(c);
             ci = imag(c);
-            cr(abs(cr)<1e-10) = 0;
             ci(abs(ci)<1e-10) = 0;
             Q = Qr + sqrt(-1)*Qi;
             c = cr + sqrt(-1)*ci;
@@ -432,47 +430,7 @@ if (~isempty(h)) & ~isa(h,'double') & ~h_is_linear &~(relax==1) &~(relax==3)
             else
                 problem.objective.quadratic.nonnegative = 0;
             end
-            index = find(any(Q,2));
-            if length(index) < length(Q)
-                Qsub = Q(index,index);
-                [Rsub,p]=chol(Qsub);
-                if p
-                    % Maybe just some silly numerics
-                    [Rsub,p]=chol(Qsub+1e-12*eye(length(Qsub)));
-                end
-                if p==0
-                    [i,j,k] = find(Rsub);
-                    R = sparse((i),index(j),k,length(Qsub),length(Q));
-                    %                    R = Q*0;
-                    %                    R(index,index) = Rsub;
-                else
-                    R = [];
-                end
-            else
-                [R,p]=chol(Q);
-            end
-            if p~=0
-                R = [];
-                if any(~diag(Q) & any(triu(Q,1),2))
-                    % Diagonal zero but non-zero outside, cannot be convex
-                else   
-                    try
-                        s = min(eig(Q));
-                    catch
-                        s = min(eig(full(Q)));
-                    end
-                    if s >= -1e-10
-                        p=0;
-                        try
-                            [U,S,V]=svd(Q);
-                        catch
-                            [U,S,V]=svd(full(Q));
-                        end
-                        i = find(diag(S)>1e-10);
-                        R = sqrt(S(1:max(i),1:max(i)))*V(:,1:max(i))';
-                    end
-                end
-            end
+            [R,p] = factorizeQuadratic(Q);
             if p==0
                 problem.objective.quadratic.convex = 1;
             else

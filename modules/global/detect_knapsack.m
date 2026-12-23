@@ -81,7 +81,7 @@ if (any(p.K.l) || any(p.K.f)) && ~isempty(binary)
                     p.knapsack.type(end+1) = 2;
                     p.rowtype(binary_rows(i)) = 2;
                     % Derive GUB (i.e cardinality on all binaries)
-                    not_used = setdiff(1:length(p.binary_variables), binary(jx));
+                    not_used = setdiff(binary,binary(jx));
                     active = nnz(p.ub(not_used)==1);
                     k = p.knapsack.b{end} + active;                 
                     p.binarycardinality.up = min(p.binarycardinality.up,k);
@@ -127,7 +127,7 @@ if (any(p.K.l) || any(p.K.f)) && ~isempty(binary)
                         p.knapsack.hash(end+1) = sum(p.hash(p.knapsack.variables{end}));
                     end                                            
                     % Based on this cover, can we update global cardinality?
-                    not_used = setdiff(1:length(p.binary_variables), binary(jx));
+                    not_used = setdiff(binary,binary(jx));
                     active = nnz(p.ub(not_used)==1);
                     p.binarycardinality.up = min(p.binarycardinality.up,C-1 + active);
                 end

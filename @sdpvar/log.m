@@ -34,8 +34,8 @@ if all(base(:,1)==1)
     f = slog(x-1);
     return;
 end
-% Check if user is constructing log(sum(exp(x)))
-if base(1)~=0
+% The logdet and log(sum(exp(x))) shortcuts require a scalar argument.
+if numel(x)~=1 || base(1)~=0
     return
 end
 if ~all(base(2:end)==1)
