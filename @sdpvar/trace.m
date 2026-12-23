@@ -26,6 +26,8 @@ if n == m % Standard case fast
         Y.lmi_variables = X.lmi_variables(ind);
         Y.dim(1) = 1;
         Y.dim(2) = 1;
+        Y.conicinfo = [0 0];
+        Y.extra.opname = '';
     end
 else
     traceX = trace(reshape(X.basis(:,1),n,m));

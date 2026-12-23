@@ -15,15 +15,7 @@ switch nargin
     case 1
         dfdx = shadowjacobian(f);
     case 2
-        if length(getvariables(x) > length(x(:)))
-            % typical case is jacobian(f(X),X) with X a symmetric matrix
-            % Shadowjacobian assumes elements of x are independent
-            dfdx = shadowjacobian(f,recover(x));
-            x_indep = recover(x);
-            dfdx = map_to_original(dfdx,x,x_indep);
-        else
-            dfdx = shadowjacobian(f,x(:));
-        end
+        dfdx = shadowjacobian(f,x(:));
     case 3
         if d == 1
             dfdx = shadowjacobian(f,x(:));

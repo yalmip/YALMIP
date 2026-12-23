@@ -519,6 +519,14 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % *************************************
     retryBranch = [];
     if output.problem == 0
+        % Rounding can change the cost by much more than the integrality
+        % tolerance. Keep the node bound independent of any incumbent.
+        if isfield(output,'CertifiedLower')
+            cost = output.CertifiedLower;
+        else
+            cost = computecost(p.f,p.c,p.Q,x,p);
+        end
+        incumbentCost = cost;
         binaryError = abs(x(p.binary_variables)-round(x(p.binary_variables)));
         integerError = abs(x(p.integer_variables)-round(x(p.integer_variables)));
         non_integer_binary = p.binary_variables(binaryError>p.options.bnb.inttol);
@@ -537,7 +545,14 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             trial = x;
             trial(p.integral_variables) = round(trial(p.integral_variables));
             trial = setnonlinearvariables(p,trial);
-            if checkfeasiblefast(p,trial,p.options.bnb.feastol)
+            accept = checkfeasiblefast(p,trial,p.options.bnb.feastol);
+            if accept && ~unboundedRelaxation
+                incumbentCost = computecost(p.f,p.c,p.Q,trial,p);
+                scale = 1e-3 + abs(cost) + abs(incumbentCost);
+                accept = isfinite(incumbentCost) && ...
+                    abs(incumbentCost-cost) <= p.options.bnb.gaptol*scale;
+            end
+            if accept
                 if p.options.bnb.round
                     x = trial;
                 end
@@ -591,11 +606,6 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     end
     
     if output.problem == 0
-        if isfield(output,'CertifiedLower')
-            cost = output.CertifiedLower;
-        else
-            cost = computecost(p.f,p.c,p.Q,x,p);
-        end
         if isnan(cost) || cost == inf
             output.problem = 4;
         else
@@ -706,14 +716,18 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         else
             NodeSelector.directionWhenFoundFeasible =  NodeSelector.directionWhenFoundFeasible - 1;
         end
-        if (cost<upper) & feasible
+        if cost < incumbentCost
+            % Fathoming within the gap tolerance still leaves this bound.
+            prunedLower = min(prunedLower,cost);
+        end
+        if incumbentCost<upper && feasible
             if strcmp(p.fixdir,'up')
                 NodeSelector.directionWhenFoundBetter =  NodeSelector.directionWhenFoundBetter + 1;
             else
                 NodeSelector.directionWhenFoundBetter =  NodeSelector.directionWhenFoundBetter - 1;
             end
             x_min = x;
-            upper = cost;
+            upper = incumbentCost;
             allFeasibleSolutions = [allFeasibleSolutions x_min];
             [stack,lower,prunedLower] = prune(stack,upper,p,prunedLower);
             [p,stack] = simpleConvexDiagonalQuadraticPropagation(p,upper,stack);
@@ -1813,7 +1827,7 @@ if any(p.isbinary)
     pLP.Q=pLP.Q*0;pLP.evalMap = [];
     pLP.F_struc = pLP.F_struc(1:p.K.f+p.K.l,:);
     pLP.variabletype = spalloc(1,length(pLP.c),0);
-    pLP.monomtable = eye(length(pLP.c));
+    pLP.monomtable = speye(length(pLP.c));
     pLP.K.s=0;pLP.K.e=0;pLP.K.q=[];pLP.K.p = [];
     pLP.c=pLP.c*0;
     
@@ -1824,12 +1838,22 @@ if any(p.isbinary)
         % Minimize sum of all binary variables
         pLP.c(p.binary_variables)=1;
         output=feval(pLP.solver.lower.call,integer_relax(pLP));
-        p.binarycardinality.down = max(p.binarycardinality.down,ceil(output.Primal'*pLP.c-1e-5));
+        if validCardinalitySolution(pLP,output)
+            p.binarycardinality.down = max(p.binarycardinality.down,ceil(output.Primal'*pLP.c-1e-5));
+        end
         
         % Maximize sum of all binaries
         pLP.c=pLP.c*0;pLP.c(p.binary_variables)=-1;
         output=feval(pLP.solver.lower.call,integer_relax(pLP));
-        p.binarycardinality.up = min(p.binarycardinality.up, floor(-output.Primal'*pLP.c+1e-5));
+        if validCardinalitySolution(pLP,output)
+            p.binarycardinality.up = min(p.binarycardinality.up, floor(-output.Primal'*pLP.c+1e-5));
+        end
     catch
     end
 end
+
+function valid = validCardinalitySolution(p,output)
+% A feasible point from an interrupted LP need not bound the optimum.
+valid = output.problem == 0 && isequal(size(output.Primal),size(p.c)) && ...
+    isreal(output.Primal) && all(isfinite(output.Primal)) && ...
+    checkfeasiblefast(p,output.Primal,p.options.bnb.feastol);

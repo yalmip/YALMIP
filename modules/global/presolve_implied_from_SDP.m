@@ -44,18 +44,18 @@ if p.feasible && nnz(p.K.q)==0 && nnz(p.K.e)==0 && nnz(p.K.s) > 0
     
     % Search for trivial variables entering in diagonal elements alone, and
     % not entering anywhere else in model. Bad modelling?
-    % First, they should not appear in LP cone (can be generalized by
-    % checking that it acts in the correct direction)
+    % A power cone can also constrain the variable. Exclude every column
+    % used before the SDP blocks, including the power-cone rows.
     % TODO: Check for possibility of different signs etc, currently only
     % implemented for typical test cases
-    candidates = find(~any(p.F_struc(1:p.K.f + p.K.l,2:end),1));
+    top = startofSDPCone(p.K);
+    candidates = find(~any(p.F_struc(1:top-1,2:end),1));
     % This fixing rule uses only the linear objective and affine SDP data.
     if nnz(p.Q) || any(p.variabletype) || ~isempty(p.evalMap)
         candidates = [];
     end
     fixable = nan(1,length(candidates));   
     
-    top = startofSDPCone(p.K);
     for j = 1:length(p.K.s)
         F = p.F_struc(top:top + p.K.s(j)^2-1,:);
         for i = 1:length(candidates(:)')

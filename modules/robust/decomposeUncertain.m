@@ -138,7 +138,7 @@ separatedZmodel = separateUncertainty(Zmodel,uncertaintyGroups);
 % Conversion of bounded variables that have been modelled using
 % the norm operator (remove the epigraph variable to ensure explicit
 % maximization is used). This will be generalized in the next version
-[separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType);
+[separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,depends(F_xw));
 
 % Code will be added to detect uncertainty cases in a more general and
 % modular way. Additional code will also be added to find hidden simple
@@ -303,7 +303,7 @@ if size(Zmodel,1) == 1+(size(Zmodel,2)-1)*2 & Zmodel.K.f==0 & Zmodel.K.l==size(Z
     end
 end
 
-function [separatedZmodel, uncertaintyGroups,VariableType] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType);
+function [separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,used)
 % Temporary hack, will be generalized once the framework for multiple
 % uncertainty models is supported
 
@@ -319,41 +319,21 @@ for i = 1:length(separatedZmodel)
             separatedZmodel{i}.K.l = 2*n;
         end
         
-    elseif separatedZmodel{i}.K.l == 1 & separatedZmodel{i}.K.q(1)>0 & length(separatedZmodel{i}.K.q(1))==1
-        % Could be norm(w,2) < r.
-        [n,m] = size(separatedZmodel{i}.F_struc);
-        if n==m & n>=3
-            n = n-2;
-            
-            if isequal(separatedZmodel{i}.F_struc(:,2:end),sparse([zeros(2,n) [-1;1];eye(n) zeros(n,1)]))% isequal(separatedZmodel{i}.F_struc(:,2:end),sparse([zeros(2,n) [-1;1];eye(n) zeros(n,1)]))
-                if separatedZmodel{i}.F_struc(1,1)>0 %& nnz(separatedZmodel{i}.F_struc(2:end,1))==0
-                    % the user has written norm(w-xc) < r. YALMIP will handle
-                    % this using the nonlinear operator framework, and
-                    % introduce a variable t and write it as norm(w)<t, t<r
-                    % The variable t will be appended to the list of
-                    % uncertain variables, and thus the model is a SOCP
-                    % uncertainty in (w,t). We however want to interpret it
-                    % as a simple quadratic model. We thus write it as
-                    % (w,t)Q(w,t) < 1. Since t actually is unbounded in
-                    % this form (since t is an auxilliary variable that we
-                    % now through away, we arbitrarily say Q=[I/r^2 0;0 1]
-                    r = separatedZmodel{i}.F_struc(1,1);
-                    center = -separatedZmodel{i}.F_struc(3:end,1);
-                    % separatedZmodel{i}.Q = blkdiag(r*eye(n),1);
-                    % separatedZmodel{i}.center = [center;0];
-                    
-                    separatedZmodel{i}.K.l = 0;
-                    separatedZmodel{i}.K.q = n+1;
-                    % r = separatedZmodel{i}.F_struc(1,1);
-                    % center = -separatedZmodel{i}.F_struc(3:end,1);
-                    separatedZmodel{i}.F_struc = [[1+r^2;-2*center;1-r^2] [zeros(1,n);eye(n)*2;zeros(1,n)]];
-                   % VariableType.w_variables = setdiff(VariableType.w_variables,uncertaintyGroups{1}(end));
-                    uncertaintyGroups{1}(end)=[];                    
-                end
-            end
+    elseif separatedZmodel{i}.K.l==1 && separatedZmodel{i}.K.f==0 && ...
+            ~any(separatedZmodel{i}.K.s) && numel(separatedZmodel{i}.K.q)==1 && separatedZmodel{i}.K.q>0
+        % Project out an unused epigraph t from ||A*w+b|| <= t+c, t <= r.
+        % Each independent ball has its own epigraph and variable indices.
+        D = separatedZmodel{i}.F_struc;
+        group = uncertaintyGroups{i};
+        if numel(group)>1 && D(1,end)==-1 && D(2,end)==1 && ...
+                ~nnz(D(1:2,2:end-1)) && ~any(D(3:end,end)) && ...
+                ~ismember(VariableType.w_variables(group(end)),used)
+            D(2,1) = D(2,1)+D(1,1);
+            separatedZmodel{i}.F_struc = D(2:end,1:end-1);
+            separatedZmodel{i}.K.l = 0;
+            uncertaintyGroups{i} = group(1:end-1);
         end
     end
-    
 end
 
 
@@ -394,54 +374,56 @@ if length(j)>1
     lb = [];
     ub = [];
     for i = 1:length(j)
-        allBounded = [allBounded; uncertaintyGroups{j(i)}];
+        allBounded = [allBounded; uncertaintyGroups{j(i)}(:)];
         lb = [lb;separatedZmodel{j(i)}.lb];
         ub = [ub;separatedZmodel{j(i)}.ub];
         if any(lb > ub)
             error('There are inconsistent bounds in the uncertainty model');
         end
     end
-    separatedZmodel{j(1)}.lb = lb;
-    separatedZmodel{j(1)}.ub = ub;
-    uncertaintyGroups{j(1)} = allBounded(:)';
+    [allBounded,order] = sort(allBounded);
+    separatedZmodel{j(1)}.lb = lb(order);
+    separatedZmodel{j(1)}.ub = ub(order);
+    uncertaintyGroups{j(1)} = allBounded';
     keep = setdiff(1:length(separatedZmodel),j(2:end));
     separatedZmodel = {separatedZmodel{keep}};
     uncertaintyGroups = {uncertaintyGroups{keep}};
     uncertaintyTypes = {uncertaintyTypes{keep}};
 end
 
-% Look for 2-norm balls norm(w) < r, written using norm(w) or w'*w
+% Recognize ||A*w+b|| <= d when A is a scaled signed permutation,
+% possibly with additional constant rows from a quadratic reformulation.
 for i = 1:length(separatedZmodel)
-    if strcmp(uncertaintyTypes{i},'unclassified')
-        if ~any(separatedZmodel{i}.K.s > 0) &  separatedZmodel{i}.K.l==0 & separatedZmodel{i}.K.f==0 & length(separatedZmodel{i}.K.q)==1
-            % Hmm, only 1 SOCP
-            if all(separatedZmodel{i}.F_struc(1,2:end)==0)
-                if isequal(separatedZmodel{i}.F_struc(2:end,2:end),speye(separatedZmodel{i}.K.q(1)-1))
-                    % r > norm(x)
-                    uncertaintyTypes{i} = '2-norm';
-                    separatedZmodel{i}.center = -separatedZmodel{i}.F_struc(2:end,1);
-                    separatedZmodel{i}.r = sqrt(max(0,separatedZmodel{i}.F_struc(1,1)^2));
-                elseif size(separatedZmodel{i}.F_struc,1)==size(separatedZmodel{i}.F_struc,2)
-                    S = separatedZmodel{i}.F_struc(2:end,2:end);
-                    [ii,jj,kk] = find(S);
-                    if all(kk==2) & length(ii)==length(unique(ii)) & length(jj)==length(unique(jj))
-                        % r > norm(x-center)
-                        uncertaintyTypes{i} = '2-norm';
-                        separatedZmodel{i}.center = -separatedZmodel{i}.F_struc(2:end,1)/2;
-                        separatedZmodel{i}.r = sqrt((separatedZmodel{i}.F_struc(1,1)^2-separatedZmodel{i}.F_struc(end,1)^2)/4);
-                    end
-                elseif separatedZmodel{i}.F_struc(1,1)^2-separatedZmodel{i}.F_struc(end,1)^2>0
-                    S = separatedZmodel{i}.F_struc(2:end,2:end);
-                    [ii,jj,kk] = find(S);
-                    if all(kk==2) & length(ii)==length(unique(ii)) & length(jj)==length(unique(jj))
-                        uncertaintyTypes{i} = '2-norm';
-                        separatedZmodel{i}.center = -separatedZmodel{i}.F_struc(2:end-1,1)/2;
-                        separatedZmodel{i}.r = sqrt((separatedZmodel{i}.F_struc(1,1)^2-separatedZmodel{i}.F_struc(end,1)^2)/4);
-                    end
-                end
-            end
-        end
+    K = separatedZmodel{i}.K;
+    D = separatedZmodel{i}.F_struc;
+    if ~strcmp(uncertaintyTypes{i},'unclassified') || any(K.s) || K.l || K.f || ...
+            numel(K.q)~=1 || K.q==0 || any(D(1,2:end))
+        continue
     end
+    A = D(2:end,2:end);
+    b = D(2:end,1);
+    d = D(1,1);
+    [rows,cols,scale] = find(A);
+    n = size(A,2);
+    if n==0 || numel(scale)~=n || numel(unique(rows))~=n || ...
+            any(cols(:)~=(1:n)') || any(abs(scale)~=abs(scale(1)))
+        continue
+    end
+    % FIND traverses columns in variable order. Only rows with no
+    % variable coefficient contribute to the constant part of the norm.
+    center = -b(rows(:))./scale(:);
+    b(rows) = 0;
+    offset = norm(b);
+    if d<offset
+        error('YALMIP:EmptyUncertaintySet','The uncertainty ball is empty.');
+    end
+    radius = d;
+    if offset>0
+        radius = sqrt(d-offset)*sqrt(d)*sqrt(1+offset/d);
+    end
+    uncertaintyTypes{i} = '2-norm';
+    separatedZmodel{i}.center = center;
+    separatedZmodel{i}.r = radius/abs(scale(1));
 end
 
 % Look for quadratic constraints, other than norm models

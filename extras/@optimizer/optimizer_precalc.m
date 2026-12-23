@@ -1,5 +1,17 @@
 function sys = optimizer_precalc(sys)
 
+% The ordering here is the order in which eliminatevariables appends
+% callback values to the supplied parameter vector.
+sys.model.evalParameters = [];
+for k = 1:numel(sys.model.evalMap)
+    map = sys.model.evalMap{k};
+    [fixed,index] = ismember(map.variableIndex,sys.model.parameterIndex);
+    sys.model.evalMap{k}.parameterPosition = index;
+    if all(fixed)
+        sys.model.evalParameters = [sys.model.evalParameters;map.computes(:)];
+    end
+end
+
 sys.model.precalc.newmonomtable = sys.model.monomtable;
 sys.model.precalc.rmvmonoms = sys.model.precalc.newmonomtable(:,sys.model.parameterIndex);
 sys.model.precalc.newmonomtable(:,sys.model.parameterIndex) = 0;

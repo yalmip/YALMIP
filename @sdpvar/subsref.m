@@ -154,8 +154,8 @@ try
         otherwise
             error(['Indexation with ''' Y.type ''' not supported']) ;
     end
-catch
-    error(lasterr)
+catch err
+    rethrow(err)
 end
 if isempty(y.lmi_variables)
     y = full(reshape(y.basis(:,1),y.dim(1),y.dim(2)));
@@ -176,6 +176,9 @@ m = X.dim(2);
 if islogical(ind1)
     ind1 = double(find(ind1));
 elseif ischar(ind1)
+    if ~strcmp(ind1,':')
+        error('YALMIP:InvalidSubscript','Invalid character subscript.');
+    end
     X.dim(1) = n*m;
     X.dim(2) = 1;
     return;
@@ -185,7 +188,7 @@ elseif ~isnumeric(ind1)
 end
 
 % Detect X(scalar)
-if length(ind1) == 1 & ind1 <= n*m
+if numel(ind1) == 1 && ind1 <= n*m
     
     Z = X.basis(ind1,:);
     nnew = 1;
@@ -266,7 +269,13 @@ end
 function X = subsref2d(X,ind1,ind2,Y)
 
 if isnumeric(ind1)
+    if ~isa(ind1,'double')
+        ind1 = double(ind1);
+    end
 elseif ischar(ind1)
+    if ~strcmp(ind1,':')
+        error('YALMIP:InvalidSubscript','Invalid character subscript.');
+    end
     ind1 = 1:X.dim(1);
 elseif islogical(ind1)
     ind1 = double(find(ind1));
@@ -275,7 +284,13 @@ elseif ~isnumeric(ind1)
     return
 end
 if isnumeric(ind2)
+    if ~isa(ind2,'double')
+        ind2 = double(ind2);
+    end
 elseif ischar(ind2)
+    if ~strcmp(ind2,':')
+        error('YALMIP:InvalidSubscript','Invalid character subscript.');
+    end
     ind2 = 1:X.dim(2);
 elseif islogical(ind2)
     ind2 = double(find(ind2));
@@ -286,47 +301,41 @@ end
 
 n = X.dim(1);
 m = X.dim(2);
-lind2 = length(ind2);
-lind1 = length(ind1);
-if lind2 == 1
-    ind1_ext = ind1(:);
-else
-    ind1_ext = kron(ones(lind2,1),ind1(:));
-end
-if lind1 == 1
-    ind2_ext = ind2(:);
-else
-    ind2_ext = kron(ind2(:),ones(lind1,1));
-end
-
-if any(ind1 > n) || any(ind2 > m)
-    error('Index exceeds matrix dimensions.');
-end
-    
-if lind1==1 && lind2==1
+nnew = numel(ind1);
+mnew = numel(ind2);
+if nnew==1 && mnew==1
+    % Validate each coordinate before combining them. An invalid row
+    % index can otherwise select a valid entry of a neighbouring column.
+    if ~isreal(ind1) || ~isreal(ind2) || ind1<1 || ind2<1 || ...
+            ind1>n || ind2>m || ind1~=fix(ind1) || ind2~=fix(ind2)
+        error('YALMIP:InvalidSubscript','Index must be a positive integer within the matrix dimensions.');
+    end
+    linear_index = ind1 + (ind2-1)*n;
     if isequal(X.conicinfo,[-1 0])
         X.basis = [0 1];
-        X.lmi_variables = X.lmi_variables(1)+ind1+(ind2-1)*n-1;
+        X.lmi_variables = X.lmi_variables(linear_index);
         X.dim = [1 1];
         X.conicinfo = [0 0];   
         return
     end
-end
-
-if prod(size(ind1_ext))==0 | prod(size(ind2_ext))==0
+elseif nnew==0 || mnew==0
     linear_index = [];
+elseif m==1 && mnew==1 && ind2==1
+    % Indexing the basis below checks the row indices directly.
+    linear_index = ind1(:);
 else
-    % Speed-up for some bizarre code with loads of indexing of vector
-    if m==1 & ind2_ext==1
-        linear_index = ind1_ext;
-    elseif length(ind2_ext)==1 && length(ind1_ext)==1
-        linear_index = ind1_ext + (ind2_ext-1)*n;
+    if mnew == 1
+        ind1_ext = ind1(:);
     else
-        linear_index = sub2ind([n m],ind1_ext,ind2_ext);
+        ind1_ext = kron(ones(mnew,1),ind1(:));
     end
+    if nnew == 1
+        ind2_ext = ind2(:);
+    else
+        ind2_ext = kron(ind2(:),ones(nnew,1));
+    end
+    linear_index = sub2ind([n m],ind1_ext,ind2_ext);
 end
-nnew = length(ind1);
-mnew = length(ind2);
 
 % Put all matrices in vectors and extract sub matrix
 Z = X.basis(linear_index,:);

@@ -244,19 +244,7 @@ elseif isequal(subs.type,'{}')
                         
             allParametricIndex = self.model.parameterIndex;
             
-            evalParameters = [];
-            for k = 1:length(self.model.evalMap)
-                for j = 1:length(currentParametricIndex)
-                    if isequal(self.model.evalMap{k}.variableIndex,currentParametricIndex(j))
-                        evalParameters = [evalParameters self.model.evalMap{k}.computes];
-                    end
-                end
-            end
-            self.model.evalParameters = evalParameters;
-            
-            
-            % Crate an object with a reduced set of variables to
-            % eliminate
+            % Create an object with a reduced set of variables to eliminate.
             self.model.parameterIndex = currentParametricIndex;
             self = optimizer_precalc(self);                 
             [self.model,keptvariablesIndex] = eliminatevariables(self.model,currentParametricIndex,thisData(:),allParametricIndex);
@@ -279,23 +267,7 @@ elseif isequal(subs.type,'{}')
             remainingParametersIndex = setdiff(allParametricIndex,currentParametricIndex,'stable');            
             [~,loc] = ismember(remainingParametersIndex,keptvariablesIndex);
             self.model.parameterIndex = loc;
-            
-            % Remap all evaluation operators
-            for k = 1:length(self.model.evalMap)
-                self.model.evalMap{k}.computes = find(self.model.evalMap{k}.computes == keptvariablesIndex);
-                self.model.evalMap{k}.variableIndex = find(self.model.evalMap{k}.variableIndex == keptvariablesIndex);
-            end
-            
-            evalParameters = [];
-            for k = 1:length(self.model.evalMap)
-                for j = 1:length(self.model.parameterIndex)
-                    if isequal(self.model.evalMap{k}.variableIndex,self.model.parameterIndex(j))
-                        evalParameters = [evalParameters self.model.evalMap{k}.computes];
-                    end
-                end
-            end
-            self.model.evalParameters = evalParameters;
-                                    
+
             self.dimin = [length(self.model.parameterIndex) 1];                     
             self.diminOrig = {self.diminOrig{find(~suppliedData)}};
             self.input.xoriginal = {self.input.xoriginal{find(~suppliedData)}};
@@ -315,19 +287,6 @@ elseif isequal(subs.type,'{}')
             % Standard case where we eliminate all variables left
             self.instatiatedvalues(parameterMap) = thisData(:);
             [self.model,keptvariablesIndex] = eliminatevariables(self.model,self.model.parameterIndex,thisData(:),self.model.parameterIndex);
-            
-            % Remap all evaluation operators
-            self.model.evalVariables = [];
-            for k = 1:length(self.model.evalMap)
-                self.model.evalMap{k}.computes = find(self.model.evalMap{k}.computes == keptvariablesIndex);
-                temp = [];
-                for j = 1:length(self.model.evalMap{k}.variableIndex)
-                    temp = [temp find(self.model.evalMap{k}.variableIndex(j) == keptvariablesIndex)];
-                end
-                self.model.evalMap{k}.variableIndex = temp;
-                self.model.evalVariables = [self.model.evalVariables self.model.evalMap{k}.computes];
-            end                                         
-            self.model.evalVariables = sort(self.model.evalVariables);            
         end
 
         % Turn off equality presolving for simple programs. equality
@@ -355,6 +314,10 @@ elseif isequal(subs.type,'{}')
             elseif isempty(self.model.c)
                 % All constraints were checked during parameter elimination.
                 output = createOutputStructure(0);
+            elseif ~solverSupportsModel(self.model)
+                % Forced solver selection permits nonlinear parameters at
+                % export. The instantiated model must actually be supported.
+                output = createOutputStructure(-4);
             else
                 output = feval( self.model.solver.call, self.model );
             end
@@ -387,7 +350,7 @@ elseif isequal(subs.type,'{}')
         originalModel.precalc = self.model.precalc;
         self.model = originalModel;
         
-        if output.problem==1 || output.problem==-10
+        if output.problem==1 || output.problem==-10 || output.problem==-4
             output.Primal = output.Primal+nan;
             u = [u nan(self.dimout)];
         elseif isempty(self.output.z)

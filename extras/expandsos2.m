@@ -7,13 +7,16 @@ else
     LU = getbounds(F);
     Fout = F(find(~sos2index));
     for i = find(sos2index(:)')
-        lambda = recover(getvariables(F(i)));
-        lb = [];
-        ub = [];
-        for j = 1:length(lambda)
-            lb(j) = LU(getvariables(lambda(j)),1);
-            ub(j) = LU(getvariables(lambda(j)),2);
+        data = struct(sdpvar(F(i)));
+        [~,order] = sort(data.extra.sosweights);
+        ids = data.lmi_variables(order);
+        if numel(ids)<=2
+            % Every possible pair is adjacent.
+            continue
         end
+        lambda = recover(ids);
+        lb = LU(ids,1);
+        ub = LU(ids,2);
         if any(isinf(lb))
             error('There are variables in a SOS2 constraint with no explicit lower bound');
         elseif any(isinf(ub))

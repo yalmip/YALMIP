@@ -11,3 +11,5 @@ i = reshape(i,X.dim);
 i = permute(i,p);
 X.basis = X.basis(i,:);
 X.dim = X.dim(p);
+X.conicinfo = [0 0];
+X.extra.opname = '';

@@ -31,4 +31,4 @@ if isa(f,'double')
     return
 end
 
-d2fdx2 = jacobian(jacobian(f,x)',x);
+d2fdx2 = jacobian(jacobian(f,x).',x);

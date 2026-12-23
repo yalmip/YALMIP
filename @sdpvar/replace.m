@@ -41,27 +41,42 @@ if max(size(Y))>1
     end
 end
 
+if isnumeric(W)
+    % Replace with NaN destroys everything, assume it should be cleared.
+    W(isnan(W)) = 0;
+    b = W(:)-Y.basis(:,1);
+    A = Y.basis(:,2:end);
+    feas_var = A\b;
+    if norm(A*feas_var-b)>sqrt(eps)
+        error('Inconsistent assignment')
+    end
+elseif ~isa(W,'sdpvar')
+    error('Third arguments must be numeric')
+end
+
+% Replace operator outputs and ordinary variables simultaneously. Walking
+% the result instead would also substitute inside the replacement itself.
+if expand
+    extended = yalmip('extvariables');
+    if ~isempty(extended)
+        [ids,values] = replaceOperators(X,Y,W,extended);
+        if ~isempty(ids)
+            if isnumeric(W)
+                Y = recover(Y.lmi_variables);
+                W = full(feas_var);
+            end
+            Z = replace(X,[Y(:);recover(ids)],[W(:);values],0);
+            return
+        end
+    end
+end
+
 if isa(W,'sdpvar')
-    % This is tricky...
     Z = variable_replace(X,Y,W);
     return
 end
 
-if ~isnumeric(W)
-    error('Third arguments must be numeric')
-end
-
-% Replace with NaN   destroys everything, assume it should be cleared
-W(isnan(W)) = 0;
-
 y_lmi_variables = Y.lmi_variables;
-b = W(:)-Y.basis(:,1);
-A = Y.basis(:,2:end);
-feas_var = A\b;
-if norm(A*feas_var-b)>sqrt(eps)
-    error('Inconsistent assignment')
-end
-
 x_lmi_variables = X.lmi_variables;
 n = X.dim(1);
 m = X.dim(2);
@@ -111,50 +126,6 @@ else
     Z = Z + X.basis(:,2:end)*base;
 end
 
-if expand
-    Xvariables = getvariables(Z);
-    extvar = yalmip('extvariables');
-    Xext = find(ismember(Xvariables,extvar));
-    if ~isempty(Xext)
-        %We must dig down in extended operators to see if they use the replaced
-        %set of variables
-        for i = 1:length(Xext)
-            extstruct = yalmip('extstruct',Xvariables(Xext(i)));
-            anychanged = 0;
-            for j = 1:length(extstruct.arg)
-                if isa(extstruct.arg{j},'sdpvar')
-                    XinY = find(ismembc(getvariables(extstruct.arg{j}),y_lmi_variables));
-                    if ~isempty(XinY)
-                        anychanged = 1;
-                        extstruct.arg{j} = replace(extstruct.arg{j},Y,W);
-                    else
-                    end
-                end
-            end
-            if anychanged
-                if isequal(extstruct.fcn,'pwa_yalmip') | isequal(extstruct.fcn,'pwq_yalmip')
-                    % Change data in MPT structure to allow plotting of PWA
-                    % and PWQ functions (and improve numerics)
-                    % FIXME : Generalize code from sdpvar/plot
-                    % extstruct = derive_new_mpt_data(extstruct);
-                end
-                Zi = yalmip('define',extstruct.fcn,extstruct.arg{:});
-                Xvariables(Xext(i)) = getvariables(Zi);
-            end
-        end
-        % And now recover this sucker
-        Z = struct(Z);
-        Z.lmi_variables = Xvariables;
-        % Fucked up order (lmi_variables should be sorted)
-        if any(diff(Z.lmi_variables)<0)
-            [i,j]=sort(Z.lmi_variables);
-            Z.basis = [Z.basis(:,1) Z.basis(:,j+1)];
-            Z.lmi_variables = Z.lmi_variables(j);
-        end
-        Z = sdpvar(Z.dim(1),Z.dim(2),[],Z.lmi_variables,Z.basis);
-    end
-end
-
 if isa(Z,'sdpvar')
     Z.dim(1) = n;
     Z.dim(2) = m;
@@ -164,4 +135,58 @@ if isa(Z,'sdpvar')
     Z.conicinfo = [0 0];
 else
     Z = reshape(full(Z),n,m);
+end
+
+function [ids,values] = replaceOperators(X,Y,W,extended)
+
+ids = [];
+values = [];
+% Operators can be factors in monomials as well as standalone expressions.
+used = depends(X);
+[active,location] = ismember(used,extended);
+if ~any(active)
+    return
+end
+targets = getvariables(Y);
+operators = yalmip('extstruct');
+for i = find(active & ~ismember(used,targets))
+    op = operators(location(i));
+    % The final argument is an internal normalization variable. ABS also
+    % stores a binary variable for its exact model.
+    args = op.arg(1:end-1);
+    if strcmp(op.fcn,'abs')
+        args = args(1);
+    end
+    changed = false;
+    for j = 1:numel(args)
+        if isa(args{j},'sdpvar')
+            vars = depends(args{j});
+            if any(ismember(vars,targets)) || any(ismember(vars,extended))
+                arg = replace(args{j},Y,W);
+                changed = changed || ~isequal(args{j},arg,1);
+                args{j} = arg;
+            end
+        end
+    end
+    if changed
+        if strcmp(op.fcn,'geomean') && isnumeric(args{1})
+            % For a Hermitian matrix YALMIP uses the determinant root.
+            if size(args{1},1)==size(args{1},2)
+                out = max(0,real(det(args{1})))^(1/size(args{1},1));
+            else
+                out = prod(args{1})^(1/numel(args{1}));
+            end
+        elseif all(cellfun(@(arg) isnumeric(arg) || ischar(arg),args))
+            out = feval(op.fcn,args{:});
+        elseif numel(op.computes)>1
+            out = yalmip('definemulti',op.fcn,args{:},[numel(op.computes) 1]);
+        else
+            out = yalmip('define',op.fcn,args{:});
+        end
+        if numel(op.computes)>1
+            out = out(op.computes==used(i));
+        end
+        ids(end+1) = used(i);
+        values = [values;out];
+    end
 end

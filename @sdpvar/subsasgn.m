@@ -8,7 +8,10 @@ try
         if islogical(I.subs{1})
             I.subs{1} = double(find(I.subs{1}));
         end
-        if any(I.subs{1} <=0)
+        if numel(I.subs)>1 && islogical(I.subs{2})
+            I.subs{2} = find(I.subs{2});
+        end
+        if any(I.subs{1}(:) <=0)
             error('Index into matrix is negative or zero.');
         end         
         if length(I.subs)>2 && X_is_spdvar
@@ -41,6 +44,7 @@ try
                     y.dim = dim;
                     % Reset info about conic terms
                     y.conicinfo = [0 0];
+                    y.extra.opname = '';
                     y.basis = sparse(y.basis);
                     if length(dim)>2
                         y = ndsdpvar(y);
@@ -107,16 +111,8 @@ try
                     end
                 end
                 if length(I.subs)>1
-                    if length(I.subs{1})==1 & length(I.subs{2})~=1
-                        I.subs{1} = repmat(I.subs{1},size(I.subs{2},1),size(I.subs{2},2));
-                    elseif length(I.subs{2})==1 & length(I.subs{1})~=1
-                        I.subs{2} = repmat(I.subs{2},size(I.subs{1},1),size(I.subs{1},2));
-                    end
-                end
-                
-                if length(I.subs)>1                  
-                    ii = kron(I.subs{1}(:),ones(length(I.subs{2}),1));
-                    jj = kron(ones(length(I.subs{1}),1),I.subs{2}(:));
+                    ii = kron(I.subs{1}(:),ones(numel(I.subs{2}),1));
+                    jj = kron(ones(numel(I.subs{1}),1),I.subs{2}(:));
                     LinearIndex = sub2ind([n m],ii,jj);
                 else
                     LinearIndex = I.subs{1};
@@ -155,11 +151,26 @@ try
                 ny = Y.dim(1);
                 my = Y.dim(2);
                 
-                if (mx==1) & (my == 1) & isempty(setdiff(y_lmi_variables,x_lmi_variables)) & (max(I.subs{1}) < nx) & length(I.subs)==1 & length(unique(I.subs{1}))==length(I.subs{1}) ;
-                    % Fast specialized code for Didier
-                     y = specialcode(X,Y,I);
-                     return
-                end                
+                if mx==1 && my==1 && numel(I.subs)==1 && isnumeric(I.subs{1})
+                    ind = I.subs{1}(:);
+                    if (ny==1 || ny==numel(ind)) && all(ind<=nx) && numel(unique(ind))==numel(ind)
+                        [known,columns] = ismember(y_lmi_variables,x_lmi_variables);
+                        if all(known)
+                            % No new variables or rows. Copy the full affine
+                            % expression to each destination for a scalar RHS.
+                            y = X;
+                            y.basis(ind,:) = 0;
+                            if ny==1
+                                y.basis(ind,[1 1+columns]) = Y.basis(ones(numel(ind),1),:);
+                            else
+                                y.basis(ind,[1 1+columns]) = Y.basis;
+                            end
+                            y.conicinfo = [0 0];
+                            y = clean(y);
+                            return
+                        end
+                    end
+                end
                
                 subX = subsasgn(reshape(X.basis(:,1),nx,mx),I,reshape(Y.basis(:,1),ny,my));
                 [newnx, newmx] = size(subX);
@@ -242,9 +253,10 @@ try
                 z.dim(2) = mz;
                 z.basis = basis;
                 z.lmi_variables = all_lmi_variables(:)';
-                y = z;	                
+                y = z;
                 % Reset info about conic terms
-                y.conicinfo = [0 0];                                 
+                y.conicinfo = [0 0];
+                y.extra.opname = '';
             otherwise
         end
     else
@@ -254,26 +266,3 @@ try
 catch
     error(lasterr)
 end
-
-
-function y = specialcode(X,Y,I)
-
-y = X;
-X_basis = X.basis;
-Y_basis = Y.basis;
-ind = I.subs{1};ind = ind(:);
-yvar_in_xvar = zeros(length(Y.lmi_variables),1);
-for i = 1:length(Y.lmi_variables);
-    yvar_in_xvar(i) = find(X.lmi_variables==Y.lmi_variables(i));
-end
-y.basis(ind,:) = 0;
-mapper = [1 1+yvar_in_xvar(:)'];mapper = mapper(:);
-[i,j,k] = find(y.basis);
-[ib,jb,kb] = find(Y_basis);
-i = [i(:);ind(ib(:))];
-j = [j(:);mapper(jb(:))];
-k = [k(:);kb(:)];
-y.basis = sparse(i,j,k,size(y.basis,1),size(y.basis,2));
-y = clean(y);
-
-

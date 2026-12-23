@@ -80,6 +80,76 @@ for field = {'gaptol','prunetol'}
 end
 end
 
+function testRoundingChangesObjective(testCase)
+% Rounding the root assignment from 0.9999994 to 1 is feasible, but
+% raises the objective from about -0.6 to 0. The best integer cost is -0.5.
+sdpvar t
+b = binvar(1);
+F = [t>=0,t>=999999.5-1000000.1*b];
+obj = t+1e6*b-1e6;
+ops = settings();
+for rounding = [0 1]
+    ops.bnb.round = rounding;
+    ops.bnb.maxiter = 1;
+    sol = optimize(F,obj,ops);
+    testCase.assertEqual(sol.problem,3,sol.info);
+    testCase.verifyLessThan(sol.solveroutput.lower,-.5);
+    testCase.verifyGreaterThanOrEqual(sol.solveroutput.upper,-.5);
+    ops.bnb.maxiter = 10;
+    sol = optimize(F,obj,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyEqual(value([b;t]),[0;999999.5],'AbsTol',1e-7);
+    testCase.verifyEqual(sol.solveroutput.lower,-.5,'AbsTol',1e-7);
+    testCase.verifyEqual(sol.solveroutput.upper,-.5,'AbsTol',1e-7);
+    % Without the offset, the same rounding fits the relative gap limit.
+    % The returned interval must still bracket the true integer optimum.
+    sol = optimize(F,obj+1e6,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyLessThanOrEqual(sol.solveroutput.lower,999999.5);
+    testCase.verifyGreaterThanOrEqual(sol.solveroutput.upper,999999.5);
+end
+end
+
+function testCardinalityRelaxations(testCase)
+% A feasible solution to an interrupted LP need not be optimal.
+t = sdpvar(1);
+b = binvar(1);
+F = [0<=t,t<=.4+.1*b,t<=b];
+[~,~,~,p] = export(F,.2*b-t,settings());
+p.solver.lower.call = @interrupted;
+for failure = 1:3
+    sparseIdentity = [];
+    bounds = [];
+    out = bnb(p);
+    testCase.assertEqual(out.problem,0);
+    testCase.verifyEqual(sparseIdentity,[1 1]);
+    testCase.verifyEqual(bounds,[0 1]);
+    testCase.verifyEqual(out.solveroutput.upper,-.3,'AbsTol',1e-9);
+end
+
+    function out = interrupted(node)
+        if numel(sparseIdentity)<2
+            sparseIdentity(end+1) = issparse(node.monomtable);
+            out.problem = 0;
+            out.solvertime = 0;
+            out.Primal = double(node.c>0);
+            switch failure
+                case 1
+                    out.problem = 3;
+                case 2
+                    out.Primal(node.c~=0) = inf;
+                case 3
+                    out.Primal(node.c~=0) = 2*sign(node.c(node.c~=0));
+            end
+        else
+            if isempty(bounds)
+                bounds = [node.binarycardinality.down node.binarycardinality.up];
+            end
+            out = calllinprog(node);
+        end
+    end
+end
+
 function testBreadthExpandsBothChildrenBeforeGrandchildren(testCase)
 b = binvar(2,1);
 t = sdpvar(2,1);

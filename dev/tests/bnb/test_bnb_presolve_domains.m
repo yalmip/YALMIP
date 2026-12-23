@@ -90,3 +90,24 @@ q = presolve_implied_from_SDP(p);
 testCase.verifyEqual(q.K.l,0);
 testCase.verifyGreaterThanOrEqual(q.ub,.25);
 testCase.verifyLessThanOrEqual(q.lb,.25);
+
+function test_power_cone_limits_sdp_diagonal(testCase)
+% The SDP is monotone in both variables, but |2*b|<=1 in the power cone
+% rules out b=1. Only the second variable can be fixed at its upper bound.
+p = emptyNumericalModel;
+p.K.p = 4;
+p.K.s = 2;
+p.F_struc = sparse([1 0 0;1 0 0;0 2 0;.3 0 0;1 1 0;.1 0 0;.1 0 0;1 0 1]);
+p.feasible = 1;
+p.c = [-1;-1];
+p.Q = sparse(2,2);
+p.variabletype = [0;0];
+p.evalMap = {};
+p.lb = [0;0];
+p.ub = [1;1];
+p.noninteger_variables = [];
+p.semicont_variables = [];
+p.options.verbose = 0;
+q = presolve_implied_from_SDP(p);
+testCase.verifyEqual(q.lb,[0;1]);
+testCase.verifyEqual(q.ub,[1;1]);

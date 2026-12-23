@@ -290,6 +290,22 @@ sys.h = Objective;
 sys.ops = options;
 
 sys.complicatedEvalMap = 0;
+% An affine callback argument can be represented by auxiliary variables
+% in the exported model. Evaluate it from the original parameter columns
+% so the argument order and any constant entries are preserved.
+for i = 1:numel(sys.model.evalMap)
+    map = sys.model.evalMap{i};
+    if all(ismember(map.variableIndex,sys.model.parameterIndex))
+        continue
+    end
+    arg = map.arg{map.argumentIndex};
+    [found,indices] = ismember(getvariables(arg),model.used_variables);
+    if all(found) && all(ismember(indices,sys.model.parameterIndex))
+        map.variableIndex = indices;
+        map.parameterBasis = getbase(arg);
+        sys.model.evalMap{i} = map;
+    end
+end
 % Are all nonlinear operators acting on simple parameters? Elimination
 % strategy will only be applied on simple problems such as x<=exp(par)
 if ~model.solver.evaluation
@@ -304,23 +320,6 @@ if ~model.solver.evaluation
     if sys.complicatedEvalMap
         error('Parameters are currently only allowed to enter function such as exp, sin etc as exp(a), sin(b) etc.')
     end
-end
-
-sys.model.evalParameters = [];
-if sys.nonlinear
-    % These artificial equalities are removed if we will use eliminate variables
- 
-    %   sys.model.F_struc(1:length(sys.parameters),:) = [];
-    %   sys.model.K.f = sys.model.K.f - length(sys.parameters);
-    
-    % Which variables are simple nonlinear operators acting on parameters
-    evalParameters = [];
-    for i = 1:length(sys.model.evalMap)
-        if all(ismember(sys.model.evalMap{i}.variableIndex,sys.model.parameterIndex))
-            evalParameters = [evalParameters;sys.model.evalMap{i}.computes(:)];
-        end
-    end
-    sys.model.evalParameters = evalParameters;
 end
 
 % In case we perform partial instantiation, we have to remember where we

@@ -48,11 +48,20 @@ if min(size(X))>1
 end
 
 if isempty(weights)
-    X.typeflag = 50;
-    X.extra.sosweights = 1:length(X);
+    weights = 1:length(X);
 else
-    X.typeflag = 50;
-    X.extra.sosweights = findOutWeights(X,weights)           
+    weights = findOutWeights(X,weights);
 end
-
+if numel(weights)~=numel(X) || ~isreal(weights) || any(~isfinite(weights)) || numel(unique(weights))~=numel(X)
+    error('YALMIP:InvalidSOS2Weights','SOS2 requires one distinct finite real weight per member.');
+end
+% Both the native export and the binary reformulation use variable ID
+% order. Each basis column identifies the corresponding input position.
+B = X.basis(:,2:end);
+if nnz(X.basis(:,1)) || any(sum(spones(B),1)~=1) || any(sum(spones(B),2)~=1)
+    error('YALMIP:InvalidSOS2Members','SOS2 members must be distinct individual variables.');
+end
+[position,~] = find(B);
+X.typeflag = 50;
+X.extra.sosweights = weights(position);
 X = lmi(X);

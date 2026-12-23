@@ -1,112 +1,60 @@
 function dfdx = shadowjacobian(f,x)
 % See SDPVAR/jacobian
 
-if isa(f,'double')
-    dfdx = zeros(size(f,1),length(x));
-    return
-end
-
-% if ~isempty(intersect(deepdepends(f),depends(x)))    
-%     % Under development   
-% end
-
 if nargin==1
-    if isa(f,'sdpvar')
-        x = recover(depends(f));
-    else
-        x = 0;
-    end
-else
-    if length(getvariables(x))<length(x)
-      error('x should be a vector of scalar independant variables');
-    end
+    x = recover(depends(f));
 end
-
-[n,m]=size(f);
-
-if m>1
-   error('Jacobian only defined for column vectors.')
-end
-
-if n*m==1
-    dfdx = scalar_jacobian(f,x);
-    % Argh, fix this (sorts inside scalar_jacobian    
-    for i = 1:length(x)
-        var(i,1)=getvariables(x(i));
-    end
-    [i,j]=sort(var);
-    [~,j]=sort(j);
-    dfdx = dfdx(1,j);
-    return
-    
-else
-    dfdx = [];
-    AllVars = recover(unique([depends(f) getvariables(x)]));
-
-    for i = 1:length(f)
-        dfdx = [dfdx;scalar_jacobian(f(i),x,AllVars)];
-    end
-    % Argh, fix this (sorts inside scalar_jacobian
-    for i = 1:length(x)
-        var(i,1)=getvariables(x(i));
-    end
-    [i,j]=sort(var);
-    [~,j]=sort(j);
-    dfdx = dfdx(:,j);
-end
-
-function [dfdx,dummy] = scalar_jacobian(f,x,AllVars)
-
 if isa(f,'double')
-    dfdx = zeros(1,length(x));
+    dfdx = zeros(size(f,1),numel(x));
     return
 end
-
-if nargin==2
-    AllVars = recover(uniquestripped([depends(f) getvariables(x)]));
-    %AllVars = recover(uniquestripped([deepdepends(f) depends(f) getvariables(x)]));
+if size(f,2)>1
+    error('Jacobian only defined for column vectors.')
 end
 
-
-
-exponent_p = exponents(f,AllVars);
-
-coefficients = getbase(f);
-coefficients = coefficients(2:end);
-coefficients = coefficients(:);
-if nnz(exponent_p(1,:))==0
-    exponent_p=exponent_p(2:end,:);
+% Differentiate each distinct monomial once for each variable it contains.
+% The coefficient matrix maps the resulting terms to entries of J(:).
+mt = yalmip('monomtable');
+fvars = getvariables(f);
+xvars = getvariables(x);
+nf = numel(f);
+nx = numel(xvars);
+[term,col,power] = find(mt(fvars,xvars));
+if isempty(term)
+    dfdx = zeros(nf,numel(x));
+    return
 end
+term = term(:);
+col = col(:);
+power = power(:);
+nt = numel(term);
+basis = getbase(f);
+[row,k,v] = find(basis(:,1+term));
+row = row(:) + nf*(col(k(:))-1);
+coeff = sparse(row,k(:),v(:).*power(k(:)),nf*nx,nt);
 
-x_variables = getvariables(x);
-AllVars_variables = getvariables(AllVars);
-%AllDeriv = [];
-AllDeriv2 = [];
-for k = 1:length(x)
-    wrt = find(ismembcYALMIP(AllVars_variables,x_variables(k)));
-    deriv = exponent_p;
-    deriv(:,wrt) = deriv(:,wrt)-1;     
-    keep{k} = find(deriv(:,wrt)~=-1);
-    AllDeriv2 = [AllDeriv2;deriv(keep{k},:)];        
-end
-
-if size(AllDeriv2,1)==0
-    dummy = 1;
+% Subtract one only from the exponent being differentiated. No conjugate
+% transpose is involved, even when the polynomial coefficients are complex.
+vars = find(any(mt(fvars,:),1));
+[~,wrt] = ismember(xvars,vars);
+powers = mt(fvars(term),vars) - sparse(1:nt,wrt(col),1,nt,numel(vars));
+if nnz(powers)==0
+    dfdx = reshape(full(sum(coeff,2)),nf,nx);
 else
-    dummy = recovermonoms(AllDeriv2,AllVars);
+    monomials = recovermonoms(powers,recover(vars));
+    dfdx = reshape(coeff*monomials,nf,nx);
 end
 
-top = 1;
-dfdx=[];
-for k = 1:length(x)
-    wrt = find(ismembcYALMIP(AllVars_variables,x_variables(k)));    
-    m = length(keep{k});
-    if m>0
-        poly = sum((coefficients(keep{k}(:)).*exponent_p(keep{k}(:),wrt)).*dummy(top:top+m-1),1);
-        top = top + m;
-    else
-        poly = 0;
+% The monomial table is ordered by variable ID. The input can contain a
+% permutation or repeated entries, e.g. the two halves of a symmetric X.
+if nargin==2
+    [rows,columns] = find(getbase(x));
+    if numel(rows)~=numel(x) || any(columns==1) || numel(unique(rows))~=numel(x)
+        error('YALMIP:InvalidJacobianVariables','Each entry of x must identify one variable.');
     end
-    dfdx = [dfdx ; poly];
+    order = zeros(1,numel(x));
+    order(rows) = columns-1;
+    if numel(order)~=nx || any(order~=(1:nx))
+        dfdx = dfdx(:,order);
+    end
 end
-dfdx = dfdx';

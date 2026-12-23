@@ -25,25 +25,8 @@ end
 rmvmonoms = model.rmvmonoms;
 newmonomtable = model.newmonomtable;
 
-% Assign evaluation-based values
-if length(model.evalParameters > 0)
-    alls = [removedparameters(:)' model.evalParameters(:)'];  
-    removedP = [];
-    removedE = [];
-    for j = 1:length(removedparameters)
-        for i = 1:length(model.evalMap)
-            if isequal(model.evalMap{i}.variableIndex,removedparameters(j))
-                p = value(j);
-                index = find(model.evalMap{i}.computes == alls);
-                value(index) = feval(model.evalMap{i}.fcn,p);
-                removedP = [removedP model.evalMap{i}.computes];
-                removedE = [removedE i];            
-            end
-        end
-    end
-    model.evalVariables(removedE)=[];
-    model.evalMap = {model.evalMap{setdiff(1:length(model.evalMap),removedE)}};
-    model.evalParameters = setdiff(model.evalParameters,removedP);
+if ~isempty(model.evalMap)
+    [model,value] = evaluateParameters(model,removedparameters,value,parameters);
 end
 
 % Evaluate fixed monomial terms
@@ -108,7 +91,9 @@ if ~isempty(model.F_struc)
     model.F_struc(:,1+removethese) = [];
     model.F_struc = model.F_struc*diag(sparse([1;monomgain]));
 else
-    model.F_struc = [];
+    % A zero-row constraint matrix still has a constant column and one
+    % column per surviving monomial, needed for objective-only QPs.
+    model.F_struc = sparse(0,1+numel(keepingthese));
     value(infinite) = 0;
 end
 
@@ -158,6 +143,12 @@ if any(model.K.q)
         if isempty(model.K.q)
             model.K.q = 0;
         end
+    end
+end
+if model.K.e || any(model.K.p)
+    model = eliminateConstantCones(model);
+    if model.infeasible
+        return
     end
 end
 if any(model.K.s)  
@@ -223,8 +214,7 @@ newmonomtable(:,removethese) = [];
 newmonomtable(removethese,:) = [];
 
 if isempty(keptvariablesIndex)
-    % There are no variables to group or send to a solver. Only constant
-    % complementarity, rotated, exponential and power cones may remain.
+    % Only constant complementarity and rotated cones may remain.
     if ~isempty(model.F_struc)
         if ~constantConesFeasible(model)
             model.infeasible = 1;
@@ -233,8 +223,6 @@ if isempty(keptvariablesIndex)
         model.F_struc = sparse(0,1);
         model.K.c = 0;
         model.K.r = 0;
-        model.K.e = 0;
-        model.K.p = 0;
     end
     skipped = [];
     model.c = zeros(0,1);
@@ -254,9 +242,7 @@ else
 end
 if ~isempty(keptvariablesIndex)
     model.c = S*model.c;
-    if ~isempty(model.F_struc)
-        model.F_struc = model.F_struc*model.precalc.blkOneS;
-    end
+    model.F_struc = model.F_struc*model.precalc.blkOneS;
 end
 
 model.lb(skipped) = [];
@@ -320,6 +306,15 @@ if ~isempty(model.K.sos)
 end
 
 model.used_variables = model.used_variables(keptvariablesIndex);
+model.evalVariables = [];
+for k = 1:numel(model.evalMap)
+    map = model.evalMap{k};
+    [~,map.computes] = ismember(map.computes,keptvariablesIndex);
+    [~,map.variableIndex] = ismember(map.variableIndex,keptvariablesIndex);
+    model.evalMap{k} = map;
+    model.evalVariables = [model.evalVariables map.computes(:)'];
+end
+model.evalVariables = sort(model.evalVariables);
 
 % Check if there are remaining strange terms. This occurs in #152
 % FIXME: Use code above recursively instead...
@@ -353,6 +348,92 @@ if ~model.solver.objective.signomial & any(model.variabletype == 4)
     end
 end
 
+function [model,value] = evaluateParameters(model,removed,value,parameters)
+% Callback arguments can span several parameter blocks, in an order
+% unrelated to the order in which the user supplies the blocks.
+done = false(1,numel(model.evalMap));
+last = numel(value);
+value = [value;zeros(numel(model.evalParameters),1)];
+for i = 1:numel(model.evalMap)
+    map = model.evalMap{i};
+    if isfield(map,'parameterPosition')
+        loc = map.parameterPosition;
+        fixed = loc>0;
+    else
+        % Optimizers saved before parameter positions were cached.
+        [fixed,loc] = ismember(map.variableIndex,removed);
+    end
+    if all(fixed)
+        p = value(loc(:));
+        if isfield(map,'parameterBasis')
+            p = map.parameterBasis*[1;p];
+        end
+        if isscalar(p) && numel(map.arg)==2
+            result = feval(map.fcn,p);
+        else
+            args = map.arg(1:end-1);
+            args{map.argumentIndex} = reshape(p,size(args{map.argumentIndex}));
+            result = feval(map.fcn,args{:});
+        end
+        value(last+(1:numel(map.computes))) = result(:);
+        last = last+numel(map.computes);
+        done(i) = true;
+    elseif any(fixed) && all(ismember(map.variableIndex,parameters))
+        % Partial instantiation leaves the other arguments symbolic.
+        if isfield(map,'parameterBasis')
+            B = map.parameterBasis;
+        else
+            n = numel(fixed);
+            B = [sparse(n,1) speye(n)];
+        end
+        cols = 1+find(fixed);
+        B(:,1) = B(:,1)+B(:,cols)*value(loc(fixed));
+        B(:,cols) = [];
+        map.variableIndex(fixed) = [];
+        map.parameterBasis = B;
+        model.evalMap{i} = map;
+    end
+end
+model.evalMap(done) = [];
+model.evalParameters = [];
+
+function model = eliminateConstantCones(model)
+% Check each complete exponential or power cone that became constant,
+% even when other cones or decision variables are still present.
+K = model.K;
+top = startofEXPCone(K)+2*sum(K.c)+sum(K.r);
+sizes = [repmat(3,1,K.e) K.p(K.p>0)];
+fixed = false(size(sizes));
+rows = cell(size(sizes));
+for i = 1:numel(sizes)
+    block = top:top+sizes(i)-1;
+    if ~nnz(model.F_struc(block,2:end))
+        fixed(i) = true;
+        rows{i} = block;
+    end
+    top = top+sizes(i);
+end
+if any(fixed)
+    % Use the same cone boundary conventions as the global solvers.
+    remove = [rows{:}];
+    test.F_struc = model.F_struc(remove,1);
+    fixedPower = fixed(K.e+1:end);
+    test.K = struct('f',0,'l',0,'q',0,'s',0,'e',nnz(fixed(1:K.e)), ...
+        'p',K.p(fixedPower));
+    test.lb = [];
+    test.ub = [];
+    if ~all(constraint_residuals(test,zeros(0,1))>=0)
+        model.infeasible = 1;
+        return
+    end
+    model.F_struc(remove,:) = [];
+    model.K.e = K.e-test.K.e;
+    model.K.p = K.p(~fixedPower);
+    if isempty(model.K.p)
+        model.K.p = 0;
+    end
+end
+
 function feasible = constantConesFeasible(model)
 feasible = false;
 top = 1;
@@ -370,8 +451,7 @@ for n = model.K.r(model.K.r>0)
     end
     top = top+n;
 end
-model.F_struc = model.F_struc(top:end,:);
-feasible = all(constraint_residuals(model,zeros(0,1))>=0);
+feasible = true;
 
 function model = compressModel(model)
 model.variabletype = zeros(size(model.monomtable,1),1)';

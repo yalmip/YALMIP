@@ -2,6 +2,33 @@ function tests = test_robust_norm_support
 tests = functiontests(localfunctions);
 end
 
+function testScaledTranslatedCones(testCase)
+w = sdpvar(2,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+% Each representation is the ball with center [0;1] and radius 2.
+for U = {cone(2*w-[0;2],4),cone(2*w([2 1])-[2;0],4), ...
+        cone(-3*w+[0;3],6),cone([2*w-[0;2];3],5)}
+    F = [U{1},uncertain(w),t>=w(2)];
+    sol = optimize(F,t,ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(t),3,'AbsTol',1e-7);
+end
+end
+
+function testIndependentBalls(testCase)
+w = sdpvar(2,1);
+z = sdpvar(2,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for U = {norm(w-[0;1])<=2,norm(w-[0;1],inf)<=2,-1<=w<=[2;3]}
+    F = [U{1},norm(z-[1;0])<=1,uncertain([w;z]),t>=w(2)+z(1)];
+    sol = optimize(F,t,ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(t),5,'AbsTol',1e-7);
+end
+end
+
 function testRepeatedDirection(testCase)
 % The support of [3 4] over the unit ball is 5, in either direction.
 sdpvar x
