@@ -93,3 +93,49 @@ testCase.verifyEqual(details.reason,'finite');
 testCase.verifyGreaterThan(bound,-1e-10);
 testCase.verifyLessThanOrEqual(bound,0);
 end
+
+function testNumericalRelaxationUsesCheckedBound(testCase)
+% Minimize 7+x over binary x with diag(x-1/2,1) positive semidefinite.
+% The relaxation optimum is 7.5. The reported point is slightly higher.
+p = emptyNumericalModel;
+p.c = 1;
+p.f = 7;
+p.Q = 0;
+p.lb = 0;
+p.ub = 1;
+p.all_integers = true;
+p.variabletype = 0;
+p.evalMap = {};
+p.K.l = 1;
+p.K.s = 2;
+p.F_struc = sparse([1 -1;-.5 1;0 0;0 0;1 0]);
+p.options = sdpsettings('verbose',0);
+p.solver.lower.tag = 'trial';
+% Small negative LP and SDP multipliers require projection. The adapter
+% may also prepend two bound rows to the original multipliers.
+dual = [-1e-8;1;0;0;-1e-8];
+for y = {dual,[0;0;dual]}
+    out = solve(4,.5+1e-8,y{1});
+    testCase.assertEqual(out.problem,0);
+    testCase.verifyGreaterThan(out.CertifiedLower,7.5-1e-9);
+    testCase.verifyLessThanOrEqual(out.CertifiedLower,7.5);
+    testCase.verifyEqual(out.Primal,.5+1e-8);
+end
+% Reject interrupted solves, weak or malformed duals, infeasible points
+% and integer points that could otherwise incorrectly fathom a node.
+out = solve(3,.5,dual);
+testCase.verifyEqual(out.problem,3);
+for result = {solve(4,.5,zeros(5,1)),solve(4,.5,[dual(1:4);nan]), ...
+        solve(4,.5,dual(1:4)),solve(4,.25,.5*dual),solve(4,nan,dual)}
+    testCase.verifyEqual(result{1}.problem,4);
+    testCase.verifyFalse(isfield(result{1},'CertifiedLower'));
+end
+p.F_struc(2,1) = 0;
+out = solve(4,0,dual);
+testCase.verifyEqual(out.problem,4);
+
+    function out = solve(status,x,y)
+        trial = struct('problem',status,'Primal',x,'Dual',y);
+        out = bnb_solvelower(@(~) trial,p,inf,-inf,[],[]);
+    end
+end

@@ -119,7 +119,7 @@ if nnz(removethese)>0 && all(p.variabletype == 0) && isempty(p.evalMap) && p.opt
         % width is smaller than the feasibility tolerance.
         p.solver.version = p.solver.lower.version;
         p.solver.subversion = p.solver.lower.subversion;        
-        output = feval(lowersolver,p);        
+        output = solveRelaxation(lowersolver,p);
     end
     if output.problem == 1 || output.problem == 24 || numel(output.Primal) ~= numel(p.c)
         % Failed or unbounded solves need not return a primal point.
@@ -136,5 +136,45 @@ if nnz(removethese)>0 && all(p.variabletype == 0) && isempty(p.evalMap) && p.opt
     output.Primal=x;
 else
     p.solver = p.solver.lower;
-    output = feval(lowersolver,p);        
+    output = solveRelaxation(lowersolver,p);
+end
+
+function output = solveRelaxation(lowersolver,p)
+output = feval(lowersolver,p);
+% An SDP solver can report numerical difficulties near a singular face
+% while still returning useful multipliers. Certify the reduced node
+% before fixed variables are restored and the dual row mapping is lost.
+if output.problem~=4 || ~p.all_integers || numel(p.K.s)~=1 || p.K.s<=0 || ...
+        p.K.f || size(p.F_struc,1)~=p.K.l+p.K.s^2 || nnz(p.Q) || ...
+        any(p.variabletype) || ~isempty(p.evalMap) || ...
+        ~isfield(output,'Dual') || ~isvector(output.Dual) || ...
+        ~isreal(output.Dual) || ~all(isfinite(output.Dual))
+    return
+end
+% Use the point only to separate cuts, run heuristics and branch. An
+% integer incumbent needs an independent feasibility and objective check.
+x = output.Primal;
+if ~isequal(size(x),size(p.c)) || ~isreal(x) || ~all(isfinite(x)) || ...
+        ~any(abs(x-round(x))>p.options.bnb.inttol) || ...
+        ~checkfeasiblefast(p,x,p.options.bnb.feastol)
+    return
+end
+
+% Some adapters prepend bound rows. The certificate handles those
+% bounds directly by minimizing the stationarity residual over the box.
+extra = numel(output.Dual)-size(p.F_struc,1);
+if extra~=0 && extra~=nnz(isfinite(p.lb))+nnz(isfinite(p.ub))
+    return
+end
+y = output.Dual(extra+1:end);
+Z = reshape(full(y(p.K.l+1:end)),p.K.s,p.K.s);
+[V,D] = eig((Z+Z')/2);
+B = diag(sqrt(max(0,diag(D))))*V';
+bound = bnbCertifySDPDualLPBound(-p.F_struc(:,2:end),-p.c,p.F_struc(:,1), ...
+    p.K,B,y(1:p.K.l),[],[],p.lb,p.ub);
+trial = p.c'*x;
+if isfinite(bound) && isfinite(trial) && ...
+        abs(trial-bound)<=p.options.bnb.gaptol*(1e-3+abs(trial)+abs(bound))
+    output.CertifiedLower = bound+p.f-8*eps(1)*max([1 abs(bound) abs(p.f)]);
+    output.problem = 0;
 end
