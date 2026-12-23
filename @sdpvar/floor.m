@@ -6,11 +6,20 @@ switch class(varargin{1})
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         
         x = varargin{1};
+        if isIntegerAffineArgument(x,false)
+            varargout{1} = x;
+            return
+        end
         dim = size(x);
         x = reshape(x,prod(dim),1);
         y = [];
         for i = 1:prod(dim)
-            y = [y;yalmip('define',mfilename,extsubsref(x,i))];
+            xi = extsubsref(x,i);
+            if isnumeric(xi)
+                y = [y;floor(xi)];
+            else
+                y = [y;yalmip('define',mfilename,xi)];
+            end
         end
         y = reshape(y,dim);
         varargout{1} = y;
@@ -20,13 +29,14 @@ switch class(varargin{1})
         t = varargin{2};
         X = varargin{3};
         
-        F = [X-1 <= t <= X, integer(t)];
-        [M,m] = derivebounds(X);                
-        if ~isinf(m)
-            F = [F, floor(m) <= t];
-        end
-        if ~isinf(M)
-            F = [F, t <= floor(M)];
+        if isIntegerAffineArgument(X,true)
+            F = (t == X);
+        else
+            F = [X-1 <= t <= X, integer(t)];
+            [M,m,unbounded] = derivebounds(X);
+            if ~unbounded
+                F = [F, floor(m) <= t <= floor(M)];
+            end
         end
         
         varargout{1} = F;

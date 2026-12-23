@@ -1,39 +1,66 @@
 function P = horzcat(varargin)
 
-if isempty(varargin{1}) && isa(varargin{2},'optimizer')
-    P = varargin{2};
+if nargin>1 && isempty(varargin{1}) && isa(varargin{2},'optimizer')
+    if nargin==2
+        P = varargin{2};
+    else
+        P = horzcat(varargin{2:end});
+    end
     return
 end
-
-% Are they similiar objects (same parameterization). 
-% FIXME: Check will be strengthened
-for i = 1:nargin
-    if isa(varargin{i},'optimizer') && isequal(varargin{i}.diminOrig,varargin{1}.diminOrig)
-    elseif isa(varargin{i},'optimizer') && isequal(varargin{i}.diminOrig,{[0 0]}) && isempty(varargin{1}.diminOrig)
-    elseif isa(varargin{i},'optimizer') && isequal(varargin{1}.diminOrig,{[0 0]}) && isempty(varargin{i}.diminOrig)
-    else
-        error('The optimizer objects do not match')
-    end
-end
-
-% Do they involve the same variables?
-% FIXME: Allow different sets as long as relevant to merge
-for i = 1:nargin
-    if ~isequal(varargin{i}.model.used_variables,varargin{1}.model.used_variables)    
-        error('The optimizer objects do not match')
-    end
+if ~isa(varargin{1},'optimizer')
+    error('YALMIP:optimizer:IncompatibleModels','Expected optimizer objects.')
 end
 
 % Work on all models together so a concatenation of many optimizers
 % only needs one sparse projection and one pass over the constraints.
-model = varargin{1}.model;
+P = varargin{1};
+model = P.model;
 data = cell(nargin,1);
 rows = cell(nargin,8);
 dims = cell(nargin,8);
 top = 1;
 for i = 1:nargin
+    if ~isa(varargin{i},'optimizer')
+        error('YALMIP:optimizer:IncompatibleModels','Expected optimizer objects.')
+    end
     other = varargin{i}.model;
     if i>1
+        if ~isequal(model.used_variables,other.used_variables)
+            error('YALMIP:optimizer:IncompatibleModels','Optimizers must use the same model variables.')
+        end
+        % Each input is unpacked once, using the first optimizer's masks
+        % and parameter order. Fully instantiated objects have no inputs.
+        if ~isequal(model.parameterIndex(:),other.parameterIndex(:)) || ...
+                (~isempty(model.parameterIndex) && ...
+                (~isequal(P.diminOrig,varargin{i}.diminOrig) || ...
+                 ~isequal(P.mask,varargin{i}.mask) || ...
+                 ~isequal(P.complexInput,varargin{i}.complexInput)))
+            error('YALMIP:optimizer:IncompatibleParameters', ...
+                'Optimizers must use the same input variables in the same order and layout.')
+        end
+        % A domain declaration need not contribute any constraint rows.
+        % Intersect domains even when the constraint matrices are identical.
+        if ~isequal(model.semicont_variables,other.semicont_variables) || ...
+                ~isequal(model.K.sos,other.K.sos)
+            error('YALMIP:optimizer:IncompatibleDomains', ...
+                'Optimizers must have compatible semicontinuous and SOS declarations.')
+        end
+        if ~isequal(model.integer_variables,other.integer_variables) || ...
+                ~isequal(model.binary_variables,other.binary_variables)
+            binary = union(model.binary_variables,other.binary_variables);
+            integer = setdiff(union(model.integer_variables,other.integer_variables),binary);
+            if (~isempty(integer) && ~model.solver.constraint.integer) || ...
+                    (~isempty(binary) && ~model.solver.constraint.binary)
+                error('YALMIP:optimizer:UnsupportedDomain', ...
+                    'The solver selected by the first optimizer cannot enforce the combined discrete domains.')
+            end
+            model.binary_variables = binary;
+            model.integer_variables = integer;
+        end
+        model.lb = max(model.lb,other.lb);
+        model.ub = min(model.ub,other.ub);
+        model.infeasible = model.infeasible || other.infeasible || any(model.lb>model.ub);
         model.f = model.f + other.f;
         model.c = model.c + other.c;
         model.Q = model.Q + other.Q;
@@ -56,7 +83,6 @@ end
 model.f = model.f/nargin;
 model.c = model.c/nargin;
 model.Q = model.Q/nargin;
-P = varargin{1};
 if all(cellfun('isempty',data(2:end)))
     P.model = model;
     return

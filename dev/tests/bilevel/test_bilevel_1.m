@@ -105,6 +105,11 @@ CI = [[y1 y2 y3] >= 0,
       2*x2+2*y1-y2-0.5*y3 <= 9.7];
 [K,details] = kkt(CI,OI^2,[y1 y2 y3],ops);
 ops = sdpsettings('solver','bnb','bnb.solver','quadprog','quadprog.Algorithm','interior-point-convex','verbose',0);
-optimize([K,CO,-100<=[x1 x2 y1 y2 y3 details.dual(:)']<=100],OO+OO^2,ops);
+sol = optimize([K,CO,-100<=[x1 x2 y1 y2 y3 details.dual(:)']<=100],OO+OO^2,ops);
 
-testCase.assertTrue(abs(value(OO+OO^2) - (-.25)) <= 1e-5);
+% The y parameters are nonnegative in CI. Stationarity in x1 gives
+% 2*OI + 2*lambda = 0 with lambda >= 0. Together with CO this forces
+% every term of OI to vanish.
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value([x1 x2 y1 y2 y3]),zeros(1,5),'AbsTol',1e-5);
+testCase.verifyEqual(value(OO+OO^2),0,'AbsTol',1e-5);

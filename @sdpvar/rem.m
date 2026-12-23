@@ -11,6 +11,9 @@ switch class(varargin{1})
 
         x = varargin{1};
         y = varargin{2};
+        if ~isreal(y) || any(isnan(y(:))) || any(y(:)==0)
+            error('YALMIP:rem:InvalidDivisor','REM requires real, nonzero, non-NaN divisors.')
+        end
         % Some boring code for scalarization
         if prod(size(x))==1 & prod(size(y))>1
             x = x*ones(size(y));
@@ -28,8 +31,13 @@ switch class(varargin{1})
         for i = 1:length(x)
             xi = extsubsref(x,i);
             yi = extsubsref(y,i);
-            inarg = {xi,yi};
-            z = [z;yalmip('define',mfilename,inarg{:})];
+            if isnumeric(xi)
+                z = [z;rem(xi,yi)];
+            elseif isinf(yi)
+                z = [z;xi];
+            else
+                z = [z;yalmip('define',mfilename,xi,yi)];
+            end
         end
         z = reshape(z,dim);
         varargout{1} = z;
@@ -42,17 +50,17 @@ switch class(varargin{1})
         y = varargin{4};
 
         % t = rem(x,y), i.e. t = x - n*y, n = fix(x/y)
-        d1 = binvar(1,1);
-        d2 = binvar(1,1);
-        [M,m] = derivebounds(x);
-        n = intvar(1,1);
-        F = [t == x - y*n, d1+d2 == 1];
-        F = [F,x>=m*(1-d1), x<=M*(1-d2),(x/y)-d1 <= n <= (x/y)+d2];
-        if ~isinf(m) && isa(y,'double')
-            F = [F, fix(m/y) <= n];
+        % Changing the divisor sign leaves the remainder unchanged.
+        d = abs(y);
+        width = d;
+        if d==fix(d) && isIntegerAffineArgument(x,true)
+            width = d-1;
         end
-        if ~isinf(M) && isa(y,'double')
-            F = [F, n <= fix(M/y)];
+        if width==0
+            F = (t == 0);
+        else
+            n = intvar(1,1);
+            F = [t == x-d*n,truncatedQuotientBounds(x,n,d,width)];
         end
 
         varargout{1} = F;

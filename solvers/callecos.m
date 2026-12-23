@@ -80,6 +80,11 @@ if ~isempty(yalmipmodel.evalMap)
     Dual = [];
 else
     Dual   = [y;z];
+    if cones.ep && numel(Dual)==cones.f+cones.l+sum(cones.q)+3*cones.ep
+        % Undo the swap of the last two coordinates sent to ECOS.
+        rows = reshape(cones.f+cones.l+sum(cones.q)+(1:3*cones.ep),3,[]);
+        Dual(rows) = Dual(rows([1 3 2],:));
+    end
 end
 
 switch info.exitflag

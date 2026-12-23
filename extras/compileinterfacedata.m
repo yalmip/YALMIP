@@ -991,13 +991,17 @@ if (K.f>0)
             solution = diagnostic;
             solution.variables = used_variables(:);
             solution.optvar = x_equ;
-            % And we are done! Save the result
-            % Note, no dual is saved
             yalmip('setsolution',solution);
             p = check(F);
             if any(isnan(p)) || any(p < -1e-8)
                 diagnostic.info = yalmiperror(1,'YALMIP');
                 diagnostic.problem = 1;
+            elseif options.saveduals
+                % All variables are fixed by the equations, so the
+                % remaining constraints can have zero multipliers.
+                remaining = zeros(size(F_struc,1)-nnz(K.p),1);
+                dual = recoverEqualityDuals(oldF_struc,oldK,oldc,oldQ,x_equ,remaining);
+                setduals(Fremoved + F,dual,oldK);
             end
             return
         end
@@ -1138,6 +1142,9 @@ if solver.supportshighprec ~= 1
     if isa(oldc, 'gem') || isa(oldc, 'sgem')
         oldc = double(oldc);
     end
+    if isa(oldQ, 'gem') || isa(oldQ, 'sgem')
+        oldQ = double(oldQ);
+    end
 end
 
 
@@ -1173,6 +1180,7 @@ interfacedata.getsolvertime = 1;
 % Data to be able to recover duals when model is reduced
 interfacedata.oldF_struc = oldF_struc;
 interfacedata.oldc = oldc;
+interfacedata.oldQ = oldQ;
 interfacedata.oldK = oldK;
 interfacedata.factors = factors;
 interfacedata.Fremoved = Fremoved;

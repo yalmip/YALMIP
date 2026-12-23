@@ -211,6 +211,12 @@ if any_inequalities
     end
 end
 
+% Rows involving only parameters still restrict primal feasibility.
+% Keep the complementarity clause first for indicators and LICQ cuts.
+if ~isempty(parametricDomain)
+    KKTConstraints = [KKTConstraints,parametricDomain];
+end
+
 if nnz(Q)>0
     details.info = 'min x''Qx+c''x';
 else

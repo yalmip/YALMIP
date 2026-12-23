@@ -495,20 +495,44 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % *************************************
     % ANY INTEGERS? ROUND?
     % *************************************
+    retryBranch = [];
     if output.problem == 0
-        non_integer_binary = abs(x(p.binary_variables)-round(x(p.binary_variables)))>p.options.bnb.inttol;
-        non_integer_integer = abs(x(p.integer_variables)-round(x(p.integer_variables)))>p.options.bnb.inttol;
-        if p.options.bnb.round
-            x(p.binary_variables(~non_integer_binary))   = round(x(p.binary_variables(~non_integer_binary)));
-            x(p.integer_variables(~non_integer_integer)) = round(x(p.integer_variables(~non_integer_integer)));
-        end
-        non_integer_binary = find(non_integer_binary);
-        non_integer_integer = find(non_integer_integer);
+        binaryError = abs(x(p.binary_variables)-round(x(p.binary_variables)));
+        integerError = abs(x(p.integer_variables)-round(x(p.integer_variables)));
+        non_integer_binary = p.binary_variables(binaryError>p.options.bnb.inttol);
+        non_integer_integer = p.integer_variables(integerError>p.options.bnb.inttol);
         if isempty(p.semicont_variables)
             non_semivar_semivar=[];
         else
             v = x(p.semicont_variables);
             non_semivar_semivar = find(v~=0 & (v<p.semibounds.lb | v>p.semibounds.ub));
+        end
+        if isempty(non_integer_binary) && isempty(non_integer_integer) && ...
+                isempty(non_semivar_semivar) && (any(binaryError) || any(integerError))
+            % An integer tolerance does not bound the residual after rounding,
+            % e.g. for t <= M*b. Check the proposed assignment even when the
+            % caller requests the unrounded solution.
+            trial = x;
+            trial(p.integral_variables) = round(trial(p.integral_variables));
+            trial = setnonlinearvariables(p,trial);
+            if checkfeasiblefast(p,trial,p.options.bnb.feastol)
+                if p.options.bnb.round
+                    x = trial;
+                end
+            else
+                % Keep the relaxation and its objective for branching. Split
+                % strictly inside the domain so both children make progress.
+                non_integer_binary = p.binary_variables(binaryError>0);
+                non_integer_integer = p.integer_variables(integerError>0);
+                candidates = [non_integer_binary(:);non_integer_integer(:)];
+                candidates = candidates(x(candidates)>p.lb(candidates) & x(candidates)<p.ub(candidates));
+                if isempty(candidates)
+                    output.problem = 4;
+                else
+                    [~,j] = max(abs(x(candidates)-round(x(candidates))));
+                    retryBranch = candidates(j);
+                end
+            end
         end
     else
         % If we have numerical problems, we cannot trust current solution
@@ -809,7 +833,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         % **********************************
         % BRANCH VARIABLE
         % **********************************
-        [index,whatsplit,globalindex] = branchvariable(x,p.integer_variables,p.binary_variables,p.options,x_min,[],p);
+        [index,whatsplit,globalindex] = branchvariable(x,p,retryBranch);
         
         if gramAdaptiveCuts
             p.cutactivate = p.cutactivate(:);
@@ -953,30 +977,45 @@ end
 % **********************************
 %% BRANCH VARIABLE
 % **********************************
-function [index,whatsplit,globalindex] = branchvariable(x,integer_variables,binary_variables,options,x_min,Weight,p)
+function [index,whatsplit,globalindex] = branchvariable(x,p,retryBranch)
+integer_variables = p.integer_variables;
+binary_variables = p.binary_variables;
+options = p.options;
 all_variables = [integer_variables(:);binary_variables(:)];
 val = [];
 
-switch options.bnb.branchrule
+% Score the eligible variables without rounding the relaxation itself.
+rule = options.bnb.branchrule;
+if isempty(retryBranch)
+    interror = abs(x(all_variables)-round(x(all_variables)));
+    interror(interror<=options.bnb.inttol) = 0;
+else
+    rule = 'retry';
+end
+switch rule
+    case 'retry'
+        index = find(all_variables==retryBranch,1);
     case 'weight'
-        interror = abs(x(all_variables)-round(x(all_variables)));
         [val,index] = max(abs(p.weight(all_variables)).*interror);
+        if val==0
+            [val,index] = max(interror);
+        end
     case 'first'
-        index = min(find(abs(x(all_variables)-round(x(all_variables)))>options.bnb.inttol));
+        index = find(interror,1);
     case 'last'
-        index = max(find(abs(x(all_variables)-round(x(all_variables)))>options.bnb.inttol));
+        index = find(interror,1,'last');
     case 'min'
-        nint = find(abs(x(all_variables)-round(x(all_variables)))>options.bnb.inttol);
-        [val,index] = min(abs(x(nint)));
+        nint = find(interror);
+        [val,index] = min(interror(nint));
         index = nint(index);
     case 'max'
         % Merit brancing on variables in GUBs
         % indic = (1+min(10,abs(p.c(all_variables)))).*(abs(x(all_variables)-round(x(all_variables))));
         if ~isempty(p.cliques.table)
             part_of_clique = any(p.cliques.table(all_variables,:),2);
-            indic = (1+part_of_clique(:) + min(10,abs(p.c(all_variables)))).*(abs(x(all_variables)-round(x(all_variables))));
+            indic = (1+part_of_clique(:) + min(10,abs(p.c(all_variables)))).*interror;
         else
-            indic = (1+min(10,abs(p.c(all_variables)))).*(abs(x(all_variables)-round(x(all_variables))));
+            indic = (1+min(10,abs(p.c(all_variables)))).*interror;
         end
         [val,index] = max(indic);
         if ~isempty(p.oneHotLevelGroups)

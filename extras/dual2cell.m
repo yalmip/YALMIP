@@ -19,6 +19,20 @@ for k = 1:length(K.r)
     row = row + K.r(k);
 end
 
+% Cone order follows lmi2sedumistruct. The exponent in the last row
+% of each power cone is a constant parameter with no multiplier.
+if K.e
+    X.e = reshape(dual_vec(row:row+3*K.e-1),3,K.e);
+    row = row+3*K.e;
+end
+if any(K.p)
+    for k = 1:length(K.p)
+        n = K.p(k)-1;
+        X.p{k} = dual_vec(row:row+n-1);
+        row = row+n;
+    end
+end
+
 for k = 1:length(K.s)
     X.s{k} = mat(dual_vec(row:row+K.s(k)^2-1));
     row = row + K.s(k)^2;

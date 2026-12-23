@@ -6,11 +6,20 @@ switch class(varargin{1})
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         
         x = varargin{1};
+        if isIntegerAffineArgument(x,false)
+            varargout{1} = x;
+            return
+        end
         dim = size(x);
         x = reshape(x,prod(dim),1);
         y = [];
         for i = 1:prod(dim)
-            y = [y;yalmip('define',mfilename,extsubsref(x,i))];
+            xi = extsubsref(x,i);
+            if isnumeric(xi)
+                y = [y;fix(xi)];
+            else
+                y = [y;yalmip('define',mfilename,xi)];
+            end
         end
         y = reshape(y,dim);
         varargout{1} = y;
@@ -22,18 +31,12 @@ switch class(varargin{1})
                 t = varargin{2};
                 X = varargin{3};
                 
-                % I cannot come up with a simple model for FIX that doesn't
-                % introduce a binary to model negative and positivity of
-                % the argument.
-                d1 = binvar(1,1);
-                d2 = binvar(1,1);
-                [M,m] = derivebounds(X);
-                F = [X>=m*(1-d1), X<=M*(1-d2),X-d1+0.00001 <=  t <= X+d2-0.0001,integer(t), d1+d2 == 1];
-                if ~isinf(m)
-                    F = [F, fix(m) <= t];
-                end
-                if ~isinf(M)
-                    F = [F, t <= fix(M)];
+                if isIntegerAffineArgument(X,true)
+                    F = (t == X);
+                else
+                    % For continuous arguments use the closure at a jump.
+                    % Offsetting both endpoints excludes every integer.
+                    F = [integer(t),truncatedQuotientBounds(X,t,1,1)];
                 end
                 
                 varargout{1} = F;

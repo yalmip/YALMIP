@@ -229,6 +229,23 @@ else
     if isempty(model.integer_variables)
         x = sol.itr.xx(1:length(model.c)); % Might have added new ones
         D_struc = (sol.itr.suc-sol.itr.slc);
+        if any(model.K.s) && model.options.saveduals
+            % Each off-diagonal row represents two entries of the
+            % symmetric matrix. Split its multiplier equally between them.
+            top = model.K.f+model.K.l+sum(model.K.q)+3*model.K.e+sum(model.K.p);
+            multipliers = D_struc;
+            D_struc = [multipliers(1:top);zeros(sum(model.K.s.^2),1)];
+            offset = top;
+            for n = model.K.s(:)'
+                Z = zeros(n);
+                lower = find(tril(ones(n)));
+                Z(lower) = multipliers(top+(1:numel(lower)));
+                Z = (Z+Z')/2;
+                D_struc(offset+(1:n^2)) = Z(:);
+                top = top+numel(lower);
+                offset = offset+n^2;
+            end
+        end
         error_message = sol.itr.prosta;
     else
         try

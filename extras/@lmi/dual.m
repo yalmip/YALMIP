@@ -29,4 +29,8 @@ end
 % If no dual available, returns NaNs with correct dimension
 if isempty(sys)
     sys = real(double(X))+NaN;
+    if nlmi==1 && ismember(X.clauses{1}.type,[20 58])
+        % The last row stores the exponent, not a cone coordinate.
+        sys(end,:) = [];
+    end
 end

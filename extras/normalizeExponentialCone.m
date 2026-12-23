@@ -1,9 +1,10 @@
-function [model,output] = normalizeExponentialCone(model)
+function [model,output,auxiliaryRows] = normalizeExponentialCone(model)
 
 % N.B: YALMIP Definition % x2*exp(x1/x2)  <= x3
 
 % Temporarily extract the data in a more standard name min c'*y, b + Ay >= 0
 output.problem = 0;
+auxiliaryRows = [];
 if ~isempty(model.evalMap)
 
     % Temporarily extract the data in a more standard name min c'*y, b + Ay >= 0    
@@ -230,7 +231,17 @@ if ~isempty(model.evalMap)
     end
     model.F_struc = [data.b data.A];
     model.c = data.c;
-    model.K = cones;   
+    if nargout>2
+        % Remove these multipliers before returning to the original
+        % model. Extra equations and inequalities precede the originals.
+        % Generated exponential cones follow the explicit ones.
+        extraEq = 1:cones.f-model.K.f;
+        extraLin = cones.f+(1:cones.l-model.K.l);
+        top = cones.f+cones.l+sum(cones.q)+3*model.K.e;
+        extraExp = top+(1:3*(cones.e-model.K.e));
+        auxiliaryRows = [extraEq extraLin extraExp];
+    end
+    model.K = cones;
     % Put back the POWER+SDP cone in place
     if any(model.K.s) || any(model.K.p)
         if size(sdpData,2) < size(model.F_struc,2)

@@ -80,9 +80,10 @@ output = createOutputStructure(x,D_struc,[],problem,model.solver.tag,solverinput
 
 function [x,D_struc,problem,r,res,solvertime,prob] = call_mosek_lpqpsocpsdp(model);
 
-[model,output] = normalizeExponentialCone(model);
+[model,output,auxiliaryRows] = normalizeExponentialCone(model);
 if output.problem == 23
     % Cases such as 1-exp(t) >= x'*x
+    originalK = model.K;
     [model,problem] = splitCones(model);
     if problem
         problem = 19;
@@ -94,6 +95,10 @@ if output.problem == 23
         prob = [];
     else
         [x,D_struc,problem,r,res,solvertime,prob] = call_mosek_lpqpsocpsdp(model);
+        if ~isempty(D_struc)
+            % splitCones appends inequalities after the original LP rows.
+            D_struc(originalK.f+originalK.l+(1:model.K.l-originalK.l)) = [];
+        end
     end
 elseif output.problem
     problem = output.problem;
@@ -119,5 +124,8 @@ else
         % Quadratic objective
         % Exponential cones
         [x,D_struc,problem,r,res,solvertime,prob] = call_mosek_primal(model);
+    end
+    if ~isempty(D_struc) && ~isempty(auxiliaryRows)
+        D_struc(auxiliaryRows) = [];
     end
 end

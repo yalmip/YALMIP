@@ -2,8 +2,11 @@ function tests = test_dualize_sdp
 tests = functiontests(localfunctions);
 
 function test1(testCase)
-% TEST 1
-A = randn(3,3);A = -A*A';
+% A random Gram matrix can make the Lyapunov constraint nearly singular.
+% Here trace(A*A') = 56 and (A*A')(1,2) = 6. The PSD increment has
+% trace at least 2*(t-6), and y >= 7-t, hence the cost is at least 63.
+% Equality holds at t=12, y=-5 and P=A*A'+6*[1;1;0]*[1 1 0].
+A = [-3 -1 1;-1 -4 -1;1 -1 -5];
 P = sdpvar(3,3);
 t = sdpvar(1,1);
 y = sdpvar(1,1);
@@ -21,6 +24,8 @@ p2   = check(F);
 
 testCase.assertTrue(sol1.problem == 0);
 testCase.assertTrue(sol2.problem == 0);
+testCase.verifyEqual(obj1,63,'AbsTol',1e-4);
+testCase.verifyEqual(obj2,63,'AbsTol',1e-4);
 testCase.assertTrue(abs(obj1 - obj2) <= 1e-4);
 testCase.assertTrue(abs(min(p1))<= 1e-4)
 testCase.assertTrue(abs(min(p2))<= 1e-4)

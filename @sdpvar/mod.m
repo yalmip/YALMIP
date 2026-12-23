@@ -11,6 +11,9 @@ switch class(varargin{1})
         
         x = varargin{1};
         y = varargin{2};
+        if ~isreal(y) || any(~isfinite(y(:)))
+            error('YALMIP:mod:InvalidDivisor','MOD requires real, finite divisors.')
+        end
         % Some boring code for scalarization
         if prod(size(x))==1 & prod(size(y))>1
             x = x*ones(size(y));
@@ -28,8 +31,13 @@ switch class(varargin{1})
         for i = 1:length(x)
             xi = extsubsref(x,i);
             yi = extsubsref(y,i);
-            inarg = {xi,yi};
-            z = [z;yalmip('define',mfilename,inarg{:})];
+            if isnumeric(xi)
+                z = [z;mod(xi,yi)];
+            elseif yi==0
+                z = [z;xi];
+            else
+                z = [z;yalmip('define',mfilename,xi,yi)];
+            end
         end
         z = reshape(z,dim);
         varargout{1} = z;
@@ -43,15 +51,17 @@ switch class(varargin{1})
 
         % t = mod(x,y), i.e. t = x - n*y, n = floor(x/y)
         n = intvar(1,1);
-        [M,m] = derivebounds(x);        
-        F_floor = [(x/y) - 1 <= n <= (x/y)];
-        if ~isinf(m) && isa(y,'double')
-            F_floor = [F_floor, floor(m/y) <= n];
+        width = abs(y);
+        if y==fix(y) && isIntegerAffineArgument(x,true)
+            % For integer data the remainder cannot reach the divisor.
+            width = width-1;
         end
-        if ~isinf(M) && isa(y,'double')
-            F_floor = [F_floor, n <= floor(M/y)];
+        F = [t == x-y*n, 0 <= sign(y)*t <= width];
+        [M,m,unbounded] = derivebounds(x);
+        if ~unbounded
+            bounds = floor([m M]/y);
+            F = [F,min(bounds) <= n <= max(bounds)];
         end
-        F = [t == x - y*n, F_floor];
 
         varargout{1} = F;
         varargout{2} = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');

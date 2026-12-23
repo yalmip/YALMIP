@@ -34,6 +34,28 @@ if ~isempty(D_struc)
         end
     end
     
+    if ~isempty(Finfo.exp)
+        k = 1;
+        for i = 1:size(Finfo.exp,1)
+            n = Finfo.exp(i,2);
+            lmi_index = [lmi_index;Finfo.exp(i,3)];
+            duals{j} = Z.e(:,k:k+n-1);
+            k = k+n;
+            j = j+1;
+        end
+    end
+
+    if ~isempty(Finfo.pow)
+        k = 1;
+        for i = 1:size(Finfo.pow,1)
+            n = Finfo.pow(i,2);
+            lmi_index = [lmi_index;Finfo.pow(i,3)];
+            duals{j} = [Z.p{k:k+n-1}];
+            k = k+n;
+            j = j+1;
+        end
+    end
+
     if ~isempty(Finfo.rlc)
         for i = 1:size(Finfo.rlc,1)
             lmi_index = [lmi_index;Finfo.rlc(i,3)];

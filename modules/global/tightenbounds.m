@@ -81,8 +81,9 @@ for iteration = 1:9
         lbnew(j) = max(lbnew(j),hi(c<0)./c(c<0));
     end
 
-    lbnew(integral) = ceil(lbnew(integral)-1e-5);
-    ubnew(integral) = floor(ubnew(integral)+1e-5);
+    % The row activities already include an outward roundoff allowance.
+    lbnew(integral) = ceil(lbnew(integral));
+    ubnew(integral) = floor(ubnew(integral));
     changed = lbnew~=lb | ubnew~=ub;
     lb = lbnew;
     ub = ubnew;

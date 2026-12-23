@@ -192,7 +192,7 @@ for j = 1:nlmi
     % Get the internal index   
     LMIid = F.LMIid(j);
     dual  = yalmip('dual',LMIid);
-    if isempty(dual) | any(isnan(dual))
+    if isempty(dual) || any(isnan(dual(:)))
         resdual(j,1) = NaN;
     else
         switch F.clauses{j}.type
@@ -208,13 +208,32 @@ for j = 1:nlmi
                 resdual(j,1) = rotatedConeResidual(dual);
             case 7
                 resdual(j,1) = nan;
+            case {20,58}
+                % Rescaling the axes maps the dual power cone to the
+                % primal power cone with the same exponent.
+                a = F0(end,:);
+                x = dual(1,:)./a;
+                y = dual(2,:)./(1-a);
+                if any(x<0 | y<0)
+                    resdual(j,1) = min([x y]);
+                else
+                    resdual(j,1) = min(x.^a.*y.^(1-a)-sqrt(sum(abs(dual(3:end,:)).^2,1)));
+                end
+            case {21,22}
+                u = dual(1,:);
+                v = dual(2,:);
+                slack = dual(3,:);
+                inside = u<0;
+                slack(inside) = slack(inside)+u(inside).*exp(v(inside)./u(inside)-1);
+                slack(u>0 | (u==0 & v<0)) = -inf;
+                resdual(j,1) = min(slack);
             case 54
                 resdual(j,1) = inf;
                 for k = 1:size(dual,2)
                     resdual(j,1) = min(resdual(j,1),full(dual(1,k)-norm(dual(2:end,k))));
                 end
             otherwise
-                gap = nan;
+                resdual(j,1) = nan;
         end
     end
     

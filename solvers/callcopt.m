@@ -10,7 +10,7 @@ if ~isempty(interfacedata.K.s) && any(interfacedata.K.s)
 end
 
 % Write nonlinear functions using exponential cone operators if possible
-[interfacedata, output] = normalizeExponentialCone(interfacedata);
+[interfacedata, output, auxiliaryRows] = normalizeExponentialCone(interfacedata);
 if output.problem
     return
 end
@@ -50,6 +50,11 @@ if isfield(solution, 'rowmap')
         dims = model.conedata.K;
         
         D_struc = y(1:dims.f + dims.l + sum(dims.q) + 3 * dims.ep);
+        if dims.ep
+            % The SDP interface reverses each exponential cone triple.
+            rows = reshape(dims.f+dims.l+sum(dims.q)+(1:3*dims.ep),3,[]);
+            D_struc(rows) = D_struc(flipud(rows));
+        end
         
         if isfield(solution, 'psdx')
             top = 1 + dims.f + dims.l + sum(dims.q) + 3 * dims.ep;
@@ -93,6 +98,9 @@ else
     end
 end
 
+if ~isempty(D_struc) && ~isempty(auxiliaryRows)
+    D_struc(auxiliaryRows) = [];
+end
 switch solution.status
     case 'optimal'
         problem = 0;

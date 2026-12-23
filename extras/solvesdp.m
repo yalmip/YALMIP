@@ -13,6 +13,12 @@ yalmiptime = clock; % Let us see how much time we spend
 % *********************************
 nargin = length(varargin);
 
+% Results belong to the current solve. Keep the symbolic associations
+% used by dualize, even if this solver supplies no multipliers.
+if nargin>0 && (nargin<3 || ~isstruct(varargin{3}) || ~isfield(varargin{3},'pureexport'))
+    yalmip('setdual',[],{});
+end
+
 % First check of objective for early transfer to multiple solves
 if nargin>=2
     if isa(varargin{2},'double')
@@ -523,23 +529,17 @@ if ~isempty(output.Primal)
         yalmip('setsolution',solution_internal);
     end
 end
-if interfacedata.options.saveduals & solver.dual 
-    if isempty(interfacedata.Fremoved) | (nnz(interfacedata.Q)>0)
+if interfacedata.options.saveduals & solver.dual
+    if isempty(interfacedata.Fremoved)
         try
             setduals(F,output.Dual,interfacedata.K);
         catch
         end
     else
         try
-            % Duals related to equality constraints/free variables
-            % have to be recovered b-A*x-Ht == 0
-            b = -interfacedata.oldc;          
-            A = -interfacedata.oldF_struc(1+interfacedata.oldK.f:end,2:end)';
-            H = -interfacedata.oldF_struc(1:interfacedata.oldK.f,2:end)';
-            x = output.Dual;
-            b_equ = b-A*x;
-            newdual =  H\b_equ;
-            setduals(interfacedata.Fremoved + F,[newdual;output.Dual],interfacedata.oldK);
+            duals = recoverEqualityDuals(interfacedata.oldF_struc,interfacedata.oldK, ...
+                interfacedata.oldc,interfacedata.oldQ,output.Primal,output.Dual);
+            setduals(interfacedata.Fremoved + F,duals,interfacedata.oldK);
         catch
              % this is a new feature...
             disp('Dual recovery failed. Please report this issue.');
