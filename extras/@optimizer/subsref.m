@@ -62,36 +62,11 @@ elseif isequal(subs.type,'{}')
           
     if isa(subs.subs{1},'lmi') || isa(subs.subs{1},'constraint')
         % User instantiates as P{[x == 1, y == ...]}
-        cells = cell(1,length(self.diminOrig));
-        for i = 1:length(cells)
-            cells{i} = []; % Default user has not specified, partial inst.
-        end
         List = subs.subs{1};
-        for i = 2:length(subs.subs);List = [List, subs.subs{i}];end        
-        matched = zeros(1,length(List));
-        for i = 1:length(List)
-            xi = recover(depends(List(i)));
-            for j = 1:length(self.diminOrig)
-                if isequal(getvariables(xi), getvariables(self.input.xoriginal{j}))
-                    if isequal(getbase(xi),getbase(self.input.xoriginal{j}))
-                        B = getbase(List(i));
-                        if any(B(:,2:end)>0)
-                            matched(i) = 1;
-                            cells{j} = full(reshape(-B(:,1),self.diminOrig{j}));
-                        else
-                            matched(i) = 1;
-                            cells{j} = full(reshape(B(:,1),self.diminOrig{j}));
-                        end
-                    else
-                        error('Only simple expressions allowed when declaring variable values')
-                    end
-                end
-            end
+        for i = 2:length(subs.subs)
+            List = [List, subs.subs{i}];
         end
-        if ~all(matched)
-            error('Only simple expressions allowed. Could not match assignments in optimizer call');
-        end
-        subs.subs = cells;
+        subs.subs = parameterAssignments(self,List);
     end
     
     if ~isempty(self.ParametricSolution)
@@ -131,9 +106,9 @@ elseif isequal(subs.type,'{}')
             end
         end
         
-        % Check for garbage call
+        % Reject invalid single inputs. Batched calls handle NaNs per sample.
         for i = 1:length(subs.subs)
-            if isnan(subs.subs{i})
+            if numel(subs.subs{i})==prod(self.diminOrig{i}) && any(isnan(subs.subs{i}(:)))
                 if length(self.dimoutOrig)>1
                     for j = 1:length(self.dimoutOrig)
                         sol{j} = nan(self.dimoutOrig{j});
@@ -224,6 +199,12 @@ elseif isequal(subs.type,'{}')
         nBlocks = 1;
     end
     
+    % Preserve declaration order when writing parameters back into the
+    % original solution. A logical membership mask would sort the values.
+    parameterMap = self.orginal_parameterIndex;
+    if numel(parameterMap)~=numel(self.model.parameterIndex)
+        [~,parameterMap] = ismember(self.model.used_variables(self.model.parameterIndex),self.orginal_usedvariables);
+    end
     initialGuessWarningIssued = false;
 
     for i = 1:nBlocks
@@ -236,14 +217,24 @@ elseif isequal(subs.type,'{}')
         
         originalModel = self.model;
         
-        if any(isnan(thisData))
-            % Partial elimination)
-            currentParametricIndex = self.model.parameterIndex(~isnan(thisData));
-            thisData = thisData(~isnan(thisData));
+        missing = isnan(thisData);
+        if any(missing) && all(suppliedData)
+            % Explicit NaNs in a batch are invalid data. Only an empty
+            % input block requests partial instantiation.
+            output = createOutputStructure(-10);
+            u = [u nan(self.dimout)];
+            varargout{2}(i) = output.problem;
+            varargout{3}{i} = yalmiperror(output.problem);
+            varargout{4}{i} = [];
+            start = start + self.dimin(2);
+            continue
+        elseif any(missing)
+            % Partial elimination
+            self.instatiatedvalues(parameterMap(~missing)) = thisData(~missing);
+            currentParametricIndex = self.model.parameterIndex(~missing);
+            thisData = thisData(~missing);
                         
             allParametricIndex = self.model.parameterIndex;
-            globalParametricIndex = find(ismember(self.orginal_usedvariables,self.model.used_variables(currentParametricIndex)));
-            self.instatiatedvalues(globalParametricIndex) = thisData;
             
             evalParameters = [];
             for k = 1:length(self.model.evalMap)
@@ -261,6 +252,12 @@ elseif isequal(subs.type,'{}')
             self.model.parameterIndex = currentParametricIndex;
             self = optimizer_precalc(self);                 
             [self.model,keptvariablesIndex] = eliminatevariables(self.model,currentParametricIndex,thisData(:),allParametricIndex);
+            if self.model.infeasible
+                % Elimination can stop midway through a substitution.
+                self.model = originalModel;
+                self.model.infeasible = 1;
+                keptvariablesIndex = 1:length(self.model.c);
+            end
             if ~isempty(self.lastsolution)
                 self.lastsolution = self.lastsolution(keptvariablesIndex);
             end
@@ -290,6 +287,7 @@ elseif isequal(subs.type,'{}')
             self.dimin = [length(self.model.parameterIndex) 1];                     
             self.diminOrig = {self.diminOrig{find(~suppliedData)}};
             self.input.xoriginal = {self.input.xoriginal{find(~suppliedData)}};
+            self.complexInput = self.complexInput(~suppliedData);
             self.mask = {self.mask{find(~suppliedData)}};
             self = optimizer_precalc(self);
             varargout{1} = self;
@@ -301,7 +299,7 @@ elseif isequal(subs.type,'{}')
             end
     
             % Standard case where we eliminate all variables left
-            self.instatiatedvalues(ismember(self.orginal_usedvariables,self.model.used_variables(self.model.parameterIndex))) = thisData(:);
+            self.instatiatedvalues(parameterMap) = thisData(:);
             [self.model,keptvariablesIndex] = eliminatevariables(self.model,self.model.parameterIndex,thisData(:),self.model.parameterIndex);
             
             % Remap all evaluation operators
@@ -363,7 +361,7 @@ elseif isequal(subs.type,'{}')
             
         else
             output.problem = 1;
-            output.Primal = originalModel.c*0;
+            output.Primal = nan(size(self.instatiatedvalues));
             output.Dual = [];
         end
         originalModel.precalc = self.model.precalc;
@@ -371,8 +369,8 @@ elseif isequal(subs.type,'{}')
         
         if output.problem==1
             output.Primal = output.Primal+nan;
-        end
-        if isempty(self.output.z)
+            u = [u nan(self.dimout)];
+        elseif isempty(self.output.z)
             if ~isempty(output.Primal)
                 % Make sure we map index 0 to Nans
                 % 0 corresponds to variables which weren't visible in
@@ -389,8 +387,8 @@ elseif isequal(subs.type,'{}')
                 % problem
                 output.Primal = [nan;output.Primal];
                 assign(self.output.z,output.Primal(1+self.map));
-                if ~isempty(thisData)
-                    assign(self.input.expression,thisData);
+                if ~isempty(self.orginal_parameterIndex)
+                    assign(self.input.expression,self.instatiatedvalues(self.orginal_parameterIndex));
                 end
                 u = [u reshape(double(self.output.expression),self.dimout)];
             end
@@ -402,7 +400,7 @@ elseif isequal(subs.type,'{}')
             start = start + self.dimin(2);
         end
     end
-    if length(self.dimoutOrig)>1
+    if length(self.dimoutOrig)>1 || (nBlocks>1 && self.complexOutput(1))
         % top = 1;
         % realDimOut = self.dimoutOrig;
         allu = cell(1, length(self.dimoutOrig));
@@ -412,13 +410,17 @@ elseif isequal(subs.type,'{}')
                 n = prod(self.dimoutOrig{i});
                 uvec = reshape(u(top:top+n-1,k),self.dimoutOrig{i});
                 if self.complexOutput(i)
-                    uvec = uvec(1:size(uvec,1)/2,:) +  uvec(1+size(uvec,1)/2:end,:)*sqrt(-1);
+                    uvec = uvec(1:size(uvec,1)/2,:,:) + uvec(1+size(uvec,1)/2:end,:,:)*1i;
                 end
                 allu{i} = [allu{i} uvec];
                 top = top + n;
             end
         end
-        varargout{1} = allu;
+        if length(self.dimoutOrig)>1
+            varargout{1} = allu;
+        else
+            varargout{1} = allu{1};
+        end
     elseif nBlocks==1
         varargout{1} = reshape(u(:),self.dimoutOrig{1});
         if self.complexOutput(1)
@@ -434,4 +436,45 @@ elseif isequal(subs.type,'{}')
     end
     varargout{5} = self;
     varargout{6} = output;
+end
+
+function cells = parameterAssignments(self,List)
+% Read scalar equalities c+a*p=0, then pack the values in the declared
+% input layout. Coefficient signs and row order can differ within a block.
+id = 'YALMIP:optimizer:InvalidAssignment';
+if ~all(is(List,'equality'))
+    error(id,'Use equalities to assign optimizer parameters.')
+end
+indices = [];
+values = [];
+for i = 1:length(List)
+    B = getbase(List(i));
+    if ~isreal(B)
+        B = [real(B);imag(B)];
+        B = B(any(B,2),:);
+    end
+    vars = getvariables(List(i));
+    [r,c,a] = find(B(:,2:end));
+    if numel(r)~=size(B,1) || numel(unique(r))~=size(B,1)
+        error(id,'Each equality row must fix one parameter.')
+    end
+    indices = [indices;reshape(vars(c),[],1)];
+    values = [values;full(-B(r,1))./a(:)];
+end
+[indices,first,group] = unique(indices);
+active = self.model.used_variables(self.model.parameterIndex);
+if any(~ismember(indices,active)) || any(values~=values(first(group)))
+    error(id,'Assignments must specify consistent values for active parameters.')
+end
+values = values(first);
+cells = cell(1,length(self.diminOrig));
+for j = 1:length(cells)
+    input = self.input.xoriginal{j};
+    [assigned,loc] = ismember(getvariables(input),indices);
+    if any(assigned)
+        if ~all(assigned)
+            error(id,'Specify all entries of an input block or omit the block.')
+        end
+        cells{j} = reshape(getbase(input)*[1;values(loc(:))],size(input));
+    end
 end

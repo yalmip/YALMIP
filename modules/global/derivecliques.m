@@ -1,5 +1,11 @@
 function cliques = derivecliques(a,b)
 
+% Eliminating fixed columns can leave fewer than two variables.
+% Such a row still constrains the relaxation but defines no pair.
+if numel(a)<2
+    cliques = {};
+    return
+end
 a = a(:)';
 [a_,index] = sort(a,'ascend');
 if a_(end-1)+a_(end) <= b

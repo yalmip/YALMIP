@@ -1,4 +1,4 @@
-function setduals(F,D_struc,K)
+function setduals(F,D_struc,K,varargin)
 
 D_struc = full(D_struc);
 if ~isempty(D_struc)
@@ -82,7 +82,12 @@ if ~isempty(D_struc)
     end
     
     if ~isempty(lmi_index)
-        yalmip('setdual',lmi_index,duals);
+        yalmip('setdual',lmi_index,duals,varargin{:});
+        return
     end
     
+end
+if ~isempty(varargin)
+    % This objective has no available multipliers.
+    yalmip('setdual',[],{},varargin{:});
 end

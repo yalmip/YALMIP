@@ -25,6 +25,9 @@ profile.dualcompress_seconds = 0;
 profile.dualcompress_finite = 0;
 profile.dualcompress_last_reason = '';
 lower = NaN;
+% Integer variable costs can be shifted by a fractional constant.
+% Only the fractional part matters when rounding a lower bound.
+objectiveOffset = p.f-fix(p.f);
 solved_nodes = 0;
 gap = inf;
 node = 1;
@@ -342,8 +345,9 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                     any(abs(output.Primal(p.binary_variables)- ...
                             round(output.Primal(p.binary_variables))) > p.options.bnb.inttol)
                 rootCost = computecost(p.f,p.c,p.Q,output.Primal,p);
+                variableCost = rootCost-objectiveOffset;
                 if (isinf(upper) || rootCost < upper-1e-6*(1+abs(upper))) && ...
-                        (~p.IntegerCost || abs(rootCost-round(rootCost)) > 1e-4)
+                        (~p.IntegerCost || abs(variableCost-round(variableCost)) > 1e-4)
                     % Strengthen this root SDP relaxation using certified
                     % Gram cuts, then solve the same node with those cuts.
                     gramTriangles = initGramTriangleSeparator(p);
@@ -396,9 +400,9 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                                 break
                             end
                             if delayClass && p.IntegerCost
-                                afterCost = computecost(p.f,p.c,p.Q,output.Primal,p);
+                                afterCost = computecost(p.f,p.c,p.Q,output.Primal,p)-objectiveOffset;
                                 if abs(afterCost-round(afterCost)) <= 1e-4 || ...
-                                        (~isinf(upper) && ceil(afterCost-1e-5) >= upper)
+                                        (~isinf(upper) && objectiveOffset+ceil(afterCost-1e-5) >= upper)
                                     break
                                 end
                             end
@@ -652,7 +656,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             end
         case 0
             if p.IntegerCost
-                lower = ceil(lower-1e-5);
+                lower = min(upper,objectiveOffset+ceil(lower-objectiveOffset-1e-5));
             end
         case {1,12,-4,22,24}
             Message = 'Infeasible node.';
@@ -902,7 +906,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             lower = upper;
         else
             if p.IntegerCost
-                lower = ceil(lower-1e-5);
+                lower = min(upper,objectiveOffset+ceil(lower-objectiveOffset-1e-5));
             end
         end
     end
@@ -914,7 +918,13 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         p = copyNode(p,node);
     else
         % There are no nodes left
-        if ~isinf(upper)
+        if isfinite(upper)
+            % Root heuristics can find the optimum before the first
+            % relaxation. Infeasibility of the improving search then
+            % certifies the incumbent without yielding a relaxation cost.
+            if isnan(lower) && (output.problem==1 || output.problem==24)
+                lower = upper;
+            end
             gap = 0;
         end
     end

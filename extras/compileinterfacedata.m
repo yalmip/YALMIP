@@ -996,14 +996,19 @@ if (K.f>0)
             if any(isnan(p)) || any(p < -1e-8)
                 diagnostic.info = yalmiperror(1,'YALMIP');
                 diagnostic.problem = 1;
-            elseif options.saveduals
+            elseif options.saveduals && ~isfield(options,'pureexport')
                 % All variables are fixed by the equations, so the
                 % remaining constraints can have zero multipliers.
                 remaining = zeros(size(F_struc,1)-nnz(K.p),1);
                 dual = recoverEqualityDuals(oldF_struc,oldK,oldc,oldQ,x_equ,remaining);
                 setduals(Fremoved + F,dual,oldK);
             end
-            return
+            if diagnostic.problem || ~isfield(options,'pureexport')
+                return
+            end
+            % Multiple objectives share this point but their equality
+            % multipliers still depend on the individual costs.
+            diagnostic = [];
         end
         showprogress('Converting problem to new basis',options.showprogress)
 

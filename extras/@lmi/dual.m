@@ -14,23 +14,29 @@ if (nlmi == 0)
     return
 end
 
-if nlmi>1
+if nlmi==1
+    sys = getMultiplier(X,1);
+    return
+else
     if ~(all(is(X,'elementwise')) || all(is(X,'equality')))
         error('Dual not applicable on list of constraints. Use dual(F(index)) or dual(F(''tag''))')
     end
 end
 
-% Get dual from repospitory
-sys = [];
-for i = 1:length(X.LMIid)
-    sys = [sys;yalmip('dual',X.LMIid(i))];
+% Preserve each constraint's position even if a multiplier is missing.
+blocks = cell(nlmi,1);
+for i = 1:nlmi
+    blocks{i} = getMultiplier(X,i);
 end
+sys = vertcat(blocks{:});
 
-% If no dual available, returns NaNs with correct dimension
-if isempty(sys)
-    sys = real(double(X))+NaN;
-    if nlmi==1 && ismember(X.clauses{1}.type,[20 58])
-        % The last row stores the exponent, not a cone coordinate.
-        sys(end,:) = [];
+function block = getMultiplier(X,i)
+block = yalmip('dual',X.LMIid(i));
+if isempty(block)
+    dim = size(X.clauses{i}.data);
+    if ismember(X.clauses{i}.type,[20 58])
+        % The last row stores the power cone exponent.
+        dim(1) = dim(1)-1;
     end
+    block = nan(dim);
 end

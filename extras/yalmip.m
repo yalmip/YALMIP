@@ -72,6 +72,7 @@ if isempty(internal_setstate)
     internal_setstate.LMIid = 0;
     internal_setstate.duals_index = [];
     internal_setstate.duals_data = [];
+    internal_setstate.solutionDuals = {};
     internal_setstate.duals_associated_index = [];
     internal_setstate.duals_associated_data  = [];
 end
@@ -700,6 +701,7 @@ switch varargin{1}
         internal_setstate.LMIid = 0;
         internal_setstate.duals_index = [];
         internal_setstate.duals_data = [];
+        internal_setstate.solutionDuals = {};
         internal_setstate.duals_associated_index = [];
         internal_setstate.duals_associated_data  = [];
         
@@ -735,6 +737,7 @@ switch varargin{1}
         internal_sdpvarstate.DependencyMap_i = [];
         internal_sdpvarstate.DependencyMap_j = [];
         internal_sdpvarstate.DependencyMapUser = sparse(0);
+        internal_sdpvarstate.optSolution = {};
         internal_sdpvarstate.optSolution{1}.info = 'Initialized by YALMIP';
         internal_sdpvarstate.optSolution{1}.variables = [];
         internal_sdpvarstate.optSolution{1}.optvar = [];
@@ -751,18 +754,17 @@ switch varargin{1}
         if nargin==1
             internal_setstate.duals_index = [];
             internal_setstate.duals_data = [];
+            internal_setstate.solutionDuals = {};
             internal_setstate.duals_associated_index = [];
             internal_setstate.duals_associated_data = [];
         else
-            if ~isempty(internal_setstate.duals_index)
-                internal_setstate.lmiid = varargin{2};
-                for i = 1:length(varargin{2})
-                    j = find(internal_setstate.duals_index==internal_setstate.lmiid(i));
-                    if ~isempty(j)
-                        internal_setstate.duals_index = internal_setstate.duals_index([1:1:j-1 j+1:1:length(internal_setstate.duals_index)]);
-                        internal_setstate.duals_data = {internal_setstate.duals_data{[1:1:j-1 j+1:1:length(internal_setstate.duals_data)]}};
-                    end
-                end
+            remove = ismember(internal_setstate.duals_index,varargin{2});
+            internal_setstate.duals_index(remove) = [];
+            internal_setstate.duals_data(remove) = [];
+            for k = 1:size(internal_setstate.solutionDuals,1)
+                remove = ismember(internal_setstate.solutionDuals{k,1},varargin{2});
+                internal_setstate.solutionDuals{k,1}(remove) = [];
+                internal_setstate.solutionDuals{k,2}(remove) = [];
             end
         end
         
@@ -793,6 +795,10 @@ switch varargin{1}
     case 'selectsolution'
         if length(internal_sdpvarstate.optSolution)>=varargin{2}
             internal_sdpvarstate.activeSolution = varargin{2};
+            if ~isempty(internal_setstate.solutionDuals)
+                internal_setstate.duals_index = internal_setstate.solutionDuals{varargin{2},1};
+                internal_setstate.duals_data = internal_setstate.solutionDuals{varargin{2},2};
+            end
         else
             error('Solution not available');
         end
@@ -867,6 +873,13 @@ switch varargin{1}
     case 'setdual'
         internal_setstate.duals_index = varargin{2};
         internal_setstate.duals_data = varargin{3};
+        if nargin==4
+            % Keep the multipliers with the corresponding primal result.
+            internal_setstate.solutionDuals(varargin{4},1:2) = varargin(2:3);
+            internal_sdpvarstate.activeSolution = varargin{4};
+        else
+            internal_setstate.solutionDuals = {};
+        end
         
         temp1 = [];
         temp2 = [];
@@ -977,6 +990,9 @@ switch varargin{1}
         
     case 'setinternalsetstate'
         internal_setstate = varargin{2}; % Set internal state, called from loadobj
+        if ~isfield(internal_setstate,'solutionDuals')
+            internal_setstate.solutionDuals = {};
+        end
         
     case 'getinternalsdpvarstate'
         varargout{1} = internal_sdpvarstate; % Get internal state, called from saveobj

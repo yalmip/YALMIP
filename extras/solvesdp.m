@@ -374,6 +374,9 @@ end
 % Just return the YALMIP model. Used when solving multiple objectives
 % *************************************************************************
 if isfield(options,'pureexport')
+    % Match multipliers to the actual compiled constraints, including
+    % any graph or cone reformulations.
+    recoverdata.F = F;
     interfacedata.recoverdata = recoverdata;
     diagnostic = interfacedata;        
     return

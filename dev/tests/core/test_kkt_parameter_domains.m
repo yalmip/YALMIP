@@ -39,3 +39,32 @@ for v = [1 2]
     verifyEqual(testCase,min(check(K)),1-v^2,'AbsTol',1e-10);
 end
 end
+
+function testDiscreteDecisions(testCase)
+sdpvar x p
+opts = sdpsettings('verbose',0,'kkt.dualbounds',0);
+id = 'YALMIP:kkt:DiscreteDecision';
+for declaration = {integer(x),binary(x),integer([p;x])}
+    F = [p<=x<=2,declaration{1}];
+    verifyError(testCase,@()kkt(F,x,p,opts),id);
+end
+for variable = {binvar(1),intvar(1)}
+    v = variable{1};
+    verifyError(testCase,@()kkt([p<=v<=2],v,p,opts),id);
+end
+end
+
+function testExplicitParameterDomains(testCase)
+sdpvar x p
+opts = sdpsettings('verbose',0,'kkt.dualbounds',0);
+ops = sdpsettings('solver','intlinprog','verbose',0);
+for declaration = {integer(p),binary(p)}
+    F = [x==p,declaration{1}];
+    K = kkt(F,x^2,p,opts);
+    sol = optimize([K,.4<=p<=1.9],x,ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value([x;p]),[1;1],'AbsTol',1e-8);
+    sol = optimize([K,p==.4],x,ops);
+    verifyEqual(testCase,sol.problem,1);
+end
+end

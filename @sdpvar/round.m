@@ -1,34 +1,74 @@
 function varargout=round(varargin)
 %ROUND (overloaded)
+% ROUND(X,N) rounds to N decimal places. Negative N rounds to the
+% left of the decimal point. At a half step either adjacent value can
+% satisfy the closed MILP bounds for a continuous argument.
 
 switch class(varargin{1})
     
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         
         x = varargin{1};
-        dim = size(x);
-        x = reshape(x,prod(dim),1);
-        y = [];
-        for i = 1:prod(dim)
-            y = [y;yalmip('define',mfilename,extsubsref(x,i))];
+        n = 0;
+        if nargin>1
+            n = varargin{2};
+            if nargin~=2 || ~isnumeric(n) || ~isscalar(n) || ~isreal(n) || ...
+                    ~isfinite(n) || n~=fix(n) || ~isfinite(10^abs(double(n)))
+                error('YALMIP:round:InvalidPrecision', ...
+                    'ROUND supports a single integer decimal precision with finite scale.')
+            end
+            n = double(n);
         end
-        y = reshape(y,dim);
-        varargout{1} = y;
+        if n>=0 && isIntegerAffineArgument(x,false)
+            varargout{1} = x;
+        else
+            varargout{1} = InstantiateElementWise(mfilename,x,n);
+        end
         
     case 'char' % YALMIP send 'graph' when it wants the epigraph or hypograph
         switch varargin{1}
             case {'milp','graph','exact'}
-                % Description using epigraphs
                 t = varargin{2};
                 X = varargin{3};
-                
-                F = [X-0.5 <= t <= X+0.5, integer(t)];
-                [M,m] = derivebounds(X);
-                if ~isinf(m)
-                    F = [F, round(m) <= t];
-                end
-                if ~isinf(M)
-                    F = [F, t <= round(M)];
+                n = varargin{4};
+                integral = isIntegerAffineArgument(X,true);
+                [M,m] = affineScalarBounds(X);
+                if integral && n>=0
+                    F = (t==X);
+                elseif m==M
+                    F = (t==round(m,n));
+                else
+                    if n==0
+                        F = [X-0.5 <= t <= X+0.5, integer(t)];
+                    elseif n>0
+                        scale = 10^n;
+                        q = intvar(1);
+                        F = [scale*t==q, -0.5 <= scale*X-q <= 0.5];
+                    else
+                        step = 10^(-n);
+                        q = intvar(1);
+                        F = (t==step*q);
+                        if integral && (m>=0 || M<=0 || (isfinite(m) && isfinite(M)))
+                            % At an exact half step round away from zero.
+                            if m>=0
+                                positive = 1;
+                            elseif M<=0
+                                positive = 0;
+                            else
+                                positive = binvar(1);
+                                F = [F,m*(1-positive)<=X<=M*positive];
+                            end
+                            F = [F,-step/2+1-positive <= X-t <= step/2-positive];
+                        else
+                            F = [F,-step/2 <= X-t <= step/2];
+                        end
+                    end
+                    if isfinite(m)
+                        F = [F,round(m,n) <= t];
+                    end
+                    if isfinite(M)
+                        F = [F,t <= round(M,n)];
+                    end
                 end
                                  
                 varargout{1} = F;

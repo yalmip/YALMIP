@@ -33,6 +33,11 @@ if (any(p.K.l) || any(p.K.f)) && ~isempty(binary)
        
         if all(Aineq_bin(i,:)>=0)
             [ix,jx,sx] = find(Aineq_bin(i,:));
+            % Presolve may have fixed every column. Keep the constant
+            % row for feasibility checks, out of the packing heuristics.
+            if isempty(sx)
+                continue
+            end
             % Only an integer-valued left-hand side permits rounding the RHS.
             if all(sx == fix(sx))
                 if isequality && bineq_bin(i) ~= fix(bineq_bin(i))

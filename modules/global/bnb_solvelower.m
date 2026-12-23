@@ -114,12 +114,9 @@ if nnz(removethese)>0 && all(p.variabletype == 0) && isempty(p.evalMap) && p.opt
     if any(p.lb == p.ub) 
         % Recurse!
         output = bnb_solvelower(lowersolver,p,inf,lower,x_min,[]);
-    elseif any(p.lb > p.ub-p.options.bnb.feastol)
-        % Infeasible
-        output = createOutputStructure(24);
-        return
     else
-        % Solve relaxation
+        % A positive-width interval remains feasible even when its
+        % width is smaller than the feasibility tolerance.
         p.solver.version = p.solver.lower.version;
         p.solver.subversion = p.solver.lower.subversion;        
         output = feval(lowersolver,p);        

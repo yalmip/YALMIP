@@ -83,11 +83,14 @@ switch class(varargin{1})
         else                            
             varargout{1} = (yalmip('define',mfilename,varargin{:}) == 1);            
             varargout{1} = setupMeta(lmi([]), mfilename,varargin{:});
-            if isa(varargin{2},'double')
-                if size(varargin{1},1) == size(varargin{2},1) % v in [v1 v2 v3]
-                 varargout{1} = [ varargout{1}, min(varargin{2},[],2) <= varargin{1} <= max(varargin{2},[],2)];
+            if isa(p,'double')
+                % Use the same column selection as ismember_internal.
+                % A column vector lists allowed values for each entry.
+                x = reshape(x,[],1);
+                if size(p,1)==length(x) && size(p,2)>1
+                    varargout{1} = [varargout{1}, min(p,[],2) <= x <= max(p,[],2)];
                 else
-                 varargout{1} = [ varargout{1}, min(min(varargin{2})) <= varargin{1}(:) <= max(max(varargin{2}))];
+                    varargout{1} = [varargout{1}, min(p(:)) <= x <= max(p(:))];
                 end
             end
         end

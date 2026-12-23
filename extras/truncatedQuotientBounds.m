@@ -3,10 +3,7 @@ function F = truncatedQuotientBounds(x,n,d,width)
 % same sign. Only intervals crossing zero may need a binary variable.
 % Retain infinite endpoints when the sign is already known. Artificial
 % bounds would exclude valid quotients on an unbounded half-line.
-B = getbase(x);
-terms = bsxfun(@times,full(B(2:end))',yalmip('getbounds',getvariables(x)));
-m = B(1)+sum(min(terms,[],2));
-M = B(1)+sum(max(terms,[],2));
+[M,m] = affineScalarBounds(x);
 lower = fix(m/d);
 upper = fix(M/d);
 if m>=0

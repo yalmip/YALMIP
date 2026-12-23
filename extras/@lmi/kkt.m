@@ -21,6 +21,19 @@ if iscell(parametricVariables)
     parametricVariables = newParameters;
 end
 
+% The relaxation used for export strips explicit domain declarations.
+% Preserve those on parameters and reject discrete inner decisions.
+parameterDeclarations = [];
+if ~isempty(F)
+    declared = find(is(F,'integer') | is(F,'binary'));
+    if ~isempty(declared)
+        parameterDeclarations = subsref(F,struct('type','()','subs',{{declared}}));
+        if ~all(ismember(depends(parameterDeclarations),getvariables(parametricVariables)))
+            error('YALMIP:kkt:DiscreteDecision','KKT system cannot be derived due to binary or integer decision variables');
+        end
+    end
+end
+
 % sort out tricky cases where the problem is nonlinear in the parameters
 % but linear/convex QP in the remaining
 nonlinear_parameters = [];
@@ -57,7 +70,7 @@ integer_variables = union(yalmip('intvariables'),yalmip('binvariables'));
 if ~isempty(integer_variables)
     decisionvariables = setdiff(model.used_variables, getvariables(parametricVariables));
     if ~isempty(intersect(integer_variables, decisionvariables))
-         error('KKT system cannot be derived due to binary or integer decision variables');
+         error('YALMIP:kkt:DiscreteDecision','KKT system cannot be derived due to binary or integer decision variables');
     end
 end
 
@@ -255,6 +268,9 @@ if ~isempty(nonlinear_parameters)
     if isa(details.b,'sdpvar')
         details.b =  replace(details.b,temporary_parameters,nonlinear_parameters);
     end   
+end
+if ~isempty(parameterDeclarations)
+    KKTConstraints = [KKTConstraints,parameterDeclarations];
 end
 
 function [Alicq,blicq] = createLICQCut(A);

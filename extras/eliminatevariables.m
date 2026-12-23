@@ -1,11 +1,26 @@
 function [model,keptvariablesIndex] = eliminatevariables(model,removedparameters,value,parameters)
     
-if isempty(removedparameters) 
-    keptvariablesIndex = 1:length(model.c);
+keptvariablesIndex = 1:length(model.c);
+if isempty(removedparameters) || model.infeasible
     return
 end
 
-keptvariablesIndex = 1:length(model.c);
+% Eliminating a column also removes its domain declaration. Check the
+% supplied values first, including declarations with no constraint rows.
+if ~isempty(model.integer_variables)
+    v = value(ismember(removedparameters,model.integer_variables));
+    if any(~isfinite(v) | v~=fix(v))
+        model.infeasible = 1;
+        return
+    end
+end
+if ~isempty(model.binary_variables)
+    v = value(ismember(removedparameters,model.binary_variables));
+    if any(v~=0 & v~=1)
+        model.infeasible = 1;
+        return
+    end
+end
 
 rmvmonoms = model.rmvmonoms;
 newmonomtable = model.newmonomtable;
@@ -67,7 +82,9 @@ value = monomvalue(removethese);
 monomgain = monomvalue(keepingthese);
 
 if ~isempty(model.F_struc)
-    model.F_struc(:,1) = model.F_struc(:,1)+model.F_struc(:,1+removethese)*value;
+    b = model.F_struc(:,1);
+    B = model.F_struc(:,1+removethese);
+    model.F_struc(:,1) = b+B*value;
     model.F_struc(:,1+removethese) = [];
     model.F_struc = model.F_struc*diag(sparse([1;monomgain]));
 else
@@ -75,33 +92,29 @@ else
     model.F_struc = [];
 end
 
-infeasible = 0;
-if any(model.K.f)
-    candidates = find(~any(model.F_struc(1:model.K.f,2:end),2));
-    %candidates = find(sum(abs(model.F_struc(1:model.K.f,2:end)),2) == 0);
+if model.K.f + model.K.l
+    candidates = find(~any(model.F_struc(1:model.K.f+model.K.l,2:end),2));
     if ~isempty(candidates)
-        % infeasibles = find(model.F_struc(candidates,1)~=0);
-        if find(model.F_struc(candidates,1)~=0,1)%;~isempty(infeasibles)
-            model.infeasible = 1;
-            return
-        else
-            model.F_struc(candidates,:) = [];
-            model.K.f = model.K.f - length(candidates);
+        eq = candidates<=model.K.f;
+        r = model.F_struc(candidates,1);
+        bad = (eq & r~=0) | r<0 | isnan(r);
+        if any(bad)
+            % Compare residuals with the roundoff of their own dot products.
+            rows = candidates(bad);
+            terms = B(rows,:);
+            scale = abs(b(rows))+abs(terms)*abs(value);
+            tol = (sum(spones(terms),2)+1).*eps.*scale;
+            if any(~isfinite(r(bad)) | ~isfinite(scale) | abs(r(bad))>tol)
+                model.infeasible = 1;
+                return
+            end
         end
+        model.F_struc(candidates,:) = [];
+        model.K.f = model.K.f-nnz(eq);
+        model.K.l = model.K.l-nnz(~eq);
     end
 end
 if any(model.K.l)
-    % Find infeasible constraints
-    candidates = find(~any(model.F_struc(model.K.f + (1:model.K.l),2:end),2));
-    if ~isempty(candidates)                
-        if any(model.F_struc(model.K.f + candidates,1)<-1e-14)
-            model.infeasible  = 1;
-            return
-        else
-            model.F_struc(model.K.f + candidates,:) = [];
-            model.K.l = model.K.l - length(candidates);
-        end
-    end
     % Find constraints f(x) <= inf and remove these
     candidates = find(isinf(model.F_struc(model.K.f + (1:model.K.l),1)) & (model.F_struc(model.K.f + (1:model.K.l),1))>0);
     if ~isempty(candidates)                       
@@ -110,15 +123,11 @@ if any(model.K.l)
     end
 end
 if any(model.K.q)
-    removeqs = [];
-    removeRows = [];
     top = startofSOCPCone(model.K);  
     F_struc = model.F_struc(top:top+sum(model.K.q)-1,:);   
     top = 1;
-    if all(any(F_struc(:,2:end),2))
-        % There is still something on every row in all SOCPs, we don't have
-        % to search for silly SOCPS ||0|| <= constant
-    else
+    if ~all(any(F_struc(:,2:end),2))
+        removeRows = cell(length(model.K.q),1);
         for i = 1:length(model.K.q)
             rows = top:top+model.K.q(i)-1;
             v = F_struc(rows,:);
@@ -127,14 +136,13 @@ if any(model.K.q)
                     model.infeasible = 1;
                     return
                 else
-                    removeqs = [removeqs;i];
-                    removeRows = [removeRows;model.K.f+model.K.l+rows];
+                    removeRows{i} = model.K.f+model.K.l+rows(:);
                 end
             end
             top = top + model.K.q(i);
         end
-        model.K.q(removeqs)=[];
-        model.F_struc(removeRows,:)=[];
+        model.K.q(~cellfun('isempty',removeRows)) = [];
+        model.F_struc(vertcat(removeRows{:}),:) = [];
         if isempty(model.K.q)
             model.K.q = 0;
         end
@@ -143,31 +151,37 @@ end
 if any(model.K.s)  
     % Nonlinear semidefinite program with parameter
     top = startofSDPCone(model.K);
-    removeqs = [];
-    removeRows = [];
+    removeRows = cell(length(model.K.s),1);
     for i = 1:length(model.K.s)
         n = model.K.s(i);
         rows = top:top+n^2-1;
         v = model.F_struc(rows,:);
-        if nnz(v)==0
-            removeqs = [removeqs;i];
-            removeRows = [removeRows;rows];
-        elseif nnz(v(:,2:end))==0
+        if nnz(v(:,2:end))==0
             Q = reshape(v(:,1),n,n);
-            used = find(any(Q));Qred=Q(:,used);Qred = Qred(used,:);
-            [~,p] = chol(Qred);
-            if p
-                model.infeasible = 1;
-                return
-            else
-                removeqs = [removeqs;i];
-                removeRows = [removeRows;rows];
+            used = find(any(Q));
+            if ~isempty(used)
+                Q = Q(used,used);
+                [~,p] = chol(Q);
+                if p
+                    % Singular PSD blocks are feasible. Retry with a
+                    % relative perturbation in each diagonal entry.
+                    d = diag(Q);
+                    nred = length(d);
+                    if all(d>0)
+                        [~,p] = chol(Q+spdiags((8*nred*eps)*d,0,nred,nred));
+                    end
+                    if p
+                        model.infeasible = 1;
+                        return
+                    end
+                end
             end
+            removeRows{i} = rows(:);
         end
         top = top + n^2;
     end
-    model.K.s(removeqs)=[];
-    model.F_struc(removeRows,:)=[];
+    model.K.s(~cellfun('isempty',removeRows)) = [];
+    model.F_struc(vertcat(removeRows{:}),:) = [];
     if isempty(model.K.s)
         model.K.s = 0;
     end

@@ -1,4 +1,8 @@
 function varargout = SIGN(varargin)
+%SIGN (overloaded)
+% Give expressions that can change sign finite bounds. Integer arguments
+% have an exact zero branch. For continuous arguments, the closed branches
+% meet at zero, where a strict sign test cannot be enforced by an MILP.
 
 switch class(varargin{1})
 
@@ -7,34 +11,50 @@ switch class(varargin{1})
 
     case 'char' 
         switch varargin{1}
-            case {'graph','exact'}
+            case {'graph','exact','integer'}
 
                 t = varargin{2};
                 X = varargin{3};
                 
-                d1 = binvar(1);
-                d2 = binvar(1);
-                d3 = binvar(1);
-                [M,m] = derivebounds(X);
-                if isequal(getbase(X),[0 1]) && ismember(getvariables(X),yalmip('tempintvariables'))
-                    % Numerically unstable case with integer X
-                    % d1: Negative <= -1
-                    % d2: 0
-                    % d3: Postive >= 1
-                    F = [X >= m*d1, X <= M*d3, X <= (1-d1)*(M+1)-1,X >=(1-d3)*(m-1)+1, m*(1-d2) <= X <= M*(1-d2), t == -d1 + d3,d1+d2+d3==1];                    
+                [M,m] = affineScalarBounds(X);
+                if m>0
+                    F = (t==1);
+                elseif M<0
+                    F = (t==-1);
+                elseif m==0 && M==0
+                    F = (t==0);
                 else
-                    % Numerically unstable case with continuous X
-                    F = [X >= m*d1, X <= M*d3, X <= (1-d1)*M,X >=(1-d3)*m, m*(1-d2) <= X <= M*(1-d2), t == -d1 + d3,d1+d2+d3==1];
-                end
-                if M >= 0
-                    F = [F, d1==0];
-                end
-                if m <= 0
-                    F = [F, d3==0];
+                    if ~isfinite(m) || ~isfinite(M)
+                        warning('YALMIP:sign:UnboundedArgument', ...
+                            'Supply explicit bounds on the SIGN argument to avoid artificial limits.')
+                        % Estimates can limit the size of a branch, but
+                        % cannot establish its sign for a shifted argument.
+                        [upper,lower] = derivebounds(X);
+                        limit = max(abs([upper lower]));
+                        if ~isfinite(m)
+                            m = -limit;
+                        end
+                        if ~isfinite(M)
+                            M = limit;
+                        end
+                    end
+                    % Select [m,-gap], {0} or [gap,M]. Both selectors
+                    % are zero precisely on the zero branch.
+                    gap = double(isIntegerAffineArgument(X,true));
+                    negative = 0;
+                    positive = 0;
+                    if m<0
+                        negative = binvar(1);
+                    end
+                    if M>0
+                        positive = binvar(1);
+                    end
+                    F = [negative+positive<=1, t==positive-negative, ...
+                        m*negative+gap*positive <= X <= M*positive-gap*negative];
                 end
 
                 varargout{1} = F;
-                varargout{2} = struct('convexity','none','monotonicity','none','definiteness','none');
+                varargout{2} = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');
                 varargout{3} = X;
 
             otherwise

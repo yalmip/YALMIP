@@ -1,8 +1,6 @@
 function diagnostic = solvesdp_multiple(varargin);
 
-yalmiptime = clock;
 h = varargin{2};
-varargin{2} = sum(recover(depends(h)));
 
 if ~is(h,'linear')
     disp(['You have sent an objective of size ' sizestring(size(h))]);
@@ -15,42 +13,71 @@ if is(h,'complex')
     error('Parts of your matrix objective is complex-valued (which makes no sense since complex numbers have no natural ordering');
 end
 
-if nargin<3
-    ops = sdpsettings('saveyalmipmodel',1);
-    varargin{3} = ops;
-else
-    ops = varargin{3};
-    varargin{3}.saveyalmipmodel = 1;
+% Compile once with all objective variables present, even when their
+% coefficients cancel across objectives.
+varargin{2} = sum(recover(depends(h)));
+if nargin<3 || isempty(varargin{3})
+    varargin{3} = sdpsettings;
 end
+ops = varargin{3};
+varargin{3}.saveyalmipmodel = 1;
 varargin{3}.pureexport = 1;
 yalmiptime = clock;
 model = solvesdp(varargin{:});
-diagnostic.yalmiptime = etime(clock,yalmiptime);
-yalmiptime = clock;
-
-h_variables = getvariables(h);
+count = numel(h);
+if ~isfield(model,'recoverdata')
+    % Compilation can detect infeasibility or an unavailable solver.
+    diagnostic = model;
+    diagnostic.problem = repmat(model.problem,1,count);
+    if isfield(model,'solvertime')
+        diagnostic.solvertime = repmat(model.solvertime,1,count);
+    end
+    return
+end
+F = model.recoverdata.F;
+model.recoverdata = rmfield(model.recoverdata,'F');
+reduced = ~isempty(model.Fremoved);
+if reduced
+    F = model.Fremoved + F;
+end
+% One sparse column per objective in MATLAB linear indexing order.
+% Resolve each variable's position once, outside the solver loop.
+[~,position] = ismember(getvariables(h),model.used_variables);
+position = position(:);
 h_base = getbase(h);
-for i = 1:length(h)
-    model.f = h_base(i,1);
-    model.c = mapObjective(h_variables,model.used_variables,h_base(i,2:end));
+[whichObjective,variable,coefficient] = find(h_base(:,2:end));
+if any(position(variable)==0)
+    error('YALMIP:MultipleObjectives:MissingVariable','Cannot map the objective variables to the compiled model.');
+end
+costs = sparse(position(variable),whichObjective,coefficient,numel(model.used_variables),count);
+diagnostic.problem = zeros(1,count);
+diagnostic.solvertime = zeros(1,count);
+diagnostic.dimacs = nan(6,count);
+solution_internal.variables = model.recoverdata.used_variables(:);
+for i = 1:count
+    model.f = full(h_base(i,1));
+    if reduced
+        model.oldc = costs(:,i);
+        model.f = model.f + model.oldc'*model.recoverdata.x_equ;
+        model.c = model.recoverdata.H'*model.oldc;
+    else
+        model.c = costs(:,i);
+    end
     
     % *************************************************************************
     % TRY TO SOLVE PROBLEM
     % *************************************************************************
-    if ops.debug
-        eval(['output = ' model.solver.call '(model);']);
+    if reduced && isempty(model.c)
+        % Feasibility was checked when the equations fixed every variable.
+        multipliers = zeros(size(model.F_struc,1)-nnz(model.K.p),1);
+        output = createOutputStructure(zeros(0,1),multipliers,[],0,'YALMIP',[],[],0);
+    elseif ops.debug
+        output = feval(model.solver.call,model);
     else
         try
-            eval(['output = ' model.solver.call '(model);']);
-        catch
-            output.Primal = zeros(length(model.c),1)+NaN;
-            output.Dual  = [];
-            output.Slack = [];
-            output.solvertime   = nan;
-            output.solverinput  = [];
-            output.solveroutput = [];
-            output.problem = 9;
-            output.infostr = yalmiperror(output.problem,lasterr);
+            output = feval(model.solver.call,model);
+        catch err
+            output = createOutputStructure(nan(length(model.c),1),[],[],9,err.message,[],[],nan);
         end
     end
     
@@ -63,7 +90,7 @@ for i = 1:length(h)
             y = output.Primal;
             % FIX this nonlinear crap (return variable type in
             % compilemodel)
-            if options.relax == 0 & any(full(sum(model.monomtable,2)~=0))
+            if ops.relax == 0 & any(full(sum(model.monomtable,2)~=0))
                 if ~isempty(find(sum(model.monomtable | model.monomtable,2)>1))
                     z=real(exp(model.monomtable*log(y+eps)));
                     y = z;
@@ -76,43 +103,34 @@ for i = 1:length(h)
                 s = [];
             end
             
-            dimacs = computedimacs(b,c,A,x,y,s,model.K);
+            diagnostic.dimacs(:,i) = computedimacs(b,c,A,x,y,s,model.K);
         catch
-            dimacs = [nan nan nan nan nan nan];
+            diagnostic.dimacs(:,i) = NaN;
         end
-    else
-        dimacs = [nan nan nan nan nan nan];
     end
     
     % ********************************
     % ORIGINAL COORDINATES
     % ********************************    
     if isempty(output.Primal)
-       output.Primal = zeros(size(model.recoverdata.H,2),1);
+        output.Primal = nan(length(model.c),1);
     end
-    output.Primal(:,i) = model.recoverdata.x_equ+model.recoverdata.H*output.Primal;
+    primal = model.recoverdata.x_equ + model.recoverdata.H*output.Primal;
     
     % ********************************
     % OUTPUT
     % ********************************
-    diagnostic.yalmiptime = diagnostic.yalmiptime + etime(clock,yalmiptime)-output.solvertime;
-    diagnostic.solvertime(:,i) = output.solvertime;    
+    diagnostic.solvertime(i) = output.solvertime;
     try
         diagnostic.info = output.infostr;
     catch
         diagnostic.info = yalmiperror(output.problem,model.solver.tag);
     end
-    diagnostic.problem(:,i) = output.problem;
-    diagnostic.dimacs(:,i) = dimacs;
-    
-    % Some more info is saved internally
-    solution_internal = diagnostic;
-    solution_internal.variables = model.recoverdata.used_variables(:);
-    solution_internal.optvar = output.Primal(:,i);
+    diagnostic.problem(i) = output.problem;
+    solution_internal.optvar = primal;
     
     if ~isempty(model.parametric_variables)
         diagnostic.mpsol = output.solveroutput;
-        options.savesolveroutput = actually_save_output;
     end;
     
     if model.options.savesolveroutput
@@ -121,12 +139,12 @@ for i = 1:length(h)
     if model.options.savesolverinput
         diagnostic.solverinput = output.solverinput;
     end
-    if model.options.saveyalmipmodel
+    if i==count && model.options.saveyalmipmodel
         diagnostic.yalmipmodel = model;
     end
     
-    if ops.warning && warningon && isempty(strfind(output.infostr,'No problems detected'))
-        disp(['Warning: ' output.infostr]);
+    if ops.warning && warningon && output.problem~=0
+        disp(['Warning: ' diagnostic.info]);
     end
     
     if ismember(output.problem,ops.beeponproblem)
@@ -137,41 +155,29 @@ for i = 1:length(h)
     end
     
     % And we are done! Save the result
-    if ~isempty(output.Primal)
-        yalmip('setsolution',solution_internal,i);
-    end
-    if model.options.saveduals & model.solver.dual
-        if isempty(model.Fremoved) | (nnz(model.Q)>0)
-            try
-                setduals(F,output.Dual,model.K);
-            catch
+    yalmip('setsolution',solution_internal,i);
+    if model.options.saveduals && model.solver.dual
+        try
+            if output.problem~=0
+                yalmip('setdual',[],{},i);
+            elseif reduced
+                duals = recoverEqualityDuals(model.oldF_struc,model.oldK, ...
+                    model.oldc,model.oldQ,primal,output.Dual);
+                setduals(F,duals,model.oldK,i);
+            else
+                setduals(F,output.Dual,model.K,i);
             end
-        else
-            try
-                % Duals related to equality constraints/free variables
-                % have to be recovered b-A*x-Ht == 0
-                b = -model.oldc;
-                A = -model.oldF_struc(1+model.oldK.f:end,2:end)';
-                H = -model.oldF_struc(1:model.oldK.f,2:end)';
-                x = output.Dual;
-                b_equ = b-A*x;
-                newdual =  H\b_equ;
-                setduals(model.Fremoved + F,[newdual;output.Dual],model.oldK);
-            catch
-                % this is a new feature...
-                disp('Dual recovery failed. Please report this issue.');
+        catch err
+            yalmip('setdual',[],{},i);
+            if ops.debug
+                rethrow(err);
             end
+            warning('YALMIP:MultipleObjectives:DualRecovery','Dual recovery failed for objective %d. %s',i,err.message);
         end
-    end       
+    end
 end
-
-
-function newbase = mapObjective(local_vars,global_vars,base)
-newbase = spalloc(length(global_vars),1,nnz(base));
-for i = 1:length(local_vars)
-    j = find(local_vars(i)==global_vars);
-    newbase(j) = base(i);
-end
+yalmip('selectsolution',1);
+diagnostic.yalmiptime = etime(clock,yalmiptime)-sum(diagnostic.solvertime);
 
 function yesno = warningon
 
