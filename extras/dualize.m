@@ -227,28 +227,17 @@ if ~isempty(elementwise_index)
             w2 =  lpconstraint(candidates);
         end
 
-        % Find unique rows
+        % Among identical coefficient rows keep the tightest bound.
         base = getbase(w2);
-        [i,uniquerows,k] = unique(base(:,2:end)*randn(size(base,2)-1,1));
-        aUniqueRow=k(:)';
-        keep = [];
-        rhsLP = base(:,1);
-        rr = histc(k,[1:max(k)]);
-        if all(rr==1)
-            lpconstraint = [w1 w2];
-        else
-            for i=1:length(k)
-                sameRow=find(k==k(i));
-                if length(sameRow)==1
-                    keep = [keep sameRow];
-                else
-                    rhs=base(sameRow,1);
-                    [val,pos]=min(rhsLP(sameRow));
-                    keep = [keep sameRow(pos)];
-                end
-            end
-            lpconstraint = [w1 w2(unique(keep))];
+        if isa(base,'double')
+            [~,order] = sort(base(:,1));
+            keys = base(:,2:end)*randn(size(base,2)-1,1);
+            remove = order(findDuplicateRows(base(order,:),keys(order),2,0));
+            keep = true(1,size(base,1));
+            keep(remove) = false;
+            w2 = w2(keep);
         end
+        lpconstraint = [w1 w2];
 
     end
 
@@ -588,15 +577,12 @@ for i = 1:length(F_AXb)
 end
 vecF1 = vecF1';
 
-%Remove trivially redundant constraints
-h = 1+rand(size(vecF1,2),1);
-h = vecF1*h;
-% INTVAL possibility
-%[dummy,uniquerows] =  uniquesafe(h);
-[dummy,uniquerows] =  uniquesafe(mid(h));
-if length(uniquerows) < length(h)
-    % Sort to ensure run-to-run consistency
-    vecF1 = vecF1((sort(uniquerows)),:);
+% Retain distinct equations even when their projections round to the
+% same number. Interval midpoints alone cannot establish equality.
+if size(vecF1,1)>1 && isa(vecF1,'double')
+    keys = vecF1*(1+rand(size(vecF1,2),1));
+    remove = findDuplicateRows(vecF1,keys,1,0);
+    vecF1(remove,:) = [];
 end
 
 if isempty(obj)

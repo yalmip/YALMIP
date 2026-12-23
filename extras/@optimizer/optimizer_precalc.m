@@ -6,7 +6,8 @@ sys.model.precalc.newmonomtable(:,sys.model.parameterIndex) = 0;
 sys.model.precalc.Qmap = [];
 % R2012b...
 try    
-    [ii,jj,kk] = unique(sys.model.precalc.newmonomtable*gen_rand_hash(0,size(sys.model.precalc.newmonomtable,2),1),'stable');
+    powers = sys.model.precalc.newmonomtable;
+    [jj,kk] = groupRowsByKey(powers,powers*gen_rand_hash(0,size(powers,2),1));
     sys.model.precalc.S = sparse(kk,1:length(kk),1);
     sys.model.precalc.skipped = setdiff(1:length(kk),jj);    
     sys.model.precalc.blkOneS = blkdiag(1,sys.model.precalc.S');     

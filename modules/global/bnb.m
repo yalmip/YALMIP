@@ -96,6 +96,7 @@ p.isintegral = p.isbinary | p.isinteger;
 p = compile_nonlinear_table(p);
 
 % Extract bounds from model
+p = update_semicont_bounds(p);
 p = presolve_bounds_from_modelbounds(p,1);
 p = bounds_from_cones_to_lp(p);
 
@@ -153,7 +154,6 @@ p = presolve_remove_equalitydominateinequality(p);
 p = presolve_impliedintegers_from_equalities(p);
 p = presolve_strengthen_coefficients(p);
 p = presolve_dualreductions(p);
-p = update_semicont_bounds(p);
 p = smashFixed(p);
 p = presolve_empty_rows(p);
 p = detectRedundantInfeasibleSDPRows(p);
@@ -170,6 +170,21 @@ p = propagate_bounds_from_monomials(p);
 p = propagate_bounds_from_equalities(p);
 p = propagate_bounds_from_monomials(p);
 p = propagate_bounds_from_equalities(p);
+
+% Tightening can rule out one or both parts of a semicontinuous domain.
+if ~isempty(p.semicont_variables)
+    j = p.semicont_variables;
+    zero = p.lb(j)<=0 & p.ub(j)>=0;
+    L = max(p.lb(j),p.semibounds.lb);
+    U = min(p.ub(j),p.semibounds.ub);
+    p.lb(j(~zero)) = L(~zero);
+    p.ub(j(~zero)) = U(~zero);
+    p.lb(j(zero & L>U)) = 0;
+    p.ub(j(zero & L>U)) = 0;
+    if any(~zero & L>U)
+        p.feasible = 0;
+    end
+end
 
 % Some tricks and strategies are performed for certain objectives
 p = detect_special_objectives(p);

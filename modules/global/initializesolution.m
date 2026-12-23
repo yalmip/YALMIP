@@ -110,6 +110,10 @@ function ok = discreteFeasible(p,z)
 binary = z(p.binary_variables);
 integer = z(p.integer_variables);
 ok = all(binary==0 | binary==1) && all(isfinite(integer) & integer==round(integer));
+if ok && isfield(p,'semibounds') && isstruct(p.semibounds) && ~isempty(p.semicont_variables)
+    x = z(p.semicont_variables);
+    ok = all(x==0 | (x>=p.semibounds.lb & x<=p.semibounds.ub));
+end
 
 function z = propagateAuxilliary(p,z)
 

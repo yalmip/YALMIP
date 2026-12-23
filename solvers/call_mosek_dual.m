@@ -8,8 +8,12 @@ param = model.options.mosek;
 % Extract alpha in power cone and remove from basis
 if any(model.K.p)
     top = model.K.f + model.K.l + sum(model.K.q) + 3*model.K.e;
-    alpha = model.F_struc(top + cumsum(model.K.p),1);
-    model.F_struc(top + cumsum(model.K.p),:) = [];
+    rows = top + cumsum(model.K.p);
+    alpha = full(model.F_struc(rows,1));
+    if nnz(model.F_struc(rows,2:end)) || ~isreal(alpha) || any(~isfinite(alpha) | alpha<=0 | alpha>=1)
+        error('YALMIP:pcone:InvalidExponent','MOSEK requires constant power cone exponents strictly between 0 and 1.')
+    end
+    model.F_struc(rows,:) = [];
     model.K.p = model.K.p - 1;
 end
 
@@ -75,7 +79,7 @@ if any(model.K.e)
 end
 
 if any(model.K.p)    
-    prob.cones.conepar = [prob.cones.conepar full(alpha(:))'];
+    prob.cones.conepar = [prob.cones.conepar alpha(:)'];
     for i = 1:length(model.K.p)
         prob.cones.type = [prob.cones.type(:)' 5];
         prob.cones.subptr = [prob.cones.subptr(:)' length(prob.cones.sub)+1];

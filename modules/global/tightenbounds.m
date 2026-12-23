@@ -1,9 +1,5 @@
 function [lb,ub,redundant,psstruct,infeasible] = tightenbounds(A,b,lb,ub,integer_variables,binary_variables,changed_bounds)
-%TIGHTENBOUNDS Internal function to perform bound tightening
-
-% Simple bound pre-processing (paper by Savelsbergh)
-% No code optimization at all
-
+%TIGHTENBOUNDS Propagate A*x<=b and identify redundant rows.
 if nargin < 5
     integer_variables = [];
 end
@@ -11,98 +7,94 @@ if nargin < 6
     binary_variables = [];
 end
 if nargin < 7
-    changed_bounds = [];
+    changed_bounds = true(size(lb));
 end
 
-ubnew = ub;
-lbnew = lb;
-goon = 1;
+% Sparse multiplication skips zero coefficients at infinite endpoints.
+if ~issparse(A) && (any(isinf(lb)) || any(isinf(ub)))
+    A = sparse(A);
+end
+positive = (A>0).*A;
+negative = (A<0).*A;
+psstruct.AL0A = positive;
+psstruct.AG0A = negative;
+infeasible = any(lb>ub);
+redundant = [];
+if infeasible || isempty(b)
+    return
+end
 
-AL0A  = (A>0).*A;
-AG0A  = (A<0).*A;
+% Bound roundoff over the initial box, including terms that could
+% acquire very large finite bounds on a later pass.
+% For rows where this could erase significant digits, sum the other
+% terms directly, excluding the variable being tightened.
+scale = abs(b)+abs(A)*max(abs(lb),abs(ub));
+roundoff = (full(sum(spones(A),2))+4).*eps.*scale;
+[row,col,a] = find(A);
+row = row(:);
+col = col(:);
+a = a(:);
+sensitive = false(size(b));
+sensitive(row(roundoff(row)>sqrt(eps)*abs(a))) = true;
+if any(sensitive)
+    At = A';
+    keep = ~sensitive(row);
+    row = row(keep);
+    col = col(keep);
+    a = a(keep);
+end
 
-At = A';
-use_indicies=ones(length(b),1);
 used = full(any(A(:,find(changed_bounds)),2));
-isbinary  = ismembcYALMIP(1:length(lb),binary_variables);
-isinteger = ismembcYALMIP(1:length(lb),integer_variables);
-
-goon = all(lb<=ub);
-infeasible = ~goon;
-Cpp = cell(1,size(At,2));
-Cmm = cell(1,size(At,2));
-r1 = cell(1,size(At,2));
-for i = 1:size(At,2)
-    [ii,jj,kk] = find(At(:,i));
-    Cpp{i} = ii(kk>0);
-    Cmm{i} = ii(kk<0);
-end
-
-iter1 = 1;
-if ~infeasible & (iter1 < 10)
-    iter2 = 1;
-    while goon & iter2 < 10
-
-        bi_up = AL0A*ub+AG0A*lb;
-        bi_dn = AL0A*lb+AG0A*ub;
-% 
-         if ~isempty(find(bi_dn>b))
-             infeasible = 1;
-             break;
-         end
-%         
-        bminusbdn=b-bi_dn;
-        for i = find(use_indicies & used)'
-
-
-            Cp = Cpp{i};
-            if ~isempty(Cp)
-                r = At(Cp,i);              
-                new1=lbnew(Cp)+bminusbdn(i)./r;
-                ubnew(Cp) = min(ubnew(Cp),new1+1e-12);
-            end
-            
-            Cm = Cmm{i};
-            if ~isempty(Cm)
-                r = At(Cm,i);
-                new2=ubnew(Cm)+bminusbdn(i)./r;
-                lbnew(Cm) = max(lbnew(Cm),new2-1e-12);
-            end
-
-            if any(lbnew>ubnew)
-                infeasible = 1;
-                break
-            end
-        end
-
-        if ~infeasible
-
-            lbnew(integer_variables) = round(lbnew(integer_variables)+0.49999);
-            ubnew(integer_variables) = round(ubnew(integer_variables)-0.49999);
-
-            lbnew(binary_variables) = round(lbnew(binary_variables)+0.49999);
-            ubnew(binary_variables) = round(ubnew(binary_variables)-0.49999);
-
-            goon = (~all((lb==lbnew) & (ub==ubnew))) & all(lbnew<=ubnew);
-
-            used = (lb~=lbnew) | (ub~=ubnew);
-            used = full(any(A(:,find(used)),2));
-
-            lb = lbnew;
-            ub = ubnew;
-
-            use_indicies = use_indicies & bi_up>b;
-        else
-            goon = 0;
-        end
-        iter2 = iter2 + 1;
+integral = [integer_variables(:);binary_variables(:)];
+bmax = b+roundoff;
+bmin = b-roundoff;
+for iteration = 1:9
+    bi_up = positive*ub+negative*lb;
+    bi_dn = positive*lb+negative*ub;
+    if any(bi_dn>bmax)
+        infeasible = true;
+        return
     end
-    iter1 = iter1 + 1;
-    redundant = find(bi_up<=b);
-else
-    redundant=[];
+
+    % All candidates must use the same bounds as the row activities.
+    % Group by variable so several rows can tighten it in one pass.
+    slack = bmax-bi_dn;
+    active = used(row) & isfinite(slack(row));
+    ubnew = ub;
+    lbnew = lb;
+    k = active & a>0;
+    if any(k)
+        new = lb(col(k))+slack(row(k))./a(k);
+        ubnew = min(ub,accumarray(col(k),full(new),size(ub),@min,inf)+1e-12);
+    end
+    k = active & a<0;
+    if any(k)
+        new = ub(col(k))+slack(row(k))./a(k);
+        lbnew = max(lb,accumarray(col(k),full(new),size(lb),@max,-inf)-1e-12);
+    end
+    for i = find(sensitive & used)'
+        [idx,~,c] = find(At(:,i));
+        [~,hi] = rowActivityBounds(c,b(i),lb(idx),ub(idx));
+        j = idx(c>0);
+        ubnew(j) = min(ubnew(j),hi(c>0)./c(c>0));
+        j = idx(c<0);
+        lbnew(j) = max(lbnew(j),hi(c<0)./c(c<0));
+    end
+
+    lbnew(integral) = ceil(lbnew(integral)-1e-5);
+    ubnew(integral) = floor(ubnew(integral)+1e-5);
+    changed = lbnew~=lb | ubnew~=ub;
+    lb = lbnew;
+    ub = ubnew;
+    if any(lb>ub)
+        infeasible = true;
+        return
+    end
+    if ~any(changed)
+        break
+    end
+    used = full(any(A(:,changed),2)) & bi_up>bmin;
 end
-psstruct.AL0A = AL0A;
-psstruct.AG0A = AG0A;
+redundant = find(bi_up<=bmin);
 
 

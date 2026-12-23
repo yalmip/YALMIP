@@ -175,7 +175,10 @@ testCase.assertTrue(abs(min(p2))<= 1e-4)
 function test8(testCase)
 
 sdpvar t
-A = randn(3,3);A = -A*A';
+% Use a fixed negative definite matrix with active translated bounds.
+% P-A*A' is PSD and its (1,2) entry is at least 12-(-8) = 20.
+% Its minimum trace is 40, attained by 20*[1;1;0]*[1 1 0].
+A = [-3 1 -1;1 -4 1;-1 1 -5];
 P = sdpvar(3,3);
 %t = sdpvar(1,1);
 y = sdpvar(1,1);
@@ -193,6 +196,8 @@ p2   = check(F);
 
 testCase.assertTrue(sol1.problem == 0);
 testCase.assertTrue(sol2.problem == 0);
+testCase.verifyEqual(obj1,103,'AbsTol',1e-4);
+testCase.verifyEqual(obj2,103,'AbsTol',1e-4);
 testCase.assertTrue(abs(obj1 - obj2) <= 1e-4);
 testCase.assertTrue(abs(min(p1))<= 1e-4)
 testCase.assertTrue(abs(min(p2))<= 1e-4)

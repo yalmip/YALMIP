@@ -91,69 +91,42 @@ b = model.F_struc(model.K.f+1:model.K.f+model.K.l,1);
 c = model.c;
 Q = model.Q;
 
-% Are there equalities hidden in the in equalities
-moved = zeros(length(b),1);
-hash = randn(size(A,2),1);
-Ahash = A*hash;
-
-removed = zeros(length(b),1);
-for i = 1:length(b)
-    if ~removed(i)
-        same = setdiff(find(Ahash == Ahash(i)),i);
-        k = find(b(i) == b(same));
-        if ~isempty(k)
-            removed(same(k)) = 1;
-        end
-        k = find(b(i) < b(same));
-        if ~isempty(k)
-            removed(same(k)) = 1;
-        end
-    end
-end
-if any(removed)
-    if ops.verbose
-        disp(['Removed ' num2str(nnz(removed)) ' duplicated or redundant inequalities']);
-    end
-    A(find(removed),:) = [];
-    b(find(removed)) = [];
-    Ahash = A*hash;
-end
-
-for i = 1:length(b)
-    if ~moved(i)
-        same = setdiff(find(Ahash == -Ahash(i)),i);
-        k = find(b(i) == -b(same));
-        if ~isempty(k)
-            E = [E;A(i,:)];
-            f = [f;b(i)];
-            moved(i) = 1;
-            moved(same(k)) = 1;
-        end
-    end
-end
-
-if any(moved)
-    if ops.verbose
-        disp(['Transfered ' num2str(nnz(moved)) ' inequalities to equalities']);
-    end
-    A(find(moved),:) = [];
-    b(find(moved)) = [];
-    Ahash = A*hash;
-end
-
-
 if ~isempty(b)
-    infBounds = find(b>0 & isinf(b));
-    if ~isempty(infBounds)
-        b(infBounds) = [];
-        A(infBounds,:) = [];
-    end
+    unbounded = b==inf;
+    A(unbounded,:) = [];
+    b(unbounded) = [];
 end
+if length(b)>1
+    % Sort by RHS so the first copy of each coefficient row is tightest.
+    keys = A*randn(size(A,2),1);
+    [~,order] = sort(b);
+    removed = order(findDuplicateRows(A(order,:),keys(order),1,0));
+    if ~isempty(removed)
+        if ops.verbose
+            disp(['Removed ' num2str(numel(removed)) ' duplicated or redundant inequalities']);
+        end
+        A(removed,:) = [];
+        b(removed) = [];
+        keys(removed) = [];
+    end
 
-[dummy,rr] = unique([A b],'rows');
-if length(rr)~=size(A,1)
-    A = A(rr,:);
-    b = b(rr);
+    % An upper and a lower bound form an equality only if every
+    % coefficient and the right-hand side are exact opposites.
+    [rows,first] = findDuplicateRows(A,keys,1,length(b));
+    if ~isempty(rows)
+        pair = first<0 & b(rows)==-b(abs(first));
+        from = -first(pair);
+        moved = [from;rows(pair)];
+        if ~isempty(moved)
+            if ops.verbose
+                disp(['Transferred ' num2str(numel(moved)) ' inequalities to equalities']);
+            end
+            E = [E;A(from,:)];
+            f = [f;b(from)];
+            A(moved,:) = [];
+            b(moved) = [];
+        end
+    end
 end
 
 if ~isempty(parameters)

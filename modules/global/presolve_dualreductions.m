@@ -5,6 +5,8 @@ function p = presolve_dualreductions(p)
 if p.feasible && nnz(p.Q)==0 && isempty(p.evalMap)
     n = 0;
     enters_linearly = (sum(p.monomtable | p.monomtable,1) == 1) & (sum(p.monomtable,1) == 1);
+    % A tightened endpoint of the relaxation may lie in the gap.
+    enters_linearly(p.semicont_variables) = false;
     for i = 1:length(p.c)
         if enters_linearly(i)
             [row,~,val] = find(p.F_struc(:,1+i));

@@ -38,7 +38,13 @@ if any(is(F,'integer')) || any(is(F,'binary')) || ...
 end
 
 if nargin < 3
-    options = sdpsettings('solver','sedumi','remove',1);
+    % The image is assembled from the compiler output. SeDuMi does
+    % not accept exponential or power cones.
+    if ~isempty(F) && any(cellfun(@(c) any(c.type==[20 21 22 58]),F.clauses))
+        options = sdpsettings('solver','none','remove',1);
+    else
+        options = sdpsettings('solver','sedumi','remove',1);
+    end
 else
     options = sdpsettings(options,'remove',1);
 end
@@ -77,32 +83,51 @@ end
 
 y = sdpvar(length(model.c),1);
 
-vecF = model.F_struc*[1;y];
 K = model.K;
+if any(K.c)
+    error('YALMIP:imgmodel:Complementarity','Cannot construct an image model for complementarity constraints.')
+end
+% Follow the exact block order in lmi2sedumistruct. Power cone sizes
+% include the final exponent row, and each exponential cone has 3 rows.
+vars = getvariables(y);
 Fimage = lmi([]);
 start = 1;
-if any(model.K.l)
-    Fimage = Fimage + lmi(vecF(start:start+K.l-1) >= 0);
+if K.l
+    Fimage = Fimage + imageBlock(model.F_struc(1:K.l,:),vars,K.l,1,2);
     start = start + K.l;
 end
-
-if any(model.K.q)
-    for i = 1:length(model.K.q)
-        z = vecF(start:start+K.q(i)-1);
-        Fimage = Fimage + lmi(cone(z(2:end),z(1)));
-        start = start + K.q(i);
-    end
+for n = K.q(K.q>0)
+    Fimage = Fimage + imageBlock(model.F_struc(start:start+n-1,:),vars,n,1,4);
+    start = start+n;
 end
-
-if any(model.K.s)
-    for i = 1:length(model.K.s)
-        z = vecF(start:start+K.s(i)^2-1);
-        Fimage = Fimage + lmi(reshape(z,K.s(i),K.s(i)));
-        start = start + K.s(i)^2;
-    end
+for n = K.r(K.r>0)
+    Fimage = Fimage + imageBlock(model.F_struc(start:start+n-1,:),vars,n,1,5);
+    start = start+n;
+end
+if K.e
+    Fimage = Fimage + imageBlock(model.F_struc(start:start+3*K.e-1,:),vars,3,K.e,21+(K.e>1));
+    start = start+3*K.e;
+end
+for n = K.p(K.p>0)
+    Fimage = Fimage + imageBlock(model.F_struc(start:start+n-1,:),vars,n,1,20);
+    start = start+n;
+end
+for n = K.s(K.s>0)
+    Fimage = Fimage + imageBlock(model.F_struc(start:start+n^2-1,:),vars,n,n,1);
+    start = start+n^2;
 end
 
 objimage = model.c'*y+y'*model.Q*y+model.f;
 
 x = recover(recoverdata.used_variables);
 y = recoverdata.H*y+recoverdata.x_equ;
+
+function F = imageBlock(B,vars,n,m,type)
+% An equation can fix an entire block, even to an infeasible value.
+% Preserve its cone type when there are no remaining nonzero coefficients.
+used = find(any(B(:,2:end),1));
+if isempty(used)
+    used = 1;
+end
+z = sdpvar(n,m,[],vars(used),B(:,[1 1+used]),type);
+F = lmi(z,[],[],[]);

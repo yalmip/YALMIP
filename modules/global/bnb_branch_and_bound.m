@@ -507,7 +507,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
         if isempty(p.semicont_variables)
             non_semivar_semivar=[];
         else
-            non_semivar_semivar = find(~(abs(x(p.semicont_variables))<p.options.bnb.inttol | (x(p.semicont_variables)>p.semibounds.lb & x(p.semicont_variables)<=p.semibounds.ub)));
+            v = x(p.semicont_variables);
+            non_semivar_semivar = find(v~=0 & (v<p.semibounds.lb | v>p.semibounds.ub));
         end
     else
         % If we have numerical problems, we cannot trust current solution
@@ -563,6 +564,12 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                         [upper1,x_min1] = bnbGramUpper(upperSolversList{k},heuristics.gramModel,p,output.Primal,upper,lower,budget);
                     else
                         [upper1,x_min1,globalcuts] = feval(upperSolversList{k},p,upper,x,poriginal,output,lower,globalcuts);
+                    end
+                    if ~isinf(upper1) && ~isempty(poriginal.semicont_variables)
+                        v = x_min1(poriginal.semicont_variables);
+                        if any(v~=0 & (v<poriginal.semibounds.lb | v>poriginal.semibounds.ub))
+                            continue
+                        end
                     end
                     if ~isinf(upper1)
                         if strcmp(p.fixdir,'up')
@@ -729,8 +736,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             % Don't add copies of old
             new_hash = round(1e4*new_cuts*[1;p.hash]);
             old_hash = round(1e4*globalcuts*[1;p.hash]);
-            index = find(~ismember(new_hash,old_hash));
-            new_cuts = new_cuts(index,:);
+            duplicate = ismemberRowsByKey(new_cuts,globalcuts,new_hash,old_hash);
+            new_cuts = new_cuts(~duplicate,:);
         end        
         keep = true(size(new_cuts,1),1);
         for i = 1:size(new_cuts,1)
@@ -826,8 +833,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             otherwise
         end
         
-        p0.feasible = 1;
-        p1.feasible = 1;
+        p0.feasible = p0.lb(globalindex)<=p0.ub(globalindex);
+        p1.feasible = p1.lb(globalindex)<=p1.ub(globalindex);
         p0 = propagate_multiple(p0);
         p1 = propagate_multiple(p1);
         if ~isempty(gramPropagation)
@@ -948,6 +955,7 @@ end
 % **********************************
 function [index,whatsplit,globalindex] = branchvariable(x,integer_variables,binary_variables,options,x_min,Weight,p)
 all_variables = [integer_variables(:);binary_variables(:)];
+val = [];
 
 switch options.bnb.branchrule
     case 'weight'
@@ -1012,24 +1020,14 @@ else
     whatsplit = 'binary';
     globalindex = binary_variables(index);
 end
-if isempty(index) | ~isempty(p.semicont_variables)
-    for i = 1:length(p.semicont_variables)
-        j = p.semicont_variables(i);
-        if x(j)>= p.semibounds.lb(i) & x(j)<= p.semibounds.ub(i)
-            s(i) = 0;
-        elseif x(j)==0
-            s(i) = 0;
-        else
-            s(i) = min([abs(x(j)-0); abs(x(j)-p.semibounds.lb(i));abs(x(j)-p.semibounds.ub(i))]);
-        end
-    end
-    [val2,index2] = max(s);
-    if isempty(val)
+if ~isempty(p.semicont_variables)
+    v = x(p.semicont_variables);
+    distance = min(abs(v),max(p.semibounds.lb-v,v-p.semibounds.ub));
+    [val2,index2] = max(distance);
+    if isempty(index) || (val2>0 && ~isempty(val) && val2>val)
         whatsplit = 'semi';
         index = index2;
-    elseif val2>val
-        whatsplit = 'semi';
-        index = index2;
+        globalindex = p.semicont_variables(index);
     end
 end
 
@@ -1091,15 +1089,15 @@ p0 = p;
 p0.lower = lower;
 p0.depth = p.depth+1;
 p0.x0(variable) = 0;
-p0.lb(variable)=0;
-p0.ub(variable)=0;
+p0.lb(variable)=max(p.lb(variable),0);
+p0.ub(variable)=min(p.ub(variable),0);
 
 p1 = p;
 p1.lower = lower;
 p1.depth = p.depth+1;
-p1.x0(variable) = p.semibounds.lb(index);
-p1.lb(variable) = p.semibounds.lb(index);
-p1.ub(variable) = p.semibounds.ub(index);
+p1.lb(variable) = max(p.lb(variable),p.semibounds.lb(index));
+p1.ub(variable) = min(p.ub(variable),p.semibounds.ub(index));
+p1.x0(variable) = min(max(current,p1.lb(variable)),p1.ub(variable));
 
 p0.semicont_variables = setdiff(p.semicont_variables,variable);
 p1.semicont_variables = setdiff(p.semicont_variables,variable);

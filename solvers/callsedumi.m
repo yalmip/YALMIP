@@ -20,14 +20,15 @@ if ~isempty(ub)
     [F_struc,K] = addStructureBounds(F_struc,K,ub,lb);
 end
 % Sedumi does not like when diagonals SDP elements appear in LP cone
-M.F_struc=F_struc;M.K=K;
-M = removeredundantlps(M);
-F_struc = M.F_struc;
-K = M.K;
+[F_struc,K,removed] = removeRedundantSedumiRows(F_struc,K);
 
 % Avoid bug (by design?) in SeDuMi on 1D second order cones
+padded = [];
 if any(K.q == 2)
+    small = K.q == 2;
     [F_struc,K] = fix1Dqcone(F_struc,K);
+    ends = K.f+K.l+cumsum(K.q);
+    padded = ends(small);
 end
 
 if options.savedebug
@@ -77,6 +78,18 @@ solvertime = toc(solvertime);
 % Internal format
 Primal = y_s; 
 Dual   = x_s;
+% Recover the original constraint ordering. The SDP diagonal carries
+% the multiplier of a redundant linear row, so its LP dual can be zero.
+if ~isempty(Dual)
+    Dual(padded) = [];
+    if ~isempty(removed)
+        keep = true(numel(Dual)+numel(removed),1);
+        keep(removed) = false;
+        restored = zeros(size(keep));
+        restored(keep) = Dual;
+        Dual = restored;
+    end
+end
 
 temp = info.pinf;
 pinf = info.dinf;
@@ -160,24 +173,3 @@ for i = 1:length(K.q)
     end
 end
 new_F_struc = [new_F_struc;F_struc(top:end,:)];
-
-function p = removeredundantlps(p)
-if any(p.K.s)
-    h = randn(size(p.F_struc,2),1);
-    h = p.F_struc*h;
-    if length(unique(h))<size(p.F_struc,1)
-        h_lp = h(1+p.K.f : p.K.f + p.K.l);
-        top = startofSDPCone(p.K);
-        allindex = [];
-        for i = 1:length(p.K.s)
-            index = find(speye(p.K.s(i)));
-            allindex = [allindex;top + index-1];
-            top = top + p.K.s(i)^2;
-        end
-        problems = ismember(h_lp,h(allindex));
-        if any(problems)
-            p.F_struc(p.K.f + find(problems),:)=[];
-            p.K.l = p.K.l - nnz(problems);
-        end
-    end
-end

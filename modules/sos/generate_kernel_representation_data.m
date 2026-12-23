@@ -12,117 +12,65 @@ b = [];
 
 parametric = full((~isempty(ParametricIndicies) & any(any(exponent_p_parametric))));
 
-% For problems with a lot of similar cones, this saves some time
-reuse = 0;
-if ~isempty(saveData) && isequal(saveData.N,N) & ~FirstRun
-    n = saveData.n;
-    ind = saveData.ind;
-    if  isequal(saveData.N_unique,N_unique) & isequal(saveData.exponent_m2,exponent_m2)% & isequal(saveData.epm,exponent_p_monoms)
-        reuse = 1;
-    end
+% Reuse the Gram matrix map only for the same blocks and product order.
+reuse = options.sos.reuse && ~FirstRun && ~isempty(saveData) && ...
+    isequal(saveData.N,N) && isequal(saveData.N_unique,N_unique) && ...
+    isequal(saveData.exponent_m2,exponent_m2);
+n = cellfun(@(block) size(block,1),N);
+if size(exponent_m2{1},2)==2
+    % No monomial variables, only parameters.
+    ind = sparse(1);
+    allj = 1:size(exponent_p_monoms,1);
 else
-    % Congruence partition sizes
-    for k = 1:size(N,1)
-        n(k) = size(N{k},1);
-    end
-    % Save old SOS definition
-    saveData.N = N;
-    saveData.n = n;
-    saveData.N_unique = N_unique;
-    saveData.exponent_m2 = exponent_m2;
-    saveData.N_unique = N_unique;
-end
-
-if reuse & options.sos.reuse
-    % Get old stuff
-    if size(exponent_m2{1},2)==2 % Stupid (sos(parametric)) case
-        ind = spalloc(1,1,0);
-        ind(1)=1;
-        allj = 1:size(exponent_p_monoms,1);
-        used_in_p = ones(size(exponent_p_monoms,1),1);
-    else
-        allj = [];
-        used_in_p = zeros(size(exponent_p_monoms,1),1);
-        hash = randn(size(exponent_p_monoms,2),1);
-        p_hash = exponent_p_monoms*hash;
-        exponent_p_monoms_hash = exponent_p_monoms*hash;
-        for i = 1:size(N_unique,1)
-            monom = sparse(N_unique(i,3:end));
-            j = find(exponent_p_monoms_hash == (monom*hash));
-          
-            if isempty(j)
-                b = [b 0];
-                allj(end+1,1) = 0;
-            else
-                used_in_p(j) = 1;
-                allj(end+1,1:length(j)) = j(:)';
+    % Number each distinct exponent row once. The leading N_unique rows
+    % give the equation order, followed by any terms present only in p.
+    count = size(N_unique,1);
+    powers = {sparse(N_unique(:,3:end));sparse(exponent_p_monoms)};
+    if ~reuse
+        for k = 1:numel(N)
+            if ~isempty(exponent_m2{k})
+                powers{end+1,1} = sparse(exponent_m2{k}(:,3:end));
             end
         end
+    end
+    powers = vertcat(powers{:});
+    [representatives,group] = groupRowsByKey(powers,powers*randn(size(powers,2),1));
+    numEquations = numel(representatives);
+    pRows = count+(1:size(exponent_p_monoms,1));
+    if reuse
         ind = saveData.ind;
-    end
-else
-    allj = [];
-    used_in_p = zeros(size(exponent_p_monoms,1),1);
-    if size(exponent_m2{1},2)==2 % Stupid (sos(parametric)) case
-        ind = spalloc(1,1,0);
-        ind(1)=1;
-        allj = 1:size(exponent_p_monoms,1);
-        used_in_p = ones(size(exponent_p_monoms,1),1);
     else
-        % To speed up some searching, we random-hash data
-        hash = randn(size(exponent_p_monoms,2),1);
-        for k = 1:length(exponent_m2)
-            if isempty(exponent_m2{k})
-                exp_hash{k}=[];
-            else
-                exp_hash{k} = sparse((exponent_m2{k}(:,3:end)))*hash; % SPARSE NEEDED DUE TO STRANGE NUMERICS IN MATLAB ON 0s (the stuff will differ on last bit in hex format)
+        % A product of entries i,j contributes to column i+(j-1)*n.
+        columns = zeros(size(powers,1)-count-numel(pRows),1);
+        offset = 0;
+        start = 0;
+        for k = 1:numel(N)
+            block = exponent_m2{k};
+            if ~isempty(block)
+                columns(offset+(1:size(block,1))) = start+block(:,1)+(block(:,2)-1)*n(k);
+                offset = offset+size(block,1);
             end
+            start = start+n(k)^2;
         end
-
-        p_hash = exponent_p_monoms*hash;
-        ind = spalloc(size(N_unique,1),sum(n.^2),0);       
-
-        for i = 1:size(N_unique,1)
-            monom = N_unique(i,3:end);
-            monom_hash = sparse(monom)*hash;
-            LHS = 0;
-            start = 0;
-            for k = 1:size(N,1)
-                j = find(exp_hash{k} == monom_hash);
-                if ~isempty(j)
-                    pos=exponent_m2{k}(j,1:2);
-                    nss = pos(:,1);
-                    mss = pos(:,2);
-                    indicies = nss+(mss-1)*n(k);
-                    ind(i,indicies+start) = ind(i,indicies+start) + 1;                                                                 
-                end
-                start = start + (n(k))^2;
-                %                start = start + (matrixSOSsize*n(k))^2;
-            end
-
-            j = find(p_hash == monom_hash);
-
-            if isempty(j)
-                allj(end+1,1) = 0;
-            else
-                used_in_p(j) = 1;
-                allj(end+1,1:length(j)) = j(:)';
-            end
-        end                     
+        productRows = group(count+numel(pRows)+1:end);
+        ind = sparse(productRows,columns,1,count,start);
+        saveData.N = N;
+        saveData.N_unique = N_unique;
+        saveData.exponent_m2 = exponent_m2;
+        saveData.ind = ind;
     end
-end
-saveData.ind = ind;
-
-% Some parametric terms in p(x,t) do not appear in v'Qv
-% So these have to be added 0*Q = b
-not_dealt_with  = find(used_in_p==0);
-while ~isempty(not_dealt_with)
-    %j = findrows(exponent_p_monoms,exponent_p_monoms(not_dealt_with(1),:));
-    j = find(p_hash == p_hash(not_dealt_with(1)));
-    allj(end+1,1:length(j)) = j(:)';
-    used_in_p(j) = 1;
-    not_dealt_with  = find(used_in_p==0);
-    ind(end+1,1)=0;
+    if numEquations>count
+        % A term missing from the Gram products imposes 0 = coefficient.
+        ind(numEquations,end) = 0;
+    end
+    % Multiple parameter terms may contribute to one coefficient.
+    [rows,order] = sort(group(pRows));
+    rows = rows(:);
+    counts = accumarray(rows,1,[numEquations 1]);
+    offsets = cumsum(counts)-counts;
+    positions = (1:numel(rows))'-offsets(rows);
+    allj = zeros(numEquations,max(counts));
+    allj(rows+(positions-1)*numEquations) = order;
 end
 
 matrixSOSsize = length(p);

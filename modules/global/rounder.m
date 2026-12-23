@@ -103,7 +103,7 @@ for i = 1:length(p.semicont_variables)
             case 2
                 x(j) = p.semibounds.lb(i);
             case 3
-                x(j) = p.semibounds.lb(i);
+                x(j) = p.semibounds.ub(i);
         end
     end
 end

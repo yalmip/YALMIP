@@ -47,30 +47,9 @@ exponent_m = sparse(exponent_m);
 exponent_p = sparse(exponent_p);
 hash = rand(size(exponent_m,2),1);
 exponent_m_hash = exponent_m*hash;
-exponent_2m_hash = (2*exponent_m)*hash;
-exponent_p_hash = (exponent_p)*hash;
-% Check the actual candidates to be removed
-candidates = [];
-for i = 1:n
-    m = 2*exponent_m(i,:);
-
-%    index_in_p = findrows(exponent_p,m);
-    index_in_p = findhash(exponent_p_hash,exponent_2m_hash(i),length(exponent_p_hash));
-%    if ~isequal(index_in_p,index_in_p2)
-%        [index_in_p index_in_p2]
-%    end
-    if isempty(index_in_p)
-        candidates = [candidates;i];
-    end
-end
-
-sums = full(sum(exponent_m,2));
-for i = 0:max(sums)
-    temp{i+1} = exponent_m(sums==i,:);  
-end
-maxsum = max(sums);
-
 exponent_2m = 2*exponent_m;
+inPolynomial = ismemberRowsByKey(exponent_2m,exponent_p,exponent_2m*hash,exponent_p*hash);
+candidates = find(~inPolynomial);
 exponent_m_transpose = exponent_m';
 if ~isempty(candidates)
     removed = 1;    
@@ -105,6 +84,9 @@ if ~isempty(candidates)
 %                x = 2*m1-m2;
                 if all(x>=0)
                     terms = find(exponent_m_hash==x*hash);
+                    if ~isempty(terms)
+                        terms = terms(~any(bsxfun(@ne,exponent_m(terms,:),x),2));
+                    end
                 end               
                 k = k+1;
             end

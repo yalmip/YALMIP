@@ -380,11 +380,6 @@ if n == m-1 && nnz(B)==n
         return
     end
 end
-if  length(unique(B*randn(size(B,2),1))) == n && nnz(B*randn(size(B,2),1)) == size(B,1)
-    i = 1:n;
-    return
-end
-[temp,i] = unique(B*randn(size(B,2),1));
-z = find(~any(B,2));
-i = setdiff(i,z);
+i = groupRowsByKey(B,B*randn(size(B,2),1));
+i = i(any(B(i,:),2));
 i = i(:);

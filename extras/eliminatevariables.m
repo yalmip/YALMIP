@@ -197,10 +197,8 @@ newmonomtable(:,removethese) = [];
 newmonomtable(removethese,:) = [];
 
 if ~isequal(newmonomtable,model.precalc.newmonomtable)%~isempty(removethese)
-    skipped = [];
-    alreadyAdded = zeros(1,size(newmonomtable,1));         
-    %[ii,jj,kk,skipped] = stableunique(newmonomtable*model.hashCache(1:size(newmonomtable,2)));       
-    [ii,jj,kk] = unique(newmonomtable*model.hashCache(1:size(newmonomtable,2)),'stable');
+    keys = newmonomtable*model.hashCache(1:size(newmonomtable,2));
+    [jj,kk] = groupRowsByKey(newmonomtable,keys);
     skipped = setdiff(1:length(kk),jj);
 
     S = sparse(kk,1:length(kk),1);   

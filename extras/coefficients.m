@@ -73,7 +73,7 @@ for i = 1:length(p)
         [exponent_p,p_base] = getexponentbase(p(i),recover(depends(p(i))));
         ParametricIndicies = find(ismember(allvar,t));
         % FIX : don't define it here, wait until sparser below. Speed!!
-        tempbase = parameterizedbase(p(i),[],recover(t),ParametricIndicies,exponent_p,p_base,allvar);
+        tempbase = parameterizedbase(recover(t),exponent_p(:,ParametricIndicies),p_base);
         [i,j,k] = unique(full(exponent_p(:,find(~ismember(allvar,t)))),'rows');
         V = sparse(1:length(k),k,1,length(tempbase),max(k))';
         base = [base;V*tempbase];
@@ -177,10 +177,9 @@ else
 end
 
 
-function p_base_parametric = parameterizedbase(p,z, params,ParametricIndicies,exponent_p,p_base,allvar)
+function p_base_parametric = parameterizedbase(params,parametric_basis,p_base)
 
 % Check for linear parameterization
-parametric_basis = exponent_p(:,ParametricIndicies);
 %if all(sum(parametric_basis,2)==0)
 if nnz(parametric_basis)==0%all(all(parametric_basis==0))
     p_base_parametric = full(p_base(:));
@@ -208,40 +207,9 @@ if all(s == 1) & all(sum(parametric_basis,2)<=1)%all(sum(parametric_basis,2)<=1)
         p_base_parametric = p_base_parametric.*sparse([ii k(:)'],repmat(1,1,n),[pp(:)' ones(1,1,length(k))]);
     end
 else
-    % Bummer, nonlinear parameterization sucks...
-    [mt,variabletype,hashedmonoms,hashkey] = yalmip('monomtable');
-    exponent_p_ParametricIndicies = exponent_p(:,ParametricIndicies);
-    LocalHash = exponent_p_ParametricIndicies*hashkey(allvar(ParametricIndicies));
-    [yn,loc] = ismember(LocalHash,hashedmonoms);
-    something = any(exponent_p_ParametricIndicies,2);
-    dummy = sdpvar(1);
-    for i = 1:length(p_base)
-        %j = find(exponent_p(i,ParametricIndicies));
-       % j = find(exponent_p_ParametricIndicies(i,:));
-        if something(i)%~isempty(j)
-           % temp = 1;%p_base(i);
-          %  quickfind = findhashsorted(hashedmonoms, hashkey(ParametricIndicies(j))'*exponent_p(i,ParametricIndicies(j))');
-            quickfind = loc(i);           
-            if (quickfind)
-                %temp = recover(quickfind);
-                temp = quickrecover(dummy,quickfind,p_base(i));
-            else
-                temp = p_base(i);
-                 j = find(exponent_p_ParametricIndicies(i,:));
-                for k = 1:length(j)
-                    if exponent_p(i,ParametricIndicies(j(k)))==1
-                        temp = temp*params(j(k));
-                    else
-                        temp = temp*params(j(k))^exponent_p(i,ParametricIndicies(j(k)));
-                    end                    
-                end               
-            end                           
-            xx{i} = temp;
-        else
-            xx{i} = p_base(i);
-        end
-    end
-    p_base_parametric = stackcell(sdpvar(1,1),xx)';
+    % Match complete parameter exponent rows, including constants and
+    % repeated factors shared by several different powers of x.
+    p_base_parametric = p_base(:).*recovermonoms(parametric_basis,params);
 end
 
 function c = fullcoefficients(p,x,v)

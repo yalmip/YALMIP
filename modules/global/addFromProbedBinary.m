@@ -9,8 +9,8 @@ if ~isempty(p.binary_variables) && ~isempty(p.F_struc)
     A = p.F_struc(:,2:end);
     D = A(:,p.binary_variables);
     A(:,p.binary_variables) = 0;
-    probedBoundsL = [];
-    probedBoundsU = [];
+    probedBoundsL = zeros(0,3);
+    probedBoundsU = zeros(0,3);
     for i = p.K.f + 1:p.K.f + p.K.l
         [~,ix,valx] = find(A(i,:));
         if length(ix) == 1
@@ -42,17 +42,18 @@ if ~isempty(p.binary_variables) && ~isempty(p.F_struc)
             iU = find(probedBoundsU(:,1) == i);
             if ~isempty(iL) || ~isempty(iU)
                 ptemp = p;
-                if ~isempty(iL)
-                    for k = iL
-                        ptemp.lb(probedBoundsL(k,2)) = probedBoundsL(k,3);
-                    end
+                for k = iL(:)'
+                    j = probedBoundsL(k,2);
+                    ptemp.lb(j) = max(ptemp.lb(j),probedBoundsL(k,3));
                 end
-                if ~isempty(iU)
-                    for k = iU
-                        ptemp.ub(probedBoundsU(k,2)) = probedBoundsU(k,3);
-                    end
+                for k = iU(:)'
+                    j = probedBoundsU(k,2);
+                    ptemp.ub(j) = min(ptemp.ub(j),probedBoundsU(k,3));
                 end
                 ptemp.lb(p.binary_variables(i)) = 1;
+                if any(ptemp.lb>ptemp.ub)
+                    continue
+                end
                 pprobed = update_monomial_bounds(ptemp);
                 pprobed = propagate_bounds_from_evaluations(pprobed);              
                 sL = find(pprobed.lb > ptemp.lb+1e-6);
