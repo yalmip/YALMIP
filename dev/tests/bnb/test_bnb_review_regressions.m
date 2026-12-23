@@ -29,6 +29,14 @@ for n = 1:3
     end
 end
 
+function test_fix_binary_product_shapes(testCase)
+p.binaryProduct = [3 1 2];
+testCase.verifyEqual(fix_binary_products(p,[1;1;0]),[1;1;1]);
+testCase.verifyEqual(fix_binary_products(p,[1 0 1]),[1 0 0]);
+p.binaryProduct = [3 1 2; 5 1 4];
+testCase.verifyEqual(fix_binary_products(p,[1;0;1;1;0]),[1;0;0;1;1]);
+testCase.verifyEqual(fix_binary_products(p,[1 0 1 1 0]),[1 0 0 1 1]);
+
 function test_binary_product_after_equality(testCase)
 % y = x1*x2. The preceding equality z = x1+x2-1.5 has the same
 % variable coefficients as an AND row, but z can be fractional.

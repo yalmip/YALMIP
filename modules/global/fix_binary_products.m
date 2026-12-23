@@ -1,4 +1,6 @@
-function x = set_binary_products(p,x)
+function x = fix_binary_products(p,x)
 if ~isempty(p.binaryProduct)
-    x(p.binaryProduct(:,1)) = prod(x(p.binaryProduct(:,2:3)),2);
+    % For a single pair, indexing a column vector with a row still
+    % returns a column. Multiply the two factors explicitly.
+    x(p.binaryProduct(:,1)) = x(p.binaryProduct(:,2)).*x(p.binaryProduct(:,3));
 end
