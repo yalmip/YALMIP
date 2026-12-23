@@ -60,7 +60,7 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
         end
         
         % Check for the case x.*y where x and y are unit variables
-        [mt,variable_type,hashedMT,hash] = yalmip('monomtable');
+        [mt,~,hashedMT,hash] = yalmip('monomtable');
         if length(X.lmi_variables)==numel(X) 
             if length(Y.lmi_variables) == numel(Y) 
                 if numel(X)==numel(Y)
@@ -78,53 +78,31 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
                             D = [spalloc(numel(Y),1,0) speye(numel(Y))];
                             if isequal(X.basis,D)
                                 if isequal(Y.basis,D)
-                                    % Pew.
-                                    Z = X;                                    
-                                    generated_monoms = mt(X.lmi_variables,:) +  mt(Y.lmi_variables,:);
+                                    generated_monoms = mt(X.lmi_variables,:) + mt(Y.lmi_variables,:);
                                     generated_hash = generated_monoms*hash;
-                                    keep = zeros(1,numel(X));
-                                    
-                                    if all(generated_hash) &&  all(diff(sort([generated_hash;hashedMT])))
-                                        Z.lmi_variables =  size(mt,1)+(1:numel(X));
-                                        keep = keep + 1;
+                                    Z = X;
+                                    if all(generated_hash) && all(diff(sort([generated_hash;hashedMT])))
+                                        % Every row is nonconstant and new.
+                                        keep = 1:numel(X);
+                                        Z.lmi_variables = size(mt,1)+keep;
                                     else
-                                        for i = 1:numel(X)
-                                            if generated_hash(i)
-                                                before = find(abs(hashedMT-generated_hash(i))<eps);
-                                                if isempty(before)
-                                                    %  mt = [mt;generated_monoms(i,:)];
-                                                    keep(i) = 1;
-                                                    Z.lmi_variables(i) = size(mt,1)+nnz(keep);
-                                                else
-                                                    Z.lmi_variables(i) = before;
-                                                end
-                                            else
-                                                Z.lmi_variables(i) = 0;
-                                            end
-                                        end
+                                        [ids,keep] = matchMonomialRows(mt,hashedMT,generated_monoms,generated_hash);
+                                        % ID zero denotes the constant column. Several
+                                        % entries can also refer to the same product.
+                                        [vars,~,col] = unique([0 ids]);
+                                        Z.lmi_variables = vars(2:end);
+                                        Z.basis = sparse(1:numel(X),col(2:end),1,numel(X),numel(vars));
                                     end
-                                    if any(keep)
-                                        keep = find(keep);
+                                    if ~isempty(keep)
                                         mt = [mt;generated_monoms(keep,:)];
                                         yalmip('setmonomtable',mt,[],[hashedMT;generated_hash(keep)],hash);
                                     end
-                                                                                                             
-                                    if any(diff(Z.lmi_variables)<0)
-                                        [i,j]=sort(Z.lmi_variables);
-                                        Z.lmi_variables = Z.lmi_variables(j);
-                                        Z.basis(:,2:end) = Z.basis(:,j+1);
-                                    end
-                                    
-                                    if Z.lmi_variables(1)==0
-                                        i = find(Z.lmi_variables == 0);
-                                        Z.basis(:,1) = sum(Z.basis(:,1+i),2);
-                                        Z.basis(:,1+i)=[];
-                                    end
-                                    
                                     Z.conicinfo = [0 0];
-                                    Z.extra.opname='';
-                                    Z = Z + X0.*Y0 + X0.*Y + X.*Y0;                                    
-                                    y = clean(Z);
+                                    Z.extra.opname = '';
+                                    if isempty(Z.lmi_variables)
+                                        Z = ones(X.dim);
+                                    end
+                                    y = clean(Z + X0.*Y0 + X0.*Y + X.*Y0);
                                     return
                                 end
                             end
@@ -190,17 +168,10 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
 
         % Nonlinear terms
         i = i+1;
-        ix=1;
-
-        new_mt = [];
-        %mt = yalmip('monomtable');
-        nvar = length(all_lmi_variables);
+        initialRows = size(mt,1);
         local_mt = mt(all_lmi_variables,:);
         theyvars = find(index_Y);
         thexvars = find(index_X);
-
-        hash = randn(size(mt,2),1);
-        mt_hash = mt*hash;
 
         for ix = thexvars(:)'
 
@@ -219,37 +190,28 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
                 x_basis = repmat(x_basis,ny*my,1);
             end
             allBase = x_basis.*y_basis;
-            jjj = 1;
-            usedatall = find(any(allBase,1));
-            % for iy = theyvars(:)'
-            for iy = theyvars(usedatall(:))'
-                %  ff=Y.basis(:,1+index_Y(iy));
-                %  Yibase = reshape(ff,ny,my);
-                %  prodbase = Xibase.*Yibase;
-                prodbase = allBase(:,usedatall(jjj));jjj = jjj+1;
-                %  prodbase = reshape(prodbase,ny,my);
-                if (norm(prodbase,inf)>1e-12)
-                    mt_y = local_mt(iy,:);
-                    % Idiot-hash the lists
-                    new_hash = (mt_x+mt_y)*hash;
-                    if abs(new_hash)<eps%if nnz(mt_x+mt_y)==0
-                        Z.basis(:,1) = Z.basis(:,1) + prodbase(:);
-                    else
-                        before = find(abs(mt_hash-(mt_x+mt_y)*hash)<eps);
-                        if isempty(before)
-                            mt = [mt;mt_x+mt_y];
-                            mt_hash = [mt_hash;(mt_x+mt_y)*hash];
-                            Z.lmi_variables = [Z.lmi_variables size(mt,1)];
-                        else
-                            Z.lmi_variables = [Z.lmi_variables before];
-                        end
-                        Z.basis(:,i+1)  = prodbase(:);i = i+1;
+            % Only visit columns with a nonzero product. Small coefficients
+            % can still contribute arbitrarily much for large inputs.
+            for j = find(any(allBase,1))
+                prodbase = allBase(:,j);
+                powers = mt_x + local_mt(theyvars(j),:);
+                if nnz(powers)==0
+                    Z.basis(:,1) = Z.basis(:,1) + prodbase;
+                else
+                    new_hash = powers*hash;
+                    [before,keep] = matchMonomialRows(mt,hashedMT,powers,new_hash);
+                    if ~isempty(keep)
+                        mt = [mt;powers];
+                        hashedMT(end+1,1) = new_hash;
                     end
+                    Z.lmi_variables(end+1) = before;
+                    Z.basis(:,i+1) = prodbase;
+                    i = i+1;
                 end
             end
         end
 
-        % Fucked up order
+        % Sort variable IDs and merge repeated monomials.
         if any(diff(Z.lmi_variables)<0)
             [i,j]=sort(Z.lmi_variables);
             Z.lmi_variables = Z.lmi_variables(j);
@@ -267,7 +229,9 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
             Z.lmi_variables = un_Z_vars;
         end
 
-        yalmip('setmonomtable',mt);
+        if size(mt,1)>initialRows
+            yalmip('setmonomtable',mt,[],hashedMT,hash);
+        end
 
         if ~(x_isscalar || y_isscalar)
             Z.dim(1) = X.dim(1);
@@ -321,6 +285,13 @@ if (min(size(X))>1) || (min(size(Y))>1)
 end
 
 if ~all(size(Y)==size(X))
+    return
+end
+
+% getarguments returns the operators in variable order. It does not
+% include the offset, coefficients or permutation in the expression Y.
+if numel(Y.lmi_variables) ~= numel(Y) || isempty(yalmip('extvariables')) || ...
+        ~isequal(Y.basis,[sparse(numel(Y),1) speye(numel(Y))])
     return
 end
 

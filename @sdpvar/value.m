@@ -216,23 +216,19 @@ end
 if ~isempty(nonlinears)
     mt_t = mt'; %Working columnwise is faster
     use_these = find(ismember(lmi_variables,nonlinears));
-    all_extended_variables  = yalmip('extvariables');
-    if ~isempty(allStruct)
-        allStruct_computes = [allStruct.computes];
-    else
-        allStruct_computes = [];
-    end	 
 
     for i = use_these
         monom_i = mt_t(:,lmi_variables(i));
         used_in_monom = find(monom_i);
         
-        if ~isempty(all_extended_variables)
-            extended_variables = find(ismembcYALMIP(used_in_monom,all_extended_variables));
+        if ~isempty(allextended)
+            extended_variables = find(ismembcYALMIP(used_in_monom,allextended));
             if ~isempty(extended_variables)
                 for ii = 1:length(extended_variables)
                     extvar = used_in_monom(extended_variables(ii));
-                    extstruct = allStruct(allStruct_computes == extvar);
+                    % There is one map entry per output variable. Each
+                    % entry's computes field may list several outputs.
+                    extstruct = allStruct(allextended == extvar);
                     for k = 1:length(extstruct.arg)
                         if isa(extstruct.arg{k},'sdpvar')
                             extstruct.arg{k} = value(extstruct.arg{k});

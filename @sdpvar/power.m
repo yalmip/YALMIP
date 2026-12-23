@@ -53,19 +53,28 @@ if isnumeric(d)
     end
 end
 
-% Fractional, negative or different powers are
-% treated less efficiently using simple code.
-fractional = any(any((ceil(d)-d>0)));
-negative = any(any(d<0));
-different = ~all(all(d==d(1)));
-if fractional | negative | different
-    if x.dim(1)>1 | x.dim(2)>1
-        if isequal(x.basis,[spalloc(prod(x.dim),1,0) speye(prod(x.dim))]) & all(d==d(1))
-            % Simple case x.^d
-            y = vectorizedUnitPower(x,d);
+% With a common exponent, raise each distinct unit monomial once. Reuse
+% can place the variables in a different order than the entries of x.
+different = ~all(d(:)==d(1));
+if ~different && nnz(x.basis)==numel(x) && ~nnz(x.basis(:,1))
+    [rows,cols,values] = find(x.basis);
+    if all(values==1)
+        order = zeros(numel(x),1);
+        order(rows) = cols-1;
+        if all(order)
+            ids = monomialPowerIndices(x.lmi_variables,d(1));
+            y = reshape(recover(ids(order)),x.dim);
             y.extra.createTime = definecreationtime;
             return
         end
+    end
+end
+
+% Fractional, negative or different powers of general expressions.
+fractional = any(any((ceil(d)-d>0)));
+negative = any(any(d<0));
+if fractional | negative | different
+    if x.dim(1)>1 | x.dim(2)>1
         [n,m] = size(x);        
         y = [];
         for i = 1:n % FIX : Vectorize!
@@ -105,13 +114,6 @@ if fractional | negative | different
     return
 end
 
-if isequal(x.basis,[spalloc(prod(x.dim),1,0) speye(prod(x.dim))]) & all(d==d(1))
-     % Simple case x.^d
-     y = vectorizedUnitPower(x,d);
-     y.extra.createTime = definecreationtime;
-     return
- end
-        
 % Back to scalar power...
 d = d(1,1);
 if x.dim(1)>1 | x.dim(2)>1
@@ -126,39 +128,3 @@ if x.dim(1)>1 | x.dim(2)>1
 else
     error('This should not appen. Report bug (power does not use mpower)')
 end
-
-function y = vectorizedUnitPower(x,d)
-d = d(1);
-[mt,variabletype,hashM,hash] = yalmip('monomtable');
-var = getvariables(x);
-
-usedmt = mt(var,:);
-newmt = usedmt*d;
-hashV = newmt*hash;
-if ~any(ismember(hashV,hashM))      
-    variabletype = [variabletype newvariabletypegen(newmt)];
-    y = size(mt,1) + (1:length(var));
-    mt = [mt;newmt];
-else
-    y = [];
-    allnewmt = [];
-    newvariables = 0;
-    keep = zeros(size(usedmt,1),1);
-    for i = 1:length(hashV)
-        previous_var = find(abs(hashM - hashV(i)) < 1e-20);
-        if isempty(previous_var)
-            newmt =  usedmt(i,:)*d;           
-            variabletype = [variabletype newvariabletypegen(newmt)];
-            newvariables = newvariables + 1;
-            keep(i) = 1;
-            y = [y size(mt,1)+newvariables];
-        else
-            y = [y previous_var];
-        end
-    end
-    mt = [mt;usedmt(find(keep),:)*d];
-end
-yalmip('setmonomtable',mt,variabletype);
-y = reshape(recover(y),x.dim);
-
-            

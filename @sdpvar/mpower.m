@@ -85,20 +85,7 @@ if (ceil(d)-d>0) | (d<0)
     else
         base = getbase(x);
         if isequal(base,sparse([0 1])) % Simple unit scalar
-            [mt,variabletype,hashM,hash] = yalmip('monomtable');
-            var = getvariables(x);
-          %  hash = randn(size(mt,2),1);
-          %  hashM = mt*hash;
-            hashV = (mt(var,:)*d)*hash;
-            previous_var = find(abs(hashM - hashV) < 1e-20);
-            if isempty(previous_var)
-                newmt =  mt(getvariables(x),:)*d;
-                mt(end+1,:) = newmt;
-                yalmip('setmonomtable',mt,[variabletype newvariabletypegen(newmt)]);
-                y = recover(size(mt,1));
-            else
-                y = recover(previous_var);
-            end
+            y = recover(monomialPowerIndices(x.lmi_variables,d));
         elseif  (size(base,2) == 2) & base(1)==0 & base(2) > 0
             % Something like a*t^-d
             y = base(2)^d*recover(getvariables(x))^d;
@@ -126,20 +113,8 @@ else %Integer power of scalar
     
     base = x.basis;
     if isequal(base,[0 1]) % Unit scalar can be done fast
-        [mt,variabletype,hashes,hash] = yalmip('monomtable');     
-        var = x.lmi_variables;
-        newmt = mt(var,:)*d;
-        newhash = newmt*hash;
-        previous_var = findhash(hashes , newhash,length(hashes));
-        if isempty(previous_var)
-            mt = [mt;newmt];
-            yalmip('setmonomtable',mt,[variabletype newvariabletypegen(newmt)]);
-            y = x;
-            y.lmi_variables = size(mt,1);
-        else
-            y = x;
-            y.lmi_variables = previous_var;
-        end
+        y = x;
+        y.lmi_variables = monomialPowerIndices(x.lmi_variables,d);
             
     else % General scalar
         switch d
@@ -163,6 +138,4 @@ else %Integer power of scalar
         y.extra.opname='';
     end
 end
-
-
 
