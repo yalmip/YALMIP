@@ -30,9 +30,9 @@ function [F,h,failure] = robustify(F,h,ops,w)
 %                   thus reducing the number of variables, possibly
 %                   destroying sparsity .
 %
-%  'robust.polya'  : Controls the relaxation order of polynomials. If set to
-%                   NAN, the polynomials will be eliminated by forcing the
-%                   coefficients to zero
+%  'robust.polya'  : Controls the relaxation order of polynomial inequalities
+%                   on a simplex. NaN disables the relaxation. Polynomial
+%                   equalities on the simplex are matched exactly.
 %
 % See also UNCERTAIN
 
@@ -115,8 +115,8 @@ end
 % At this point, we have to decide on the algorithm we should use for
 % robustifying the constraints. There are a couple of alternatives,
 % depending on uncertainty and constraints
-% 1. Polya:       Polynomial uncertainty dependence, simplex uncertainty,
-%                 can only be applied on LP constraints
+% 1. Polya:       Polynomial dependence on simplex uncertainty in
+%                 elementwise and semidefinite inequalities
 % 2. Elimination: Last resort, tries to cancel all nonlinear uncertainties
 %                 by setting coefficients to zero
 % 3. Explicit:    Linear uncertainty dependence, box-model uncertainty, can
@@ -133,9 +133,10 @@ end
 % Robust model
 F_robust = ([]);
 
-% We begin by checking to see if the user wants to apply Polyas theorem.
-% If that is the case, search for simplex structures, and apply Polyas.
-if ~isnan(ops.robust.polya) & any(strcmp(Uncertainty.uncertaintyTypes,'simplex')) & ~ops.robust.forced_enumeration
+% Match identities exactly on each simplex. Polynomial inequalities
+% use the Polya relaxation only when the user requests it.
+if any(strcmp(Uncertainty.uncertaintyTypes,'simplex')) && ~ops.robust.forced_enumeration && ...
+        (~isnan(ops.robust.polya) || any(is(UncertainModel.F_xw,'equality')))
     F_polya = [];
     % Recursively apply Polya relaxation w.r.t each simplex
     for i = find(strcmp(Uncertainty.uncertaintyTypes,'simplex'))

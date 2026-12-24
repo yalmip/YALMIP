@@ -344,3 +344,51 @@ P = optimizer([0<=x<=5,p*x==p],x,ops,p,x);
 assertEqual(testCase,s,zeros(1,5));
 verifyEqual(testCase,v,[0 1 1 1 1],'AbsTol',1e-7);
 end
+
+function testFailedDeferredScenarios(testCase)
+sdpvar p q x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer([p>=0,0<=x<=5,x>=1/p+q],x,ops,{p,q},x);
+good = P{1,1,'nosolve'};
+for a = [0 nan -1]
+    if a<0
+        expected = 1;
+    else
+        expected = -10;
+    end
+    bad = P{a,1,'nosolve'};
+    assertClass(testCase,bad,'optimizer');
+    for model = {bad,[bad good],[good bad]}
+        R = model{1};
+        [v,s] = R{[]};
+        verifyEqual(testCase,s,expected);
+        verifyTrue(testCase,isnan(v));
+    end
+    A = P{a,[]};
+    B = P{1,[]};
+    for model = {A,[A B],[B A]}
+        R = model{1};
+        [v,s] = R{[1 2]};
+        verifyEqual(testCase,s,[expected expected]);
+        verifyTrue(testCase,all(isnan(v)));
+    end
+end
+verifyEqual(testCase,good{[]},2,'AbsTol',1e-7);
+end
+
+function testDeferredInputValidation(testCase)
+sdpvar p q x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer(x==p,x,ops,p,x);
+% A single returned object cannot silently drop the second sample.
+verifyError(testCase,@()P{[1 2],'nosolve'},'YALMIP:optimizer:BatchedNoSolve');
+S = sdpvar(2);
+P = optimizer(x==sum(S(:))+q,x,ops,{S,q},x);
+for input = {[0 1;2 0],[0 nan;nan 0]}
+    R = P{input{1},[]};
+    assertClass(testCase,R,'optimizer');
+    [v,s] = R{[1 2]};
+    verifyEqual(testCase,s,[-10 -10]);
+    verifyTrue(testCase,all(isnan(v)));
+end
+end

@@ -37,12 +37,22 @@ for i = 1:nargin
     end
     other = varargin{i}.model;
     if i>1
-        if ~isequal(model.used_variables,other.used_variables)
+        % Failed substitutions retain their original columns. Compare the
+        % declared variables and remaining inputs in the original numbering.
+        failed = model.infeasible || other.infeasible;
+        if ~isequal(model.used_variables,other.used_variables) && ...
+                ~(failed && isequal(P.orginal_usedvariables,varargin{i}.orginal_usedvariables))
             error('YALMIP:optimizer:IncompatibleModels','Optimizers must use the same model variables.')
         end
         % Each input is unpacked once, using the first optimizer's masks
         % and parameter order. Fully instantiated objects have no inputs.
-        if ~isequal(model.parameterIndex(:),other.parameterIndex(:)) || ...
+        left = model.parameterIndex;
+        right = other.parameterIndex;
+        if failed
+            left = model.used_variables(left);
+            right = other.used_variables(right);
+        end
+        if ~isequal(left(:),right(:)) || ...
                 (~isempty(model.parameterIndex) && ...
                 (~isequal(P.diminOrig,varargin{i}.diminOrig) || ...
                  ~isequal(P.mask,varargin{i}.mask) || ...
@@ -50,6 +60,13 @@ for i = 1:nargin
                  ~isequal(P.complexInput,varargin{i}.complexInput)))
             error('YALMIP:optimizer:IncompatibleParameters', ...
                 'Optimizers must use the same input variables in the same order and layout.')
+        end
+        if failed
+            model.infeasible = 1;
+            if isfield(other,'invalidParameters')
+                model.invalidParameters = true;
+            end
+            continue
         end
         % A domain declaration need not contribute any constraint rows.
         % Intersect domains even when the constraint matrices are identical.
@@ -79,10 +96,7 @@ for i = 1:nargin
             % These columns are local to each scenario at solve time.
             crossed(separate) = false;
         end
-        model.infeasible = model.infeasible || other.infeasible || any(crossed);
-        if other.infeasible && isfield(other,'invalidParameters')
-            model.invalidParameters = true;
-        end
+        model.infeasible = any(crossed);
         model.f = model.f + other.f;
         model.c = model.c + other.c;
         model.Q = model.Q + other.Q;
@@ -93,6 +107,10 @@ for i = 1:nargin
     end
     data{i} = other.F_struc;
     cones{i} = other.K;
+end
+if model.infeasible
+    P.model = model;
+    return
 end
 if defer && nargin>1
     model.callbackModels = cell(1,nargin);

@@ -31,6 +31,51 @@ assertEqual(testCase,s.problem,0,s.info);
 verifyEqual(testCase,value(y),ones(6,1),'AbsTol',1e-8);
 end
 
+function testDirectProductOperands(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+b = binvar(1);
+c = binvar(1);
+y = binvar(6,1);
+x = sdpvar(1);
+p = b*c;
+F = [implies(p,y(1)),implies(1-p,y(2)),implies(y(3),p), ...
+    implies(y(4),1-p),iff(y(5),p),iff(1-p,y(6)),0<=x<=1,implies(p,x>=1)];
+for v = [0 1]
+    s = optimize([F,b==1,c==v],sum(y(1:2))-sum(y(3:4))+x,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value([y;x]),[v;1-v;v;1-v;v;1-v;v],'AbsTol',1e-8);
+end
+end
+
+function testDiscreteImplicationBoundaries(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+b = binvar(2,1);
+w = sdpvar(1);
+x = sdpvar(1);
+y = binvar(7,1);
+F = [b==[1;0],integer(w),-1<=w<=1,w==1,0<=x<=1,x==.5, ...
+    implies(.1*b(1)>=.1,y(1)),implies([.1 .15]*b<=.1,y(2)), ...
+    implies(w>=1,y(3)),implies([b(1);x]>=[1;0],y(4:5)), ...
+    implies(1e-10*w==0,y(6)),implies(1e-10*w==1e-10,y(7))];
+s = optimize(F,sum(y),ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(y),[1;1;1;1;1;0;1],'AbsTol',1e-8);
+end
+
+function testImplicationArrayShapes(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+for pattern = {[1 0],[1 0 1;0 1 1]}
+    p = pattern{1};
+    A = binvar(size(p,1),size(p,2),'full');
+    B = binvar(size(p,1),size(p,2),'full');
+    for C = {implies(A>=1,B),implies(A==1,B),implies(A,B>=1),implies(A,B==1)}
+        s = optimize([A==p,C{1}],sum(B(:)),ops);
+        assertEqual(testCase,s.problem,0,s.info);
+        verifyEqual(testCase,value(B),p,'AbsTol',1e-8);
+    end
+end
+end
+
 function testMixedIffRows(testCase)
 ops = sdpsettings('solver','intlinprog','verbose',0);
 w = sdpvar(1);

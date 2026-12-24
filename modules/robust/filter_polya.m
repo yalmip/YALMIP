@@ -4,57 +4,69 @@ if nargin < 4
     simplexSum = 1;
 end
 F_polya = [];
-Fvars = getvariables(F_xw);
 wvars = getvariables(w);
 mt = yalmip('monomtable');
-if ~isscalar(N) || ~isfinite(N) || N<0 || N~=ceil(N)
+if ~isscalar(N) || (~isnan(N) && (~isfinite(N) || N<0 || N~=ceil(N)))
     error('The power in robust.polya must be a non-negative integer');
 end
-F_new = [];
-if any(sum(mt(Fvars,wvars),2)>1)
-    removeF = zeros(length(F_xw),1);
-    for i = 1:length(F_xw)
-        Fi = sdpvar(F_xw(i));
-        if length(Fi)>1 && is(Fi,'symmetric')
-            C = polyaCoefficients(Fi,w,N,simplexSum);
-            for k = 1:size(C,1)
-                Q = reshape(C(k,:),size(Fi));
-                if isa(Q,'sdpvar')
-                    F_new = F_new + (Q >= 0);
-                elseif any(eig(full(Q))<0)
-                    error('Trivially infeasible. A constant Polya coefficient matrix is not positive semidefinite.')
-                end
+
+% Only a polynomial identity needs coefficient matching. For inequalities
+% the Polya relaxation is optional. Leave affine inequalities and other cones
+% intact for the exact filters, even if a different block is polynomial.
+removeF = false(length(F_xw),1);
+for i = 1:length(F_xw)
+    block = F_xw(i);
+    equality = is(block,'equality');
+    if ~equality && (isnan(N) || ~(is(block,'sdp') || is(block,'elementwise')))
+        continue
+    end
+    degrees = sum(mt(getvariables(block),wvars),2);
+    if (equality && ~any(degrees)) || (~equality && ~any(degrees>1))
+        continue
+    end
+    Fi = sdpvar(block);
+    if equality
+        % A homogeneous polynomial vanishing on a positive simplex
+        % vanishes on the whole positive orthant. No elevation is needed.
+        for k = 1:numel(Fi)
+            ci = polyaCoefficients(Fi(k),w,0,simplexSum);
+            B = getbase(ci);
+            constant = ~any(B(:,2:end),2);
+            if any(B(constant,1))
+                % Keep an explicit contradiction for the solver.
+                z = sdpvar(1);
+                F_polya = F_polya + ([z;-z-1]>=0);
+                break
+            elseif any(~constant)
+                scale = full(max(abs(B(~constant,:)),[],2));
+                F_polya = F_polya + (ci(~constant)./scale==0);
             end
-            removeF(i) = 1;
-        else
-            Fi = Fi(:);
-            removeFi = zeros(length(Fi),1);
-            if ~isempty(intersect(depends(Fi),wvars))
-                for k = 1:length(Fi)
-                    if any(sum(mt(getvariables(Fi(k)),wvars),2)>=1)
-                        ci = polyaCoefficients(Fi(k),w,N,simplexSum);
-                        if isa(ci,'sdpvar')
-                            F_polya = F_polya + (ci >= 0);
-                        elseif any(ci < 0)
-                            error('Trivially infeasible. There are negative constant coefficients in the Polya relaxation.')
-                        end
-                        removeFi(k) = 1;
-                    end
-                end
+        end
+    elseif is(block,'sdp')
+        C = polyaCoefficients(Fi,w,N,simplexSum);
+        for k = 1:size(C,1)
+            Q = reshape(C(k,:),size(Fi));
+            if isa(Q,'sdpvar')
+                F_polya = F_polya + (Q >= 0);
+            elseif any(eig(full(Q))<0)
+                error('Trivially infeasible. A constant Polya coefficient matrix is not positive semidefinite.')
             end
-            if all(removeFi)
-                % all elements removed, so we can remove the whole
-                % constraint
-                removeF(i) = 1;
-            else
-                % Keep some of the elements
-                F_xw(i) = (Fi(find(~removeFi)) >= 0);
+        end
+    else
+        for k = 1:numel(Fi)
+            ci = polyaCoefficients(Fi(k),w,N,simplexSum);
+            if isa(ci,'sdpvar')
+                F_polya = F_polya + (ci >= 0);
+            elseif any(ci < 0)
+                error('Trivially infeasible. There are negative constant coefficients in the Polya relaxation.')
             end
         end
     end
+    removeF(i) = true;
+end
+if any(removeF)
     F_xw(find(removeF)) = [];
 end
-F_polya = F_polya + F_new;
 
 
 function C = polyaCoefficients(p,w,N,simplexSum)

@@ -28,6 +28,8 @@ if isa(X,'lmi') && length(X)==1 && length(sdpvar(X))==1 && is(X,'equality')
     end
 end
 
+[X,FX] = normalizeLogicOperand(X);
+[Y,FY] = normalizeLogicOperand(Y);
 if isa(X,'sdpvar') & isa(Y,'sdpvar')
     varargout{1} = (Y >= X);
 elseif isa(X,'sdpvar') & isa(Y,'lmi')
@@ -38,6 +40,9 @@ elseif isa(X,'lmi') & isa(Y,'lmi')
     % Glue them using a binary
     binvar d
     varargout{1} = [constraint_implies_binary(X,d,zero_tolerance), binary_implies_constraint(d,Y)];
+end
+if ~isempty(FX) || ~isempty(FY)
+    varargout{1} = [FX,FY,varargout{1}];
 end
 
 function F = binary_implies_constraint(X,Y)
@@ -110,37 +115,32 @@ switch settype(X)
         
     case 'elementwise'
         X = -sdpvar(X);
+        [X,discrete] = normalizeDiscreteRows(X(:));
         
         if length(Y)==length(X)
             % Elementwise implies, either by user or internally
-            F = linearnegativeconstraint_implies_binary(X,Y,[],[],zero_tolerance);
+            F = linearnegativeconstraint_implies_binary(X,Y,[],[],zero_tolerance,discrete);
         elseif length(Y)== 1
             % Many rows should imply one. Create intermediate and use AND
             d = binvar(length(X),1);
-            F = [linearnegativeconstraint_implies_binary(X,d,[],[],zero_tolerance), Y >= sum(d)+1-length(X)];
+            F = [linearnegativeconstraint_implies_binary(X,d,[],[],zero_tolerance,discrete), Y >= sum(d)+1-length(X)];
         else
             error('Inconsistent sizes in implies_internal')
         end
         
     case 'equality'
-        X = sdpvar(X);X = reshape(X,[],1);
-        n = length(X);
-        if 0 % isequal(getbase(X),[-ones(n,1) eye(n)]) | isequal(getbase(X),[ones(n,1) -eye(n)]) & all(ismember(depends(X),yalmip('binvariables')));
-            % Smart code for X == 1 implies Y
-            F = [Y(:) >= recover(getvariables(X))];
-        else           
-            d = binvar(length(X),2,'full');
-            %F = linearnegativeconstraint_implies_binary([-zero_tolerance-X;X-zero_tolerance],[d(:,1);d(:,2)],[],[],zero_tolerance);
-            F = linearnegativeconstraint_implies_binary([-zero_tolerance-X;X-zero_tolerance],[d(:,1);d(:,2)],[],[],zero_tolerance/100);
-            if length(X)==length(Y)
-                % elementwise version
-                F = [F, Y >= d(:,1)+d(:,2)-1];
-            elseif length(Y)==1
-                % All elements must be zero
-                F = [F, Y >= sum(sum(d))-2*length(X)+1];
-            else
-                error('Inconsistent sizes in implies_internal')
-            end
+        [X,discrete] = normalizeDiscreteRows(reshape(sdpvar(X),[],1));
+        % Equality is the intersection of two half-spaces. Apply a
+        % tolerance band only to rows without a proven integer gap.
+        tol = zero_tolerance*double(~discrete);
+        d = binvar(length(X),2,'full');
+        F = linearnegativeconstraint_implies_binary([-tol-X;X-tol],d(:),[],[],zero_tolerance/100,[discrete;discrete]);
+        if length(X)==length(Y)
+            F = [F, Y >= d(:,1)+d(:,2)-1];
+        elseif length(Y)==1
+            F = [F, Y >= sum(sum(d))-2*length(X)+1];
+        else
+            error('Inconsistent sizes in implies_internal')
         end
         
     otherwise

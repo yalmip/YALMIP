@@ -108,7 +108,8 @@ elseif isequal(subs.type,'{}')
         
         % Reject invalid single inputs. Batched calls handle NaNs per sample.
         for i = 1:length(subs.subs)
-            if numel(subs.subs{i})==prod(self.diminOrig{i}) && any(isnan(subs.subs{i}(:)))
+            if numel(subs.subs{i})==prod(self.diminOrig{i}) && any(isnan(subs.subs{i}(:))) && ...
+                    ~NoSolve && ~any(cellfun('isempty',subs.subs))
                 sol = cell(1,length(self.dimoutOrig));
                 for j = 1:length(sol)
                     dims = self.dimoutOrig{j};
@@ -153,6 +154,10 @@ elseif isequal(subs.type,'{}')
         
         % An optimizer declared with [] as its input runs once (0/0).
         nBlocks = max([1;dimBlocks]);
+        if NoSolve && nBlocks>1
+            error('YALMIP:optimizer:BatchedNoSolve', ...
+                'Use one sample per ''nosolve'' call and concatenate the resulting optimizers to combine scenarios.')
+        end
         invalidData = false(1,nBlocks);
         
         left = ones(1,length(subs.subs));
@@ -173,6 +178,12 @@ elseif isequal(subs.type,'{}')
                             temp = data(:,left(j):self.diminOrig{j}(2)+left(j)-1,:);
                         else
                             temp = data(:,left(j):self.diminOrig{j}(2)+left(j)-1);
+                        end
+                        % Only omitted blocks use NaNs to mark free inputs.
+                        % An explicit NaN invalidates this entire sample.
+                        if any(isnan(temp(:)))
+                            invalidData(i) = true;
+                            temp(:) = 0;
                         end
                         layout = self.input.layout{j};
                         if ~isempty(layout)
@@ -226,7 +237,10 @@ elseif isequal(subs.type,'{}')
         originalModel = self.model;
         
         missing = isnan(thisData);
-        if invalidData(i) || (any(missing) && all(suppliedData))
+        if invalidData(i) && (NoSolve || any(missing))
+            self.model.infeasible = 1;
+            self.model.invalidParameters = true;
+        elseif invalidData(i)
             % Inconsistent repeated entries, nonzero structural zeros and
             % explicit NaNs are invalid only for the affected sample.
             output = createOutputStructure(-10);
@@ -236,7 +250,8 @@ elseif isequal(subs.type,'{}')
             varargout{4}{i} = [];
             start = start + self.dimin(2);
             continue
-        elseif any(missing)
+        end
+        if any(missing)
             % Partial elimination
             self.instatiatedvalues(parameterMap(~missing)) = thisData(~missing);
             currentParametricIndex = self.model.parameterIndex(~missing);
@@ -246,13 +261,7 @@ elseif isequal(subs.type,'{}')
             
             [self.model,keptvariablesIndex] = instantiate(self,currentParametricIndex,thisData(:),allParametricIndex,false);
             if self.model.infeasible
-                % Elimination can stop midway through a substitution.
-                invalid = isfield(self.model,'invalidParameters');
-                self.model = originalModel;
-                self.model.infeasible = 1;
-                if invalid
-                    self.model.invalidParameters = true;
-                end
+                self.model = failedInstance(originalModel,self.model);
                 keptvariablesIndex = 1:length(self.model.c);
             end
             if ~isempty(self.lastsolution)
@@ -294,7 +303,10 @@ elseif isequal(subs.type,'{}')
         if ~NoSolve && ~self.model.infeasible && ~isempty(self.model.semicont_variables)
             self.model = restrictSemicontinuousDomains(self.model);
         end
-        if ~self.model.infeasible
+        if NoSolve && self.model.infeasible
+            self.model = failedInstance(originalModel,self.model);
+        end
+        if ~self.model.infeasible || NoSolve
             if self.model.options.warmstart
                 if ~isempty(self.lastsolution)
                     self.model.x0 = zeros(length(self.model.c),1);
@@ -423,6 +435,14 @@ elseif isequal(subs.type,'{}')
     end
     varargout{5} = self;
     varargout{6} = output;
+end
+
+function model = failedInstance(model,failed)
+% Elimination can stop midway. Keep a consistent model and propagate the
+% status when the remaining inputs are assigned or scenarios are merged.
+model.infeasible = 1;
+if isfield(failed,'invalidParameters')
+    model.invalidParameters = true;
 end
 
 function output = solveLinearProgram(model)

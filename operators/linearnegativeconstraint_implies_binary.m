@@ -1,4 +1,4 @@
-function F = linearnegativeconstraint_implies_binary(f,X,M,m,eps);
+function F = linearnegativeconstraint_implies_binary(f,X,M,m,eps,discrete)
 % Big-M for f<=0 implies X==1. Assumes f and X vectors of same size
 
 if nargin < 3 | isempty(M)
@@ -16,13 +16,10 @@ if length(X) ~= length(f)
     error('Inconsistent sizes in linearnegativeconstraint_implies_binary: Report bug');
 end
 
-% f < -eps implies X==1
-if all(all(getbase(f)==fix(getbase(f))))
-    xv = getvariables(f);
-    if all(ismember(xv,yalmip('intvariables')) | ismember(xv,yalmip('binvariables')))
-        % This is an integer expression so we can use a really large margin
-        F = [f >= 0.5 + (m-0.5).*X];
-        return
-    end
+% X==0 requires f>0. This is exactly f>=1 on integer-affine rows.
+if nargin < 6
+    discrete = repmat(isIntegerAffineArgument(f,true),numel(f),1);
 end
-F = [f >= -eps + (m+eps).*X];
+margin = -eps*ones(numel(f),1);
+margin(discrete) = 1;
+F = [f >= margin + (m-margin).*X];

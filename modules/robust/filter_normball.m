@@ -41,10 +41,10 @@ if ops.verbose
     disp([' - Eliminating uncertainty using explicit maximization of ' norm_p])
 end
 
-if strcmp(norm_p,'inf-norm') && is(X,'linear')
-    % An affine row has a numeric coefficient for each box coordinate.
-    % Minimize all rows at their adverse endpoints in one sparse pass.
-    if any(Zmodel.lb>Zmodel.ub)
+if is(X,'linear')
+    % With numeric uncertainty coefficients the support function of
+    % every row can be evaluated directly on the sparse basis.
+    if strcmp(norm_p,'inf-norm') && any(Zmodel.lb>Zmodel.ub)
         error('The uncertainty box is empty.');
     end
     vars = getvariables(X);
@@ -56,7 +56,23 @@ if strcmp(norm_p,'inf-norm') && is(X,'linear')
     B = getbase(X);
     C = B(:,1+find(isw));
     idx = loc(isw);
-    offset = B(:,1) + min(C,0)*Zmodel.ub(idx) + max(C,0)*Zmodel.lb(idx);
+    switch norm_p
+        case 'inf-norm'
+            offset = B(:,1) + min(C,0)*Zmodel.ub(idx) + max(C,0)*Zmodel.lb(idx);
+        case {'1-norm','2-norm'}
+            scale = full(max(abs(C),[],2));
+            support = Zmodel.r*scale;
+            if strcmp(norm_p,'2-norm')
+                % Scale each nonzero row before squaring to avoid overflow
+                % and underflow even for highly disparate coefficients.
+                [row,~,a] = find(C);
+                a = a(:)./scale(row(:));
+                support = support.*sqrt(accumarray(row(:),a.^2,[size(C,1) 1]));
+            end
+            offset = B(:,1) + C*Zmodel.center(idx(:)) - support;
+        otherwise
+            error('The detected norm-ball has not been implemented yet')
+    end
     A = B(:,1+find(~isw));
     keep = any(A,2);
     if any(offset(~keep)<0)

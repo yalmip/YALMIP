@@ -2,6 +2,45 @@ function tests = test_robust_norm_support
 tests = functiontests(localfunctions);
 end
 
+function testSparseAffineRows(testCase)
+w = sdpvar(3,1);
+t = sdpvar(3,1);
+c = [1;2;3];
+ops = sdpsettings('solver','linprog','verbose',0);
+support = [4 5];
+for p = [1 2]
+    F = [norm(w-c,p)<=2,uncertain(w), ...
+        t>=[3*w(3)-4*w(1);-2*w(1);5]];
+    sol = optimize(F,sum(t),ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(t),[5+2*support(p);2;5],'AbsTol',1e-7);
+end
+end
+
+function testExtremeNormCoefficients(testCase)
+w = sdpvar(2,1);
+t = sdpvar(2,1);
+ops = sdpsettings('verbose',0);
+vars.w_variables = getvariables(w);
+Z.center = zeros(2,1);
+for scale = [1e-200 1e200 4e307]
+    Z.r = 1/scale;
+    G = lmi(t>=scale*[3*w(1)-4*w(2);w(1)]);
+    F = filter_normball(G,Z,t,w,w,'2-norm',ops,vars);
+    verifyEqual(testCase,full(getbase(sdpvar(F))),[[-5;-1] eye(2)],'AbsTol',1e-12);
+end
+end
+
+function testMixedQuadraticUncertainty(testCase)
+w = sdpvar(2,1);
+t = sdpvar(2,1);
+% The maximum product on the unit disk is attained at equal coordinates.
+F = [norm(w)<=1,uncertain(w),t>=[w(1)*w(2);sum(w)]];
+sol = optimize(F,sum(t),sdpsettings('solver','sedumi','verbose',0));
+assertEqual(testCase,sol.problem,0,sol.info);
+verifyEqual(testCase,value(t),[.5;sqrt(2)],'AbsTol',1e-6);
+end
+
 function testScaledTranslatedCones(testCase)
 w = sdpvar(2,1);
 t = sdpvar(1);

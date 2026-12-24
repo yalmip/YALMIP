@@ -75,8 +75,13 @@ end
 [V,D] = eig(full(Qlin));
 V = real(V);
 D = real(D);
-V(abs(V)<1e-11) = 0;
-D(abs(D)<1e-11) = 0;
+% Small eigenvalues can have a large objective contribution on wide boxes.
+% Keep the original formulation when the diagonal coefficients would be
+% too small to resolve reliably in the rotated relaxation.
+d = abs(diag(D));
+if any(d > 0 & d < 1e-11)
+    return
+end
 lb = p.lb(linear);
 ub = p.ub(linear);
 Z = V';
@@ -104,12 +109,16 @@ if size(p.F_struc,1)>0
     bbounds = [ub;-lb];
     keep = find(~isinf(bbounds));
     if ~isempty(keep)
-        pnew.F_struc = [pnew.F_struc;bbounds(keep) -Abounds(keep,:) zeros(length(keep),n)];       
+        % The original bounds are now linear rows, before any cones.
+        last = pnew.K.f + pnew.K.l;
+        rows = [bbounds(keep) -Abounds(keep,:) zeros(length(keep),n)];
+        pnew.F_struc = [pnew.F_struc(1:last,:);rows;pnew.F_struc(last+1:end,:)];
         pnew.K.l = pnew.K.l + length(keep);
     end
 end
 
 pnew.variabletype = [zeros(1,n) ones(1,n)*2];
+pnew.linears = 1:n;
 pnew.monomtable = [eye(n);2*eye(n)];
 pnew.monomtable(2*n,2*n) = 0;
 pnew.lb =-inf(2*n,1);
@@ -138,10 +147,11 @@ if p.options.bmibnb.diagonalize == -1
     pnew.delayedconvex = [];
     p.upper=inf;
     pnew.upper=inf;
-    [output1,cost1,~,timing] = solvelower(fakeBounds(defineQuadratics(fakeLowerModel(pnew))),p.options,p.solver.lowersolver.call,[],[],timing);
+    pnew = defineQuadratics(pnew);
+    [output1,cost1,~,timing] = solvelower(fakeBounds(fakeLowerModel(pnew)),p.options,p.solver.lowersolver.call,[],[],timing);
     [output2,cost2,~,timing] = solvelower(fakeBounds(fakeLowerModel(p)),p.options,p.solver.lowersolver.call,[],[],timing);
-    [upper_cost1,x_u1] = quickCost(pnew,output1.Primal);
-    [upper_cost2,x_u2] = quickCost(p,output2.Primal);
+    [upper_cost1,x_u1] = quickCost(pnew,output1);
+    [upper_cost2,x_u2] = quickCost(p,output2);
     timing.lowersolve = timing.lowersolve + toc(tstart);
     if output1.problem && output2.problem
         % both had issues. Let's assume diagonal is better
@@ -167,6 +177,7 @@ if p.options.bmibnb.diagonalize == -1
             if upper_cost1 < upper
                 upper = upper_cost1;
                 x_min(p.linears)=V*x_u1(pnew.linears);
+                x_min = evaluate_nonlinear(p,x_min);
             end
             pnew = p;
             pnew.V = [];
@@ -180,6 +191,7 @@ if p.options.bmibnb.diagonalize == -1
             if upper_cost2 < upper
                 upper = upper_cost2;
                 x_min(pnew.linears)=V'*x_u2(p.linears);
+                x_min = evaluate_nonlinear(pnew,x_min);
             end
             if p.options.verbose>=0;display('* -Diagonalized QP.');end
         end
@@ -198,15 +210,20 @@ pnew.EqualityConstraintState=[];
 pnew.EqualityConstraintState=[];
 pnew.InequalityConstraintState=[];
 
-function [q,z] = quickCost(p,x)
-q = 0;
-z=[];
-for i = 1:size(p.monomtable,1)
-    j = find(p.monomtable(i,:));
-    v = x(j);
-    w = p.monomtable(i,j);
-   	z =[z;prod(v(:).^w(:))];
-    q = q + p.c(i)*z(i);
+function [q,z] = quickCost(p,output)
+% A trial relaxation can provide an incumbent only after the actual
+% monomials have been evaluated and the original constraints checked.
+q = inf;
+z = zeros(length(p.c),1);
+if output.problem || numel(output.Primal) ~= numel(p.c)
+    return
+end
+x = min(p.ub,max(p.lb,output.Primal(:)));
+z = evaluate_nonlinear(p,x);
+res = constraint_residuals(p,z);
+if all(res(1:p.K.f) >= -p.options.bmibnb.eqtol) && ...
+        all(res(1+p.K.f:end) >= -p.options.bmibnb.pdtol)
+    q = computecost(p.f,p.c,p.Q,z,p);
 end
 
 function p = defineQuadratics(p)

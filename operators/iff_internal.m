@@ -21,6 +21,8 @@ if isa(X,'lmi') & isa(Y,'sdpvar')
     Y = temp;
 end
 
+[X,FX] = normalizeLogicOperand(X);
+[Y,FY] = normalizeLogicOperand(Y);
 if isa(X,'sdpvar') & isa(Y,'sdpvar')
     % user presumably works with binary variables
     varargout{1} = [Y == X];
@@ -55,25 +57,9 @@ elseif isa(X,'lmi') & isa(Y,'lmi')
     C2 =  iff_internal(d,Y,zero_tolerance);
     varargout{1} = [C1,C2];
 end
-
-function f = normalizeDiscreteRows(f)
-% A positive common scale does not change the truth of a row. Remove it
-% so that the integer gap applies also to e.g. .1*x + .15*y <= .25.
-B = getbase(f);
-fractional = any(B~=fix(B),2);
-if ~any(fractional)
-    return
+if ~isempty(FX) || ~isempty(FY)
+    varargout{1} = [FX,FY,varargout{1}];
 end
-declared = [yalmip('tempintvariables') yalmip('tempbinvariables')];
-other = find(~ismember(getvariables(f),declared));
-rows = find(fractional & ~any(B(:,other+1),2));
-for i = rows(:)'
-    unit = discreteCommonUnit(nonzeros(B(i,:)));
-    if unit>0
-        B(i,:) = round(B(i,:)/unit);
-    end
-end
-f = setbase(f,B);
 
 function F = binary_iff_lp(X,f,zero_tolerance)
 % X == 1    <=>   f<=0
