@@ -118,6 +118,7 @@ p.dpos  = 0;        % used for debugging
 p.lower = -inf;
 p.spliton = [];
 lower   = NaN;
+terminalLower = inf;
 gap     = inf;
 stack   = [];
 solved_nodes = 0;
@@ -311,7 +312,7 @@ while go_on
     if ~time_ok
         info_text = 'Time-out during bound propagation';
         keep_digging = 0; 
-        cost = inf;
+        cost = p.lower;
     elseif p.feasible
         
         % *********************************************************************
@@ -389,7 +390,9 @@ while go_on
                 % Unbounded
                 if output.problem == 2
                     cost = -inf;
-                elseif output.problem == 4
+                elseif output.problem == 3 || output.problem == 4
+                    % An interrupted relaxation's primal objective is not
+                    % a certified lower bound. Keep the inherited bound.
                     cost = p.lower;
                 end
                 
@@ -413,7 +416,8 @@ while go_on
                 
                 relgap = 100*(upper-lower)/(1+abs(upper));
                 relgap_too_big = (isinf(lower) | isnan(relgap) | relgap>options.bmibnb.relgaptol);
-                if cost<upper-1e-5 & relgap_too_big
+                % Respect tight requested gaps even for small objectives.
+                if cost<upper-min(1e-5,options.bmibnb.absgaptol) && relgap_too_big
                     
                     z = evaluate_nonlinear(p,x);
                     
@@ -523,40 +527,20 @@ while go_on
         node = [];
         spliton = branchvariable(p,options,x);
         if ismember(spliton,p.complementary)
-            i = find(p.complementary(:,1) == spliton);
-            if isempty(i)
-                i = find(p.complementary(:,2) == spliton);
-            end
-            % Either v1 or v2 is zero
-            v1 = p.complementary(i,1);
-            v2 = p.complementary(i,2);
-            gap_over_v1 = (p.lb(v1)<=0) & (p.ub(v1)>=0) & (p.ub(v1)-p.lb(v2))>0;
-            gap_over_v2 = (p.lb(v2)<=0) & (p.ub(v2)>=0) & (p.ub(v2)-p.lb(v2))>0;
-            
-            if gap_over_v1
-                pp = p;
-                pp.complementary( find((pp.complementary(:,1)==v1) | (pp.complementary(:,2)==v1)),:)=[];
-                node = savetonode(pp,v1,0,0,-1,x,cost,p.EqualityConstraintState,p.InequalityConstraintState,p.cutState);
-                node.bilinears = p.bilinears;
-%                 if any(isinf(node.lb) & node.lb > 0)
-%                     1
-%                 end
-                node = updateonenonlinearbound(node,spliton);
-                if all(node.lb <= node.ub)
-                    node.branchwidth=[];
-                    stack = push(stack,node);
+            % Split on one unsatisfied pair, even if a variable occurs in
+            % several products. Each child fixes one of its factors to zero.
+            pairs = p.complementary(any(p.complementary==spliton,2),:);
+            fixedZero = p.lb==0 & p.ub==0;
+            i = find(~fixedZero(pairs(:,1)) & ~fixedZero(pairs(:,2)),1);
+            for v = reshape(pairs(i,:),1,[])
+                if p.lb(v)>0 || p.ub(v)<0
+                    continue
                 end
-            end
-            if gap_over_v2
                 pp = p;
-                %pp.complementary(i,:)=[];
-                pp.complementary( find((pp.complementary(:,1)==v2) | (pp.complementary(:,2)==v2)),:)=[];
-                node = savetonode(pp,v2,0,0,-1,x,cost,p.EqualityConstraintState,p.InequalityConstraintState,p.cutState);
+                pp.complementary(any(pp.complementary==v,2),:) = [];
+                node = savetonode(pp,v,0,0,-1,x,cost,p.EqualityConstraintState,p.InequalityConstraintState,p.cutState);
                 node.bilinears = p.bilinears;
-                node = updateonenonlinearbound(node,spliton);
-%               if any(isinf(node.lb) & node.lb > 0)
-%                     1
-%               end
+                node = updateonenonlinearbound(node,v);
                 if all(node.lb <= node.ub)
                     node.branchwidth=[];
                     stack = push(stack,node);
@@ -612,6 +596,11 @@ while go_on
         if ~isempty(stack)
             lower = min([stack.lower]);
         end
+    elseif cost < upper
+        % A width or numerical cutoff can leave a strict relaxation gap.
+        % This node no longer needs memory on the stack, but its bound
+        % still participates in the global optimality certificate.
+        terminalLower = min(terminalLower,cost);
     end
     
     if ~isempty(p)
@@ -624,17 +613,16 @@ while go_on
     p = propagate_forbidden_region(p);
     
     if isempty(p)
-        if ~isinf(upper)
-            relgap = 0;
-            lower = upper;
-        end
-        if isinf(upper) & isinf(lower)
-            relgap = inf;
-        end
+        lower = upper;
         depth = 0;
     else
-        relgap = 100*(upper-lower)/(1+max(abs(lower)+abs(upper))/2);
         depth = p.depth;
+    end
+    lower = min(lower,terminalLower);
+    if isfinite(lower) && isfinite(upper)
+        relgap = 100*(upper-lower)/(1+(abs(lower)+abs(upper))/2);
+    else
+        relgap = inf;
     end
     History.lower = [History.lower lower];
     History.upper = [History.upper upper];
@@ -679,12 +667,16 @@ while go_on
     lastUpper = upper;
 end
 
+stalled = ~any_nodes && terminalLower<upper && relgap_too_big && absgap_too_big && ...
+    (isinf(upper) || (uppertarget_not_met && lowertarget_not_met));
 if options.bmibnb.verbose>0
     fprintf(['* Finished.  Cost: ' num2str(upper) ' (lower bound: ' num2str(lower) ', relative gap ' num2str(relgap) '%%)\n']);
     if ~time_ok
         fprintf(['* Termination due to time limit \n']);
     elseif ~iter_ok
         fprintf(['* Termination due to iteration limit \n']);
+    elseif stalled
+        fprintf('* Termination with unresolved node bounds\n');
     elseif ~any_nodes
         fprintf(['* Termination with all nodes pruned \n']);
     elseif ~relgap_too_big
@@ -702,6 +694,11 @@ end
 
 if ~time_ok || ~iter_ok
     problem = 3;
+elseif stalled
+    problem = 5;
+    if isinf(upper)
+        x_min(:) = nan;
+    end
 end
 
 % *************************************************************************

@@ -26,7 +26,8 @@ function output = bmibnb(p)
 % bmibnb.lpreduce       - Improve variable bounds using LP (-1 BMIBNB decides, 0 means no reduction, 1 means all variables)
 % bmibnb.lowrank        - Partition variables into two disjoint sets and branch on smallest [ 0|1 (0)]
 % bmibnb.roottight      - Improve variable bounds in root using full problem (-1 BMIBNB decides, 0 off, 1 on)
-% bmibnb.vartol         - Cut tree when x_U-x_L < vartol on all branching variables
+% bmibnb.vartol         - Stop splitting at this width (relative to the widest
+%                         initial branching interval if all widths are below 1)
 % bmibnb.pdtol          - A number is declared non-negative if larger than...[ double (1e-6)]
 % bmibnb.eqtol          - A number is declared zero if abs(x) smaller than...[ double (1e-6)]
 
@@ -454,6 +455,12 @@ end
 % ******************************************[******************************
 if p.options.bmibnb.verbose>0
 	disp('* -More root-node bound-propagation');   
+end
+% A small change of units should not make the entire root box terminal.
+% Use the same width threshold for splitting and bound tightening.
+width = max(p.ub(p.branch_variables)-p.lb(p.branch_variables));
+if ~isempty(width) && width>0 && width<1
+    p.options.bmibnb.vartol = width*p.options.bmibnb.vartol;
 end
 p = presolveloop(p,upper);
 

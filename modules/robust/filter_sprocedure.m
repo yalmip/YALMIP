@@ -39,6 +39,15 @@ p = p(find(use));
 lambda = sdpvar(numel(p),1);
 Parameters = [recover(setdiff(depends(p),depends(w)));lambda];
 F_sprocedure = (lambda>=0);
+if isfield(uncertaintyModel{1},'cone')
+    % A variable cone axis must stay on the original sheet. Every
+    % Lorentz dual multiplier gives a nonnegative affine function there.
+    h = uncertaintyModel{1}.cone;
+    z = sdpvar(numel(h),numel(p),'full');
+    F_sprocedure = [F_sprocedure,cone(z)];
+    Parameters = [Parameters;z(:)];
+    p = p(:)-z'*h;
+end
 for i = 1:numel(p)
     F_sprocedure = [F_sprocedure, sos(p(i)-lambda(i)*g)];
 end

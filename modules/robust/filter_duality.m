@@ -98,6 +98,28 @@ for i = 1:length(X)
             end
         end
 
+        if Zmodel.K.e
+            % (a,b,c) is in the dual exponential cone precisely when
+            % (-b,-a,e*c) is in the primal cone, including the closed face.
+            zeta = sdpvar(3,Zmodel.K.e,'full');
+            Flocal = Flocal + expcone([-zeta(2,:);-zeta(1,:);exp(1)*zeta(3,:)]);
+            rows = top:top+numel(zeta)-1;
+            lhs1 = lhs1 + Zmodel.F_struc(rows,2:end)'*zeta(:);
+            lhs2 = lhs2 - Zmodel.F_struc(rows,1)'*zeta(:);
+            top = top + numel(zeta);
+        end
+        if any(Zmodel.K.p)
+            for j = 1:numel(Zmodel.K.p)
+                % The last row holds the exponent, not a dual coordinate.
+                rows = top:top+Zmodel.K.p(j)-2;
+                a = full(Zmodel.F_struc(rows(end)+1,1));
+                zeta = sdpvar(numel(rows),1);
+                Flocal = Flocal + pcone(zeta(1)/a,zeta(2)/(1-a),zeta(3:end),a);
+                lhs1 = lhs1 + Zmodel.F_struc(rows,2:end)'*zeta;
+                lhs2 = lhs2 - Zmodel.F_struc(rows,1)'*zeta;
+                top = top + Zmodel.K.p(j);
+            end
+        end
         if Zmodel.K.s(1) > 0
             for j = 1:length(Zmodel.K.s)
                 zeta = sdpvar(Zmodel.K.s(j));

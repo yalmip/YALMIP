@@ -82,7 +82,10 @@ switch nargin
         end
         
         % Convert to compatible matrices
-        if nx*mx==1
+        if nx*mx==0 || ny*my==0
+            y = [];
+            return
+        elseif nx*mx==1
             X = X*ones(ny,my);
             nx = ny;
             mx = my;
@@ -92,23 +95,36 @@ switch nargin
             my = mx;
         end
         
-        % Ok, done with error checks etc.
-        % Introduce one extended variable/element
-        % Lame code since we cannot call overloaded
-        % subsref from inside of SDPVAR object...
-        % This is most likely not a often used syntax,
-        % so performance is neglected here...
-        y = [];
-        for i = 1:nx
-            temp = [];
-            for j = 1:mx
-                Xij = extsubsref(X,i,j);
-                Yij = extsubsref(Y,i,j);
-                yij = min([Xij Yij]);
-                temp = [temp yij];
-            end
-            y = [y;temp];
+        if nx*mx==1
+            y = min([X Y]);
+            return
         end
+        % Each row is an independent minimum. Keep numeric pairs and
+        % infinities out of the operator map, as for a scalar reduction.
+        pairs = [reshape(X,[],1) reshape(Y,[],1)];
+        B = getbase(pairs);
+        if any(~isfinite(B(:,1)))
+            elements = cell(nx*mx,1);
+            for i = 1:numel(elements)
+                elements{i} = min(extsubsref(pairs,i,1:2));
+            end
+            y = reshape(vertcat(elements{:}),nx,mx);
+            return
+        end
+        active = any(reshape(any(B(:,2:end),2),[],2),2);
+        if all(active)
+            y = yalmip('defineMinPairs',pairs);
+        else
+            values = reshape(B(:,1),[],2);
+            y = min(values,[],2);
+            if any(active)
+                k = find(active);
+                y(k) = 0;
+                y = y + sparse(k,1:numel(k),1,numel(y),numel(k))* ...
+                    yalmip('defineMinPairs',extsubsref(pairs,k,1:2));
+            end
+        end
+        y = reshape(y,nx,mx);
         
     case 3
         

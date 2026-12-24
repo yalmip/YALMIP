@@ -308,6 +308,58 @@ switch varargin{1}
         return
         
         
+    case 'defineMinPairs'
+        % Register pairwise minima in one allocation. Reuse scalar
+        % reductions, including duplicate pairs in the same array.
+        X = clearconicinfo(clearcreationtime(varargin{2}));
+        first = numel(internal_sdpvarstate.ExtendedMap)+1;
+        map = zeros(1,size(X,1));
+        for i = 1:size(X,1)
+            Xi = X(i,:);
+            h = create_trivial_hash(Xi);
+            for j = find(internal_sdpvarstate.ExtendedMapHashes==h)
+                op = internal_sdpvarstate.ExtendedMap(j);
+                if strcmp(op.fcn,'min_internal') && isequal(Xi,op.arg{1},1)
+                    map(i) = j;
+                    break
+                end
+            end
+            if ~map(i)
+                j = numel(internal_sdpvarstate.ExtendedMap)+1;
+                internal_sdpvarstate.ExtendedMap(j).fcn = 'min_internal';
+                internal_sdpvarstate.ExtendedMap(j).arg = {Xi,[]};
+                internal_sdpvarstate.ExtendedMap(j).Hash = h;
+                internal_sdpvarstate.ExtendedMapHashes(j) = h;
+                map(i) = j;
+            end
+        end
+        n = numel(internal_sdpvarstate.ExtendedMap)-first+1;
+        if n>0
+            y = sdpvar(n,1);
+            ids = getvariables(y);
+            inputs = cell(1,n);
+            binary = false(1,n);
+            for i = 1:n
+                j = first+i-1;
+                Xi = internal_sdpvarstate.ExtendedMap(j).arg{1};
+                internal_sdpvarstate.ExtendedMap(j).var = y(i);
+                internal_sdpvarstate.ExtendedMap(j).computes = ids(i);
+                inputs{i} = getvariables(Xi);
+                if ~isempty(internal_sdpvarstate.binVariables)
+                    binary(i) = all(ismember(inputs{i},internal_sdpvarstate.binVariables)) && is(Xi,'lpcone');
+                end
+            end
+            internal_sdpvarstate.extVariables = [internal_sdpvarstate.extVariables ids];
+            internal_sdpvarstate.binVariables = [internal_sdpvarstate.binVariables ids(binary)];
+            % Each output depends only on the two arguments in its row.
+            rows = repelem(ids,cellfun(@numel,inputs));
+            internal_sdpvarstate.DependencyMap_i = [internal_sdpvarstate.DependencyMap_i rows];
+            internal_sdpvarstate.DependencyMap_j = [internal_sdpvarstate.DependencyMap_j inputs{:}];
+        end
+        y = recover([internal_sdpvarstate.ExtendedMap(map).computes]);
+        varargout{1} = setoperatorname(y,'min_internal');
+        return
+
     case {'define','definemulti'}
         
         if strcmpi(varargin{1},'define')

@@ -332,10 +332,8 @@ elseif isequal(subs.type,'{}')
                 % Forced solver selection permits nonlinear parameters at
                 % export. The instantiated model must actually be supported.
                 output = createOutputStructure(-4);
-            elseif strcmp(self.model.solver.call,'calllinprog')
-                output = solveLinearProgram(self.model);
             else
-                output = feval( self.model.solver.call, self.model );
+                output = solveInstance(self.model);
             end
 
             self.restartInfo = [];
@@ -385,15 +383,8 @@ elseif isequal(subs.type,'{}')
             end
         else
             if ~isempty(output.Primal)
-                % Make sure we map index 0 to Nans
-                % 0 corresponds to variables which weren't visible in
-                % problem
+                u = [u evaluateOutput(self,output.Primal)];
                 output.Primal = [nan;output.Primal];
-                assign(self.output.z,output.Primal(1+self.map));
-                if ~isempty(self.orginal_parameterIndex)
-                    assign(self.input.expression,self.instatiatedvalues(self.orginal_parameterIndex));
-                end
-                u = [u reshape(double(self.output.expression),self.dimout)];
             end
         end
         varargout{2}(i) = output.problem;
@@ -445,18 +436,41 @@ if isfield(failed,'invalidParameters')
     model.invalidParameters = true;
 end
 
-function output = solveLinearProgram(model)
-% Substitution can make an entire row tiny, e.g. p*x <= p. LINPROG
-% may discard its nonzero coefficients before testing feasibility.
-scale = full(max(abs(model.F_struc),[],2));
+function u = evaluateOutput(self,primal)
+% Nested operators use VALUE on the active solution. Install the sample
+% only during evaluation, even if an output callback throws.
+previous = yalmip('getsolution');
+cleanup = onCleanup(@()restoreSolution(previous));
+sample.variables = self.orginal_usedvariables(:);
+sample.optvar = primal;
+j = self.orginal_parameterIndex;
+sample.optvar(j) = self.instatiatedvalues(j);
+yalmip('setallsolution',sample);
+u = reshape(double(self.output.expression),self.dimout);
+
+function restoreSolution(previous)
+yalmip('setallsolution',previous);
+yalmip('setvalues',previous.values);
+
+function output = solveInstance(model)
+% Substitution can leave tiny coefficients even when the constant is
+% large, e.g. p*x <= 1e5*p. Scale only equality and LP rows, never
+% individual coordinates of a cone.
+n = model.K.f + model.K.l;
+scale = full(max(abs(model.F_struc(1:n,2:end)),[],2));
 rows = find(scale>0 & scale<sqrt(eps));
+if ~isempty(rows)
+    rows = rows(isfinite(model.F_struc(rows,1)./scale(rows)));
+end
 if ~isempty(rows)
     [i,j,v] = find(model.F_struc(rows,:));
     model.F_struc(rows,:) = sparse(i,j,v(:)./scale(rows(i(:))),numel(rows),size(model.F_struc,2));
 end
-output = calllinprog(model);
-if ~isempty(rows) && ~isempty(output.Dual)
-    output.Dual(rows) = output.Dual(rows)./scale(rows);
+output = feval(model.solver.call,model);
+if ~isempty(rows) && isnumeric(output.Dual) && isvector(output.Dual) && numel(output.Dual)>=n
+    % Return multipliers in the original row units, preserving orientation.
+    d = output.Dual(rows);
+    output.Dual(rows) = d(:)./scale(rows);
 end
 
 function model = restrictSemicontinuousDomains(model)

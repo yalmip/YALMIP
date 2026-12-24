@@ -6,8 +6,8 @@ if length(F_xw) == 0
     return;
 else
     
-    if any(Zmodel.K.q) | any(Zmodel.K.s)
-        error('Only polytope uncertainty supported in duality based robustification');
+    if any(Zmodel.K.q) || any(Zmodel.K.s) || any(Zmodel.K.e) || any(Zmodel.K.p)
+        error('Only polytope uncertainty is supported in vertex enumeration');
     else
         if isempty(intersect(depends(F_xw),getvariables(w)))
             F = F_xw;
@@ -16,21 +16,17 @@ else
             if any(isinf((separatedZmodel{1}.lb))) | any(isinf(separatedZmodel{1}.ub))
                 error('You have unbounded uncertain variables')
             else
-                % Branch only on free coordinates. Select the endpoints
-                % directly since lb+(ub-lb) can lose the upper endpoint.
-                lb = separatedZmodel{1}.lb(:);
-                ub = separatedZmodel{1}.ub(:);
-                free = find(lb~=ub);
-                n = length(free);
-                vertices = repmat(lb,1,2^n);
-                for i = 1:n
-                    high = logical(bitget(0:2^n-1,n-i+1));
-                    vertices(free(i),high) = ub(free(i));
+                % Project the box onto each constraint's coordinates.
+                % Shared adjustable auxiliaries must see the same vertex.
+                box = separatedZmodel{1};
+                if isempty(VariableType.aux_with_w_dependence)
+                    F = [];
+                    for j = 1:length(F_xw)
+                        F = F + enumerateBox(F_xw(j),w,box,VariableType,ops);
+                    end
+                else
+                    F = enumerateBox(F_xw,w,box,VariableType,ops);
                 end
-                if ops.verbose
-                    disp([' - Enumerated ' num2str(size(vertices,2)) ' vertices'])
-                end
-                F = replaceVertices(F_xw,w,vertices,VariableType,ops);
             end
             
         elseif length(uncertaintyTypes)==1 & isequal(uncertaintyTypes{1},'simplex')
@@ -150,6 +146,27 @@ else
     end
 end
 
+
+function F = enumerateBox(G,w,box,VariableType,ops)
+used = find(ismember(getvariables(w),depends(G)));
+if isempty(used)
+    F = G;
+    return
+end
+lb = box.lb(used(:));
+ub = box.ub(used(:));
+free = find(lb~=ub);
+n = numel(free);
+% Choose endpoints directly. Adding the width can lose the upper endpoint.
+vertices = repmat(lb,1,2^n);
+for i = 1:n
+    high = logical(bitget(0:2^n-1,n-i+1));
+    vertices(free(i),high) = ub(free(i));
+end
+if ops.verbose
+    disp([' - Enumerated ' num2str(size(vertices,2)) ' vertices'])
+end
+F = replaceVertices(G,w(used),vertices,VariableType,ops);
 
 function F = replaceVertices(F_xw,w,vertices,VariableType,ops)
 % Doing LP constraints in a vectorized manner saves a lot of time

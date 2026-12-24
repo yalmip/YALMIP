@@ -2,6 +2,18 @@ function tests = test_optimizer_outputs_and_layouts
 tests = functiontests(localfunctions);
 end
 
+function testExpressionOutputPreservesSolution(testCase)
+sdpvar p x y
+P = optimizer(x==p,x,lpOptions(),p,[x+1;abs(x-p-1);x^2]);
+assign([x;p;y],[88;99;7]);
+before = yalmip('getsolution');
+[v,s] = P{[1 2 3]};
+assertEqual(testCase,s,[0 0 0]);
+verifyEqual(testCase,v,[2 3 4;1 1 1;1 4 9],'AbsTol',1e-7);
+verifyEqual(testCase,yalmip('getsolution'),before);
+verifyEqual(testCase,value([x;p;y]),[88;99;7]);
+end
+
 function testEliminatedOperator(testCase)
 sdpvar a b x
 z = exp(a);

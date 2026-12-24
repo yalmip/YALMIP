@@ -62,6 +62,37 @@ assertEqual(testCase,s.problem,0,s.info);
 verifyEqual(testCase,value(y),[1;1;1;1;1;0;1],'AbsTol',1e-8);
 end
 
+function testScaledDiscreteConsequents(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+b = binvar(1);
+y = binvar(2,1);
+z = intvar(1);
+x = sdpvar(1);
+F = [-1<=z<=2,0<=x<=1,implies(b,[1e-10*y(1);x]>=[1e-10;.5]), ...
+    implies(b,1e-10*y(2)==1e-10),implies(b,1e-10*z>=2e-10)];
+for v = [0 1]
+    s = optimize([F,b==v],sum(y)+x+z,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value([y;x;z]),[v;v;.5*v;3*v-1],'AbsTol',1e-8);
+end
+end
+
+function testBinaryProductComparisons(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+b = binvar(4,1);
+c = binvar(4,1);
+y = binvar(4,6,'full');
+p = b.*c;
+F = [b==[0;0;1;1],c==[0;1;0;1], ...
+    implies(p>=1,y(:,1)),implies(y(:,2),p<=0), ...
+    iff(y(:,3),1e-10*p>=1e-10),iff(p<=0,y(:,4)), ...
+    implies(p,y(:,5)),implies(y(:,6),p==1)];
+s = optimize(F,sum(y*[1;-1;1;1;1;-1]),ops);
+assertEqual(testCase,s.problem,0,s.info);
+z = [0;0;0;1];
+verifyEqual(testCase,value(y),[z 1-z z 1-z z z],'AbsTol',1e-8);
+end
+
 function testImplicationArrayShapes(testCase)
 ops = sdpsettings('solver','intlinprog','verbose',0);
 for pattern = {[1 0],[1 0 1;0 1 1]}

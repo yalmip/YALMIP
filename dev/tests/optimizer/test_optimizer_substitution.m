@@ -345,6 +345,47 @@ assertEqual(testCase,s,zeros(1,5));
 verifyEqual(testCase,v,[0 1 1 1 1],'AbsTol',1e-7);
 end
 
+function testSmallCoefficientsWithLargerRHS(testCase)
+sdpvar p x
+ops = sdpsettings('solver','linprog','verbose',0);
+F = [0<=x<=5e5];
+% The RHS is 1e-5 at p=1e-10. It must not hide a tiny coefficient.
+P = optimizer([F,p*x<=1e5*p],-x,ops,p,x);
+[v,s,~,d] = P{[1 1e-10 1e-14 -1e-10]};
+assertEqual(testCase,s,zeros(1,4));
+verifyEqual(testCase,v,[1e5 1e5 1e5 5e5],'AbsTol',1e-7);
+verifyEqual(testCase,d{2}*1e-10,d{1},'AbsTol',1e-7);
+P = optimizer([F,p*x==1e5*p],-x,ops,p,x);
+[v,s] = P{[1e-10 -1e-10]};
+assertEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[1e5 1e5],'AbsTol',1e-7);
+end
+
+function testSmallRowsAcrossSolvers(testCase)
+sdpvar p x
+F = [0<=x<=5,p*x<=p];
+for solver = {'quadprog','intlinprog','sedumi'}
+    ops = sdpsettings('solver',solver{1},'verbose',0);
+    if strcmp(solver{1},'intlinprog')
+        G = [F,integer(x)];
+    else
+        G = F;
+    end
+    P = optimizer(G,-x,ops,p,x);
+    [v,s,~,d] = P{[1 1e-10 -1e-10]};
+    assertEqual(testCase,s,[0 0 0]);
+    verifyEqual(testCase,v,[1 1 5],'AbsTol',1e-6);
+    if ~strcmp(solver{1},'intlinprog')
+        verifyEqual(testCase,d{2}*1e-10,d{1},'AbsTol',1e-6);
+    end
+end
+% The small second coordinate of the cone must stay at its own scale.
+P = optimizer([F,cone([p*x;1],1.1)],-x,sdpsettings('solver','sedumi','verbose',0),p,x);
+[v,s] = P{1e-10};
+assertEqual(testCase,s,0);
+verifyEqual(testCase,v,1,'AbsTol',1e-6);
+end
+
 function testFailedDeferredScenarios(testCase)
 sdpvar p q x
 ops = sdpsettings('solver','linprog','verbose',0);

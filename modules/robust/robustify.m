@@ -133,15 +133,16 @@ end
 % Robust model
 F_robust = ([]);
 
-% Match identities exactly on each simplex. Polynomial inequalities
-% use the Polya relaxation only when the user requests it.
-if any(strcmp(Uncertainty.uncertaintyTypes,'simplex')) && ~ops.robust.forced_enumeration && ...
-        (~isnan(ops.robust.polya) || any(is(UncertainModel.F_xw,'equality')))
+% Match identities and handle products of independent simplexes exactly.
+% Higher degree inequalities require an explicit Polya order.
+simplexes = find(strcmp(Uncertainty.uncertaintyTypes,'simplex'));
+if ~isempty(simplexes) && ~ops.robust.forced_enumeration && ...
+        (~isnan(ops.robust.polya) || numel(simplexes)>1 || any(is(UncertainModel.F_xw,'equality')))
     F_polya = [];
     % Recursively apply Polya relaxation w.r.t each simplex
-    for i = find(strcmp(Uncertainty.uncertaintyTypes,'simplex'))
+    for i = simplexes
         [UncertainModel.F_xw, F_polya] = filter_polya(UncertainModel.F_xw+F_polya, ...
-            w(Uncertainty.uncertaintyGroups{i}),ops.robust.polya,Uncertainty.separatedZmodel{i}.simplexSum);
+            w(Uncertainty.uncertaintyGroups{i}),ops.robust.polya,Uncertainty.separatedZmodel{i}.simplexSum,w);
     end
     [UncertainModel.F_xw,F_robust] = pruneCertain(F_polya,F_robust,UncertainModel.F_xw,w);
 end
@@ -192,7 +193,8 @@ end
 
 % Pick out the uncertain linear equalities and robustify using duality if
 % user has opted for this or the uncertainty is conic.
-conic = ~isequal(Uncertainty.Zmodel.K.s,0) | ~isequal(Uncertainty.Zmodel.K.q,0);
+K = Uncertainty.Zmodel.K;
+conic = any(K.s) || any(K.q) || any(K.e) || any(K.p);
 if (conic | isequal(ops.robust.lplp,'duality')) & ~ops.robust.forced_enumeration
     F_lp = extractConstraints(UncertainModel.F_xw,'elementwise');
     UncertainModel.F_xw = UncertainModel.F_xw - F_lp;
@@ -207,7 +209,7 @@ end
 
 % Robustify remaining uncertain LP/SOCP/SDP constraints and robustify by
 % enumeration.
-F_conic = extractConstraints(UncertainModel.F_xw,{'sdp','socc','elementwise'});
+F_conic = extractConstraints(UncertainModel.F_xw,{'sdp','socc','vecsocp','expcone','pcone','elementwise'});
 UncertainModel.F_xw = UncertainModel.F_xw - F_conic;
 [F_temp,enumerationfailed] = filter_enumeration(F_conic,Uncertainty.Zmodel,x,w,ops,Uncertainty.uncertaintyTypes,Uncertainty.separatedZmodel,VariableType);
 if enumerationfailed
@@ -242,7 +244,7 @@ end
 % If there is anything left now, it means that we do not support it (such
 % as conic uncertainty in conic constraint)
 if length(UncertainModel.F_xw) > 0
-    if any(~islinear(UncertainModel.F_xw))
+    if any(~islinear(UncertainModel.F_xw)) || ~isempty(intersect(depends(UncertainModel.F_xw),getvariables(w)))
         error('There are some uncertain constraints which cannot be robustified by YALMIP')
     else
         F_robust = F_robust + UncertainModel.F_xw;

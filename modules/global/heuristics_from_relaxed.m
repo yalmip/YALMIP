@@ -26,7 +26,7 @@ end
 info_text = '';
 if relaxed_feasible
     this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
-    if (this_upper < (1-1e-5)*upper) & (this_upper < upper - 1e-5)
+    if this_upper < upper
         % Return the point that was checked and scored. The relaxation
         % may have extra columns beyond the variables of the upper model.
         x_min = x;

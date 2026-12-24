@@ -44,6 +44,22 @@ sol = optimize([U,t*w(1)^2==w(2)^2],t,ops);
 verifyEqual(testCase,sol.problem,1,sol.info);
 end
 
+function testProductsAcrossSimplexes(testCase)
+w = sdpvar(2,1);
+z = sdpvar(2,1);
+sdpvar t q
+U = [w>=0,sum(w)==1,z>=0,sum(z)==2,uncertain([w;z]),1<=q<=2];
+% Each term is affine in a single group. The largest product is 2.
+for N = [NaN 0 1]
+    ops = sdpsettings('solver','linprog','verbose',0,'robust.polya',N);
+    for expr = {sum(w)*sum(z),q*w(1)*z(2)}
+        sol = optimize([U,t>=expr{1}],t,ops);
+        assertEqual(testCase,sol.problem,0,sol.info);
+        verifyEqual(testCase,value(t),2,'AbsTol',1e-7);
+    end
+end
+end
+
 function testPolyaPreservesConeAndEquality(testCase)
 w = sdpvar(2,1);
 sdpvar t q x

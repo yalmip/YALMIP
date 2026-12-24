@@ -1,6 +1,39 @@
 function tests = test_operator_max
 tests = functiontests(localfunctions);
 
+function testPairwiseMin(testCase)
+X = sdpvar(2,3,'full');
+Y = sdpvar(2,3,'full');
+A = [1 5 -2;6 -1 4];
+B = [0 6 2;7 -4 5];
+assign(X,A);
+assign(Y,B);
+t = min(X,Y);
+verifyEqual(testCase,value(t),min(A,B));
+verifyEqual(testCase,value(min(X,1)),min(A,1));
+verifyEqual(testCase,value(min(inf,X)),A);
+D = yalmip('getdependence');
+verifyEqual(testCase,full(D(getvariables(t),[getvariables(X) getvariables(Y)])),[eye(6) eye(6)]);
+ops = sdpsettings('solver','intlinprog','verbose',0);
+for sign = [-1 1]
+    s = optimize([X==A,Y==B],sign*sum(t(:)),ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),min(A,B),'AbsTol',1e-8);
+end
+
+function testPairwiseMinMetadata(testCase)
+sdpvar x z
+a = binvar(1);
+b = binvar(1);
+u = min(x,z);
+t = min([a;x;x;4;x+1],[b;z;z;3;z-1]);
+verifyTrue(testCase,ismember(getvariables(t(1)),yalmip('binvariables')));
+verifyFalse(testCase,ismember(getvariables(t(2)),yalmip('binvariables')));
+verifyEqual(testCase,getvariables(t(2:3)),getvariables(u));
+verifyEqual(testCase,t(4),3);
+% The opposite constant offsets cancel in the hash.
+verifyNotEqual(testCase,getvariables(t(5)),getvariables(u));
+
 function test1(testCase)
 % Test for bug #345
 a=sdpvar(1,1);

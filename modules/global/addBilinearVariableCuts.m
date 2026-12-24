@@ -45,6 +45,13 @@ if any(~square)
     cols = repmat([one z(i)+1 x(i)+1 y(i)+1]',4,1);
     vals = [xl.*yl one -yl -xl, xu.*yu one -yu -xu, ...
         -xu.*yl -one yl xu, -xl.*yu -one yu xl]';
+    % A product of two small factors can be below the LP feasibility
+    % tolerance even when its objective contribution is large. Normalize
+    % the slopes, limiting the largest multiplier on the product column.
+    scale = max(max(-xl,xu),max(-yl,yu));
+    if any(scale<1)
+        vals = bsxfun(@rdivide,vals,max(sqrt(eps),min(1,scale))');
+    end
 end
 if any(square)
     i = square;
@@ -58,6 +65,10 @@ if any(square)
     c = repmat([one z(i)+1 x(i)+1]',6,1);
     v = [-U.*L -one L+U, L.*L one -2*L, U.*U one -2*U, ...
         A.*A one -2*A, B.*B one -2*B, M.*M one -2*M]';
+    scale = max(-L,U);
+    if any(scale<1)
+        v = bsxfun(@rdivide,v,max(sqrt(eps),min(1,scale))');
+    end
     rows = [rows(:);r(:)];
     cols = [cols(:);c(:)];
     vals = [vals(:);v(:)];

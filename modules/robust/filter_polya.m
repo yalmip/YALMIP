@@ -1,10 +1,14 @@
-function [F_xw,F_polya] = filter_polya(F_xw,w,N,simplexSum)
+function [F_xw,F_polya] = filter_polya(F_xw,w,N,simplexSum,allw)
 
 if nargin < 4
     simplexSum = 1;
 end
+if nargin < 5
+    allw = w;
+end
 F_polya = [];
 wvars = getvariables(w);
+allvars = getvariables(allw);
 mt = yalmip('monomtable');
 if ~isscalar(N) || (~isnan(N) && (~isfinite(N) || N<0 || N~=ceil(N)))
     error('The power in robust.polya must be a non-negative integer');
@@ -17,12 +21,22 @@ removeF = false(length(F_xw),1);
 for i = 1:length(F_xw)
     block = F_xw(i);
     equality = is(block,'equality');
-    if ~equality && (isnan(N) || ~(is(block,'sdp') || is(block,'elementwise')))
+    if ~equality && ~(is(block,'sdp') || is(block,'elementwise'))
         continue
     end
-    degrees = sum(mt(getvariables(block),wvars),2);
-    if (equality && ~any(degrees)) || (~equality && ~any(degrees>1))
+    vars = getvariables(block);
+    degrees = sum(mt(vars,wvars),2);
+    if ~any(degrees) || (~equality && isnan(N) && any(degrees>1))
         continue
+    end
+    order = N;
+    if ~equality && ~any(degrees>1)
+        % Products across independent groups are affine in this simplex
+        % alone. Its vertex conditions are exact, with no elevation.
+        if ~any(sum(mt(vars(degrees>0),allvars),2)>1)
+            continue
+        end
+        order = 0;
     end
     Fi = sdpvar(block);
     if equality
@@ -43,7 +57,7 @@ for i = 1:length(F_xw)
             end
         end
     elseif is(block,'sdp')
-        C = polyaCoefficients(Fi,w,N,simplexSum);
+        C = polyaCoefficients(Fi,w,order,simplexSum);
         for k = 1:size(C,1)
             Q = reshape(C(k,:),size(Fi));
             if isa(Q,'sdpvar')
@@ -54,7 +68,7 @@ for i = 1:length(F_xw)
         end
     else
         for k = 1:numel(Fi)
-            ci = polyaCoefficients(Fi(k),w,N,simplexSum);
+            ci = polyaCoefficients(Fi(k),w,order,simplexSum);
             if isa(ci,'sdpvar')
                 F_polya = F_polya + (ci >= 0);
             elseif any(ci < 0)

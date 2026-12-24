@@ -64,12 +64,12 @@ switch settype(Y)
         
     case 'elementwise' % X --> (Y(:)>=0)
         Y = sdpvar(Y);
-        Y = Y(:);
+        Y = normalizeDiscreteRows(Y(:));
         F = binary_implies_linearnegativeconstraint(-Y,X);
         
     case 'equality'    % X --> (Y(:)==0)
         Y = sdpvar(Y);
-        Y = Y(:);
+        Y = normalizeDiscreteRows(Y(:));
         [M,m,infbound]=derivebounds(Y);
         if infbound
             warning('You have unbounded variables in IMPLIES leading to a lousy big-M relaxation. Read more https://yalmip.github.io/faq/warningbigm/');                        

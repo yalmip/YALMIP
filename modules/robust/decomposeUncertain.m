@@ -14,6 +14,7 @@ end
 % Note that this analysis might also declare som of the auxiliary variables
 % as simple uncertain variables. It might also create a new objective
 % function in order to have all uncertainty in the constraints
+F = unstackUncertainCones(lmi(F),w);
 F_original = F;
 [VariableType,F_x,F_w,F_xw,h] = robust_classify_variables_newest(F,h,ops,w);
 
@@ -45,6 +46,7 @@ end
 % inequalities. We keep information about quadratic expression though, in
 % order to use them if possible in 2-norm explicit maximization
 F_w = convertquadratics(F_w);
+F_w = simplifyConeSections(F_w);
 
 % Auxiliary projection needs the cone types here. Otherwise defer this
 % conversion until robustify has substituted fixed uncertainties.
@@ -76,7 +78,14 @@ Zmodel = recoverUncertaintyEqualities(Zmodel);
 % The uncertainty model is in the full w-space. However, it might
 % happen that the uncertainty is separable. Find groups of uncertain
 % variables that can/should be treated separately.
-uncertaintyGroups = findSeparate(Zmodel);
+hasOtherCones = any(Zmodel.K.e) || any(Zmodel.K.p);
+if hasOtherCones
+    % Keep the entire cone description for the dual filter. The interval
+    % and ball classifiers only work with linear, SOC and SDP blocks.
+    uncertaintyGroups = {1:numel(Zmodel.c)};
+else
+    uncertaintyGroups = findSeparate(Zmodel);
+end
 
 if ops.verbose
     dispsilent(ops.verbose,[' - Detected ' num2str(length(uncertaintyGroups)) ' independent group(s) of uncertain variables']);
@@ -115,7 +124,7 @@ if ~isempty(VariableType.aux_with_w_dependence)
         VariableType.x_variables = unique([VariableType.aux_with_w_dependence(:)' VariableType.x_variables(:)' getvariables(xnew)]);
     elseif strcmp('enumeration',ops.robust.auxreduce)
         % Uncertainty model is polytopic, hence enumeration can be used.
-        if  isequal(Zmodel.K.s,0) & isequal(Zmodel.K.q,0)
+        if ~hasOtherCones && ~any(Zmodel.K.s) && ~any(Zmodel.K.q)
             dispsilent(ops.verbose,[' - Using enumeration to deal with uncertainty dependent auxilliary variables']);
             ops.robust.lplp = 'enumeration';
         else
@@ -147,20 +156,15 @@ if numel(uncertaintyGroups)==numel(Zmodel.c) && Zmodel.K.f==0 && ...
         uncertaintyGroups = {1:numel(Zmodel.c)};
     end
 end
-separatedZmodel = separateUncertainty(Zmodel,uncertaintyGroups);
-
-% Conversion of bounded variables that have been modelled using
-% the norm operator (remove the epigraph variable to ensure explicit
-% maximization is used). This will be generalized in the next version
-used = depends(F_xw);
-[separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,used);
-
-% Code will be added to detect uncertainty cases in a more general and
-% modular way. Additional code will also be added to find hidden simple
-% structures, such as norm(w,1)<1, which currently is treated as a general
-% polytopic uncertainty, since the expansion hides the simplicity
-% 'Bounds', 'Simplex', 'Conic', 'Polytopic', '2-norm', '1-norm', 'inf-norm'
-[uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w,used);
+if hasOtherCones
+    separatedZmodel = {Zmodel};
+    uncertaintyTypes = {'unclassified'};
+else
+    separatedZmodel = separateUncertainty(Zmodel,uncertaintyGroups);
+    used = depends(F_xw);
+    [separatedZmodel, uncertaintyGroups] = convertUncertaintyGroups(separatedZmodel,uncertaintyGroups,VariableType,used);
+    [uncertaintyTypes,separatedZmodel,uncertaintyGroups] = classifyUncertainty(separatedZmodel,uncertaintyGroups,w,used);
+end
 
 % Misplaced constraints. Really isn't uncertain, but when we expanded an
 % uncertain operator, a new auxilliary variable was introduced, but has not
@@ -209,6 +213,57 @@ if isempty(w)
     else
         error('There is no uncertainty definition in the model.')
     end
+end
+
+function F = simplifyConeSections(F)
+% Fixed axes often describe ordinary intervals or balls. Reduce these
+% exactly so linear robust counterparts do not need a native cone solver.
+remove = false(length(F),1);
+added = [];
+for k = find(is(F,'expcone') | is(F,'pcone'))'
+    G = F(k);
+    v = sdpvar(G);
+    if size(v,2)~=1
+        continue
+    end
+    if is(G,'expcone')
+        yz = v(2:3);
+        if ~isnumeric(yz)
+            continue
+        end
+        y = yz(1);
+        z = yz(2);
+        if y<0 || z<0 || (y>0 && z==0)
+            error('YALMIP:EmptyUncertaintySet','The exponential cone section is empty.')
+        elseif y==0
+            bound = 0;
+        elseif abs(z-y)<=y/2
+            % Close large axes can have identical rounded logarithms.
+            bound = y*log1p((z-y)/y);
+        else
+            bound = y*(log(z)-log(y));
+        end
+        added = added + (v(1)<=bound);
+    else
+        xy = v(1:2);
+        if ~isnumeric(xy)
+            continue
+        elseif any(xy<0)
+            error('YALMIP:EmptyUncertaintySet','The power cone section is empty.')
+        end
+        a = v(end);
+        radius = xy(1)^a*xy(2)^(1-a);
+        tail = v(3:end-1);
+        if numel(tail)==1
+            added = added + (-radius<=tail<=radius);
+        else
+            added = added + cone(tail,radius);
+        end
+    end
+    remove(k) = true;
+end
+if any(remove)
+    F = F(find(~remove)) + added;
 end
 
 function model = recoverUncertaintyEqualities(model)
@@ -478,18 +533,23 @@ end
 % A bit redundant code should be integrated with the case above
 for i = 1:length(separatedZmodel)
     if strcmp(uncertaintyTypes{i},'unclassified')
-        if ~any(separatedZmodel{i}.K.s > 0) &  separatedZmodel{i}.K.l==0 & separatedZmodel{i}.K.f==0 & length(separatedZmodel{i}.K.q)==1
+        K = separatedZmodel{i}.K;
+        if ~any(K.s) && K.l==0 && K.f==0 && isscalar(K.q) && K.q>0
             % 1 single SOCP ||Ax+b|| <= cx+d
             A = separatedZmodel{i}.F_struc(2:end,2:end);
             b = separatedZmodel{i}.F_struc(2:end,1);
             c = separatedZmodel{i}.F_struc(1,2:end);
             d = separatedZmodel{i}.F_struc(1,1);
-            if min(eig(full(A'*A-c'*c)))
+            if nnz(A'*A-c'*c)
                 % Originates in a quadratic constraint
                 rhs = c*w(uncertaintyGroups{i}(:))+d;
                 lhs = A*w(uncertaintyGroups{i}(:))+b;
                 uncertaintyTypes{i} = 'quadratic';                
                 separatedZmodel{i}.g = rhs^2-lhs'*lhs;
+                if nnz(c)
+                    % Squaring loses the orientation of a variable axis.
+                    separatedZmodel{i}.cone = [rhs;lhs];
+                end
                 separatedZmodel{i}.center = [];
                 separatedZmodel{i}.r = [];
             end
