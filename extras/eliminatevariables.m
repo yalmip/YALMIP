@@ -34,15 +34,32 @@ end
 rmvmonoms = model.rmvmonoms;
 newmonomtable = model.newmonomtable;
 
+callbackInputs = [];
 if ~isempty(model.evalMap)
-    [model,value] = evaluateParameters(model,removedparameters,value,parameters);
+    [model,value,callbackInputs] = evaluateParameters(model,removedparameters,value,parameters);
+    if model.infeasible
+        return
+    end
 end
 
 % Evaluate fixed monomial terms
 aux = model.precalc.aux;
 if ~isempty(model.precalc.jj1)
-    z = value(model.precalc.jj1).^rmvmonoms(model.precalc.index1);
-    aux(model.precalc.index1) = z;
+    base = value(model.precalc.jj1);
+    exponent = rmvmonoms(model.precalc.index1);
+    if any(base==0 & exponent<0)
+        % A pole is undefined even when +Inf would relax an LP bound.
+        model.infeasible = 1;
+        model.invalidParameters = true;
+        return
+    end
+    z = base.^exponent;
+    if isfield(model.precalc,'powerRows')
+        aux(model.precalc.powerRows) = z;
+    else
+        % Older saved optimizers used one column per parameter.
+        aux(model.precalc.index1) = z;
+    end
 end
 % Assign simple linear terms
 if ~isempty(model.precalc.jj2)
@@ -60,10 +77,40 @@ if ~isreal(aux)
     end
     aux = real(aux);
 end
-monomvalue = prod(aux,2);
+if isfield(model.precalc,'factorRows') && ~isempty(model.precalc.factorRows)
+    monomvalue = accumarray(model.precalc.factorRows,aux,[size(rmvmonoms,1) 1],@prod,1);
+else
+    monomvalue = prod(aux,2);
+end
 
 removethese = model.removethese;
 keepingthese = model.keepingthese;
+
+if ~isempty(callbackInputs)
+    % A callback of both parameters and decisions still needs one input
+    % column per argument in its original order. Keep the corresponding
+    % parameter columns fixed, while substituting them in all monomials.
+    j = unique(callbackInputs);
+    v = monomvalue(j);
+    if any(~isfinite(v))
+        model.infeasible = 1;
+        model.invalidParameters = true;
+        return
+    end
+    if any((v<model.lb(j) | v>model.ub(j)) & ~(v==0 & ismember(j,model.semicont_variables)))
+        model.infeasible = 1;
+        return
+    end
+    model.lb(j) = v;
+    model.ub(j) = v;
+    model.binary_variables = setdiff(model.binary_variables,j);
+    model.integer_variables = setdiff(model.integer_variables,j);
+    model.semicont_variables = setdiff(model.semicont_variables,j);
+    newmonomtable(j,j) = speye(numel(j));
+    monomvalue(j) = 1;
+    removethese = setdiff(removethese,j);
+    keepingthese = union(keepingthese,j);
+end
 
 value = monomvalue(removethese);
 monomgain = monomvalue(keepingthese);
@@ -362,10 +409,11 @@ if ~model.solver.objective.signomial && any(model.variabletype == 4)
     end
 end
 
-function [model,value] = evaluateParameters(model,removed,value,parameters)
+function [model,value,callbackInputs] = evaluateParameters(model,removed,value,parameters)
 % Callback arguments can span several parameter blocks, in an order
 % unrelated to the order in which the user supplies the blocks.
 done = false(1,numel(model.evalMap));
+callbackInputs = [];
 last = numel(value);
 value = [value;zeros(numel(model.evalParameters),1)];
 for i = 1:numel(model.evalMap)
@@ -389,6 +437,20 @@ for i = 1:numel(model.evalMap)
             args{map.argumentIndex} = reshape(p,size(args{map.argumentIndex}));
             result = feval(map.fcn,args{:});
         end
+        if any(isinf(result(:)))
+            % At a pole or domain boundary (log(0), atanh(1), etc.)
+            % the expression is undefined. Overflow inside the domain,
+            % e.g. exp(1000), still has a useful sign for an LP bound.
+            domain = map.properties.domain;
+            if ~isempty(map.properties.singularity) || ...
+                    (isnumeric(domain) && numel(domain)==2 && ...
+                    any(p(:)<=domain(1) | p(:)>=domain(2))) || ...
+                    strcmp(map.fcn,'blackbox')
+                model.infeasible = 1;
+                model.invalidParameters = true;
+                return
+            end
+        end
         value(last+(1:numel(map.computes))) = result(:);
         last = last+numel(map.computes);
         done(i) = true;
@@ -406,6 +468,9 @@ for i = 1:numel(model.evalMap)
         map.variableIndex(fixed) = [];
         map.parameterBasis = B;
         model.evalMap{i} = map;
+    elseif any(fixed)
+        j = map.variableIndex(fixed);
+        callbackInputs = [callbackInputs;j(:)];
     end
 end
 model.evalMap(done) = [];

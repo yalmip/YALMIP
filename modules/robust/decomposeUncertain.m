@@ -67,6 +67,10 @@ else
     error('Failed when exporting a model of the uncertainty.')
 end
 
+% Opposing inequalities define an affine hull in exactly the same way
+% as an explicit equality. Recover it before partitioning or projecting.
+Zmodel = recoverUncertaintyEqualities(Zmodel);
+
 % The uncertainty model is in the full w-space. However, it might
 % happen that the uncertainty is separable. Find groups of uncertain
 % variables that can/should be treated separately.
@@ -204,6 +208,61 @@ if isempty(w)
         error('There is no uncertainty definition in the model.')
     end
 end
+
+function model = recoverUncertaintyEqualities(model)
+
+nf = model.K.f;
+nl = model.K.l;
+if nl<2
+    return
+end
+% Leave independent boxes to the box recognizer. Fixed coordinates
+% inside coupled polytopes must be projected out with the other equations.
+linear = model.F_struc(nf+(1:nl),2:end);
+coupled = find(sum(linear~=0,2)>1);
+if isempty(coupled) && nf==0 && size(model.F_struc,1)==nl
+    return
+end
+vars = any(model.F_struc([1:nf nf+coupled' nf+nl+1:end],2:end),1);
+rows = nf + find(any(linear(:,vars),2));
+if numel(rows)<2
+    return
+end
+% Retain the exact ratios to a pivot in each row. Ordinary division can
+% round the two sides of a narrow slab to the same floating-point row.
+B = rowRatios(model.F_struc(rows,:));
+% The projection only identifies candidates. findDuplicateRows verifies
+% every coefficient, including the constant and the sign.
+keys = B*sin((1:size(B,2))');
+[copies,first] = findDuplicateRows(B,keys,1,numel(rows));
+paired = unique(-first(first<0));
+if isempty(paired)
+    return
+end
+equalities = rows(paired);
+remove = rows(copies(ismember(abs(first),paired)));
+keep = true(size(model.F_struc,1),1);
+keep([1:nf equalities' remove']) = false;
+model.F_struc = [model.F_struc(1:nf,:);model.F_struc(equalities,:);model.F_struc(keep,:)];
+model.K.f = nf+numel(equalities);
+model.K.l = nl-numel(equalities)-numel(remove);
+
+function B = rowRatios(A)
+% Represent each nonzero relative to the magnitude of the last nonzero
+% in its row. Reduce the integer significands before separating powers
+% of two, so proportional rows have identical ratios at any scale.
+[m,n] = size(A);
+[r,c,v] = find(A);
+pivot = zeros(m,1);
+pivot(r) = 1:numel(r);
+p = pivot(r);
+[f,e] = log2(abs(v));
+f = f*flintmax;
+g = gcd(f,f(p));
+[num,en] = log2(f./g);
+[den,ed] = log2(f(p)./g);
+s = sign(v);
+B = sparse([r;r;r],[c;c+n;c+2*n],[s.*num;s.*den;s.*(e-e(p)+en-ed)],m,3*n);
 
 function groups = findSeparate(model)
 
@@ -445,7 +504,7 @@ for i = 1:numel(separatedZmodel)
     group = uncertaintyGroups{i};
     n = (numel(group)-1)/2;
     if ~strcmp(uncertaintyTypes{i},'unclassified') || K.f || any(K.q) || any(K.s) || ...
-            n<1 || n~=fix(n) || K.l~=2*n+2 || D(1,1)<=0 || D(end,1)~=0 || ...
+            n<1 || n~=fix(n) || K.l~=2*n+2 || D(1,1)<0 || D(end,1)~=0 || ...
             any(ismember(wvars(group(n+1:end)),used))
         continue
     end
@@ -454,9 +513,17 @@ for i = 1:numel(separatedZmodel)
               -I sparse(n,1) I; sparse(1,n) 1 -ones(1,n)];
     center = D(n+2:end-1,1);
     if isequal(D(:,2:end),pattern) && isequal(center,-D(2:n+1,1))
-        uncertaintyTypes{i} = '1-norm';
-        separatedZmodel{i}.r = D(1,1);
-        separatedZmodel{i}.center = center;
+        if D(1,1)==0
+            % At radius zero the norm and absolute-value epigraphs
+            % must all vanish. The whole lifted box is a single point.
+            uncertaintyTypes{i} = 'inf-norm';
+            separatedZmodel{i}.lb = [center;zeros(n+1,1)];
+            separatedZmodel{i}.ub = separatedZmodel{i}.lb;
+        else
+            uncertaintyTypes{i} = '1-norm';
+            separatedZmodel{i}.r = D(1,1);
+            separatedZmodel{i}.center = center;
+        end
     end
 end
 

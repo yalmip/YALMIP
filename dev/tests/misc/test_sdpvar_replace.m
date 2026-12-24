@@ -30,3 +30,18 @@ for G = {u>=1,u==1,cone([1;0],u),[u 1;1 1]>=0,...
     assertEqual(testCase,s.problem,0,s.info);
     verifyEqual(testCase,value(x),2,'AbsTol',1e-7);
 end
+
+function testConstantConeAndDiscreteDomains(testCase)
+u = sdpvar(1);
+x = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+cases = {expcone(u,1,1),2,0; expcone([0 u;1 1;1 1]),2,0; ...
+    expcone(u,0,1),1,-1; pcone(1,1,u,.5),2,1; ...
+    pcone([1 1;1 1;0 u;.5 .5]),2,1; binary(u),2,1; integer(u),.5,-2};
+for k = 1:size(cases,1)
+    F = [0<=x<=1,cases{k,1}];
+    s = optimize(replace(F,u,cases{k,2}),x,ops);
+    verifyEqual(testCase,s.problem,1,s.info);
+    s = optimize(replace(F,u,cases{k,3}),x,ops);
+    verifyEqual(testCase,s.problem,0,s.info);
+end

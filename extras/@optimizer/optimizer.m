@@ -174,6 +174,12 @@ if ~isequal(options.solver,'')
     if ~strcmp(options.solver(1),'+')
         options.solver = ['+' options.solver];
     end
+    % These solvers accept no conic rows. Converting a quadratic to a
+    % cone and squaring it again can create every cross term in a dense
+    % affine expression before parameter substitution cancels them.
+    if any(strcmpi(options.solver,{'+linprog','+intlinprog','+quadprog'}))
+        options.convertconvexquad = 0;
+    end
 end
 
 if options.removeequalities

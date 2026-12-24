@@ -4,7 +4,8 @@ function deg=degree(p,y,flag,vector)
 % DEG = DEGREE(p,x,flag,vector)
 %
 % p      : SDPVAR object.
-% x      : Degree w.r.t linear SDPVAR objects.
+% x      : Degree w.r.t linear SDPVAR objects, in column-major order.
+%          Omit x or use [] to compute total degree.
 % flag   : 'max', 'min'. Default 'max'
 % vector : If vector = 1, returns degree of each element in p
 %
@@ -22,88 +23,65 @@ function deg=degree(p,y,flag,vector)
 %
 % degree(p,[],1) returns [1;2]
 
-if nargin == 3
-    if isa(flag,'double')       
-        % Old syntax
-        deg = degree(p,y,'max',flag);
-        return;
-    end
-   
+if nargin < 4
+    vector = 0;
+end
+if nargin == 3 && isnumeric(flag) && isscalar(flag)
+    % Older syntax degree(p,y,vector).
+    vector = flag;
+    flag = 'max';
+end
+if nargin < 3 || isempty(flag)
+    flag = 'max';
+end
+switch flag
+    case 'max'
+        reduce = @max;
+    case 'min'
+        reduce = @min;
+    otherwise
+        error('YALMIP:degree:InvalidFlag','Expected ''max'' or ''min''.');
 end
 
+total = nargin<2 || isempty(y);
 if isnumeric(p)
-    if nargin==1
-        deg = 0;
-    else
-        deg = zeros(1,length(y));
+    deg = 0;
+    if ~total
+        deg = zeros(1,numel(y));
+    end
+    if vector
+        deg = repmat(deg,numel(p),1);
     end
     return
 end
 
-if nargin<2 || isempty(y)
-    y = recover(depends(p));   
-end
-
-if nargin < 3
-    flag = 'max';
-end
-
-if nargin < 4
-    vector = 0;
-end
-
-if vector == 0
-    exponent_p = exponents(p,y);
-    switch nargin
-        case 1            
-            degrees = sum(exponent_p,2);
-            deg = full(max(degrees));            
-        case {2,3}
-            switch flag
-                case 'max'
-                    deg = full(max(exponent_p,[],1));
-                case 'min'                    
-                    deg = full(min(exponent_p,[],1));
-                otherwise
-            end
-        otherwise
-            error('Too many arguments. Wadda ya mean?')
+% Sum the powers of each monomial before taking extrema. The largest
+% exponents of different variables can come from different terms.
+constant = nnz(p.basis(:,1))>0;
+if total
+    [mt,types] = yalmip('monomtable');
+    if any(types(p.lmi_variables))
+        powers = sum(mt(p.lmi_variables,:),2);
+    else
+        powers = ones(numel(p.lmi_variables),1);
+    end
+    if constant
+        powers = [0;powers];
     end
 else
-    p = p(:);
-    if isempty(y)
-        yy = recover(depends(p));
-    else
-        yy = y;
-    end
-    
-    deg = zeros(length(p),length(depends(yy)));
-    for i = 1:length(p)
-        z.type = '()';
-        z.subs{1} = i;
-        pi = subsref(p,z);
-        if isnumeric(pi)
-            deg(i,:) = 0;
-        else
-            exponent_p = exponents(pi,yy);
-            switch nargin
-                case 1
-                    deg(i,:) = full(max(sum(exponent_p,2)));
-                case {2,3,4}
-                    switch flag
-                        case 'max'
-                            deg(i,:) = full(max(exponent_p,[],1));
-                        case 'min'                           
-                            deg(i,:) = full(min(exponent_p,[],1));
-                        otherwise
-                            error('Do not understand the flag')
-                    end
-                otherwise
-                    error('Too many arguments. Wadda ya mean?')
-            end
-        end
-    end
-    if isempty(y)
-        deg = sum(deg,2);
+    powers = exponents(p,y);
+end
+if ~vector
+    deg = full(reduce(powers,[],1));
+    return
+end
+
+% Each row of powers corresponds to a column of the coefficient basis.
+B = p.basis(:,2-constant:end).';
+deg = zeros(numel(p),size(powers,2));
+for i = 1:numel(p)
+    active = find(B(:,i));
+    if ~isempty(active)
+        deg(i,:) = full(reduce(powers(active,:),[],1));
     end
 end

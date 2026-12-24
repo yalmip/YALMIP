@@ -90,6 +90,12 @@ switch type
     case 5
         violated = data(1)<0 || data(2)<0 || ...
             norm(data(3:end))>sqrt(2)*sqrt(data(1))*sqrt(data(2));
+    case 7
+        violated = ~isreal(data) || any(~isfinite(data(:)) | data(:)~=round(data(:)));
+    case 8
+        violated = any(data(:)~=0 & data(:)~=1);
+    case {20,21,22,58}
+        violated = ~(coneResidual(type,data)>=0);
     otherwise
         violated = false;
 end

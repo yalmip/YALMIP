@@ -22,7 +22,6 @@ model = bounds_from_cones_to_lp(model);
 if isempty(model.evaluation_scheme)
     model = build_recursive_scheme(model);
 end
-model = compress_evaluation_scheme(model);
 
 % Do some pre-calc to be used in calls from fmincon
 nonlinearindicies = union(find(model.variabletype~=0),model.evalVariables);
@@ -115,6 +114,40 @@ if ~isempty(nonlinearindicies) && ~isempty(lb) && ~isempty(ub)
         L(qidx) = max(0,max(lb(i1),-ub(i1))).^2;
         U(qidx) = max(abs(lb(i1)),abs(ub(i1))).^2;
     end
+    % Higher powers and nested callbacks can also introduce redundant
+    % active rows, e.g. sin(x)>=-1 at the minimizer of 2^sin(x).
+    % Retain both bounds unless an interval enclosure implies them.
+    bounded = j(isfinite(lb(j)) | isfinite(ub(j)));
+    for k = reshape(bounded(model.variabletype(bounded)==3),1,[])
+        powers = model.monomtable(k,:);
+        vars = find(powers);
+        if all(isfinite(lb(vars))) && all(isfinite(ub(vars)))
+            box = powerbound(lb,ub,powers);
+            L(k) = box(1);
+            U(k) = box(2);
+        end
+    end
+    for k = 1:numel(model.evalMap)
+        map = model.evalMap{k};
+        arg = map.variableIndex;
+        out = map.computes;
+        if ~isscalar(arg) || ~isscalar(out) || ~isfield(map.properties,'bounds') || ...
+                isempty(map.properties.bounds) || ...
+                ~isfinite(lb(arg)) || ~isfinite(ub(arg)) || ...
+                (~isfinite(lb(out)) && ~isfinite(ub(out)))
+            continue
+        end
+        try
+            [lo,hi] = feval(map.properties.bounds,lb(arg),ub(arg),map.arg{2:end-1});
+        catch
+            % Custom bounds may have a different signature.
+            continue
+        end
+        if isscalar(lo) && isscalar(hi) && isreal(lo) && isreal(hi) && lo<=hi
+            L(out) = lo;
+            U(out) = hi;
+        end
+    end
     lower = j(lb(j)>L(j));
     upper = j(ub(j)<U(j));
     if ~isempty(lower) || ~isempty(upper)
@@ -133,6 +166,8 @@ if ~isempty(nonlinearindicies) && ~isempty(lb) && ~isempty(ub)
     end
 end
 
+% Batch evaluation only after checking each scalar callback's enclosure.
+model = compress_evaluation_scheme(model);
 if ~isempty(lb)
     lb = lb(linearindicies);
 end

@@ -67,7 +67,7 @@ p = detect_knapsack(p);
 p = presolve_cliques(p);
 p = presolve_cliquestrengthen(p);
 
-[p,x_min,upper] = initializesolution(p,[],inf);
+[p,x_min,upper] = initializesolution(p,[],inf,p.options.bnb.feastol);
 if ~isinf(upper) && p.options.bnb.verbose
     disp(['* Heuristics found solution with objective ' num2str(upper)]);
 end

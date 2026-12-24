@@ -8,6 +8,15 @@ if length(F_xw) == 0
     F = [];
     return
 end
+% A singleton contributes its center only. Constructing a support norm
+% here could turn a linear problem into a cone problem with a zero weight.
+if strcmp(norm_p,'2-norm') && Zmodel.r==0
+    F = replace(F_xw,w,Zmodel.center,0);
+    return
+elseif strcmp(norm_p,'inf-norm') && all(Zmodel.lb==Zmodel.ub)
+    F = replace(F_xw,w,Zmodel.lb,0);
+    return
+end
 
 X = sdpvar(F_xw);
 

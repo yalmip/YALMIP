@@ -1,10 +1,21 @@
-function [p,x_min,upper] = initializesolution(p,x_min,upper)
+function [p,x_min,upper] = initializesolution(p,x_min,upper,feastol)
+
+if nargin < 4
+    eqtol = p.options.bmibnb.eqtol;
+    pdtol = p.options.bmibnb.pdtol;
+    midpointSlack = pdtol;
+else
+    % BNB uses one tolerance for all constraints, including bounds.
+    eqtol = feastol;
+    pdtol = feastol;
+    midpointSlack = -feastol;
+end
 
 if p.options.warmstart
     x = p.x0;
     z = evaluate_nonlinear(p,x);
     residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-p.options.bmibnb.eqtol) & all(residual(1+p.K.f:end)>=-p.options.bmibnb.pdtol);
+    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
     if relaxed_feasible && discreteFeasible(p,z)
         % upper_ = p.f+p.c'*z+z'*p.Q*z;
         upper_ = computecost(p.f,p.c,p.Q,z,p);
@@ -32,7 +43,7 @@ else
     z = propagateAuxilliary(p,z);
     z = sdpextendsolution(p,z);
     residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-p.options.bmibnb.eqtol) & all(residual(1+p.K.f:end)>=-p.options.bmibnb.pdtol);
+    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
     if relaxed_feasible
         for i = 1:length(p.evalMap)
             if ~isempty(p.evalMap{i}.properties.forbidden)
@@ -91,7 +102,7 @@ else
     z = propagateAuxilliary(p,z);  
     z = sdpextendsolution(p,z);
     residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-p.options.bmibnb.eqtol) & all(residual(1+p.K.f:end)>=p.options.bmibnb.pdtol);   
+    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=midpointSlack);
     if relaxed_feasible && discreteFeasible(p,z)
         tempcost = computecost(p.f,p.c,p.Q,z,p);
         if tempcost < upper

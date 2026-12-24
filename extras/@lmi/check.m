@@ -131,40 +131,8 @@ for j = 1:nlmi
         case 8
             res(j,1) = -full(max(max(abs(F0-round(F0)))));
             res(j,1) = min(res(j,1),-(any(F0>1) | any(F0<0)));
-        case {20,58}
-            % Both leading coordinates must be nonnegative. Record any
-            % violation before evaluating powers at the domain boundary.
-            slack = inf;
-            for k = 1:size(F0,2)
-                x = F0(1,k);
-                y = F0(2,k);
-                a = F0(end,k);
-                if imag(x)~=0 || imag(y)~=0 || imag(a)~=0
-                    slack = -inf;
-                    break
-                end
-                if x<0 || y<0
-                    slack = min(slack,min(x,y));
-                    x = max(x,0);
-                    y = max(y,0);
-                end
-                slack = min(slack,x^a*y^(1-a)-norm(F0(3:end-1,k)));
-            end
-            res(j,1) = full(slack);
-        case {21,22}
-            % Each column is one exponential cone. At zero scale the
-            % closure requires x <= 0 and z >= 0.
-            X = reshape(F0,3,[]);
-            y = X(2,:);
-            slack = X(3,:);
-            inside = y > 0;
-            slack(inside) = slack(inside) - y(inside).*exp(X(1,inside)./y(inside));
-            slack(y < 0 | (y == 0 & X(1,:) > 0)) = -inf;
-            if any(isnan(X(:)))
-                res(j,1) = NaN;
-            else
-                res(j,1) = min(slack);
-            end
+        case {20,21,22,58}
+            res(j,1) = coneResidual(constraint_type,F0);
         case 54
             res(j,1) = inf;
             for k = 1:size(F0,2)

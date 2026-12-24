@@ -12,42 +12,45 @@ if nargin == 2
     end
 end
 
-% Ugly hack to fix a special user case 
-% such as prod([1e-7 1e-7 1e7 1e7].*[x1 x2 x3 x4])
-scale = 1;
-if min(size(X))==1
-    base = getbase(X);
-    for i = 1:size(X.basis,1)
-        si = norm(full(base(i,:)));
-        if si == 0
-            product = 0;
-            return
-        elseif si<1
-            scale = scale * si;
-            base(i,:) = base(i,:)/si;
-        end
+if numel(X)==1
+    product = X;
+    return
+elseif min(X.dim)>1
+    columns = cell(1,X.dim(2));
+    for j = 1:X.dim(2)
+        columns{j} = prod(extsubsref(X,':',j));
     end
-    X.basis = base;
+    product = [columns{:}];
+    return
 end
 
-if X.dim(1)==1 | X.dim(2)==1
-      product = 1;    
-    for i = 1:length(X)
-        pick = cell(1,1);pick{1}={i};
-        product = product*subsref(X,struct('type','()','subs',pick));
-    end
-    product = product*scale;
-else
-    vecProd = [];
-    top = 1;
-    for j = 1:X.dim(2)
-        product = 1;
-        for i = 1:X.dim(1)
-            pick = cell(1,1);pick{1}={top};
-            product = product*subsref(X,struct('type','()','subs',pick));
-            top = top + 1;
-        end
-        vecProd = [vecProd;product];
-    end
-    product = reshape(vecProd,1,X.dim(2))*scale;
+% Preserve the original coefficients while the running product of the
+% largest magnitudes stays in a safe range. If necessary normalize both
+% small and large factors, accumulating the binary exponent separately.
+magnitude = full(max(abs(X.basis),[],2));
+if any(magnitude==0)
+    product = 0;
+    return
 end
+scale = 1;
+partialExponents = cumsum(log2(magnitude));
+if any(partialExponents<log2(realmin) | partialExponents>=log2(realmax))
+    [r,c,v] = find(X.basis);
+    X.basis = sparse(r,c,v./magnitude(r),size(X.basis,1),size(X.basis,2));
+    [f,e] = log2(magnitude);
+    exponent = sum(e);
+    for i = 1:numel(f)
+        [scale,shift] = log2(scale*f(i));
+        exponent = exponent + shift;
+    end
+    scale = pow2(scale,exponent);
+    if scale==0 || ~isfinite(scale)
+        error('YALMIP:prod:ScaleOutOfRange','Product scale is outside the representable range.');
+    end
+end
+
+product = 1;
+for i = 1:numel(X)
+    product = product*extsubsref(X,i);
+end
+product = product*scale;

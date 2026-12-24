@@ -107,7 +107,17 @@ if nnz(removethese)>0 && all(p.variabletype == 0) && isempty(p.evalMap) && p.opt
     % Derive bounds from this presolved model, and if we detect new fixed
     % variables, apply recursively   
     if ~isempty(p.F_struc)
-        [lb,ub] = find_lp_bounds(p.F_struc,p.K,p.lb,p.ub,1);    
+        [lb,ub] = find_lp_bounds(p.F_struc,p.K,p.lb,p.ub,1);
+        % An incumbent cutoff can give x>=3 while a reduced row gives
+        % x<=.3/.1. Both rows are still present. Skip the inferred bounds
+        % on roundoff-sized conflicts and let the solver check the rows.
+        conflict = find(lb>ub);
+        if ~isempty(conflict)
+            scale = max(abs(lb(conflict)),abs(ub(conflict)));
+            skip = conflict(lb(conflict)-ub(conflict)<=min(4*eps(scale),1e-12));
+            lb(skip) = p.lb(skip);
+            ub(skip) = p.ub(skip);
+        end
         p.ub = min(ub,p.ub);
         p.lb = max(lb,p.lb);
     end

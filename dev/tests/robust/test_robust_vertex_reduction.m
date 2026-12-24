@@ -66,6 +66,34 @@ for a = [1 1e-10 1e-13]
 end
 end
 
+function testOpposingRows(testCase)
+w = sdpvar(2,1);
+x = sdpvar(1);
+U = [0<=w<=2,uncertain(w)];
+for G = {sum(w)==2,[sum(w)>=2,sum(w)<=2], ...
+        [2*sum(w)<=4,sum(w)>=2,sum(w)>=2], ...
+        [3*sum(w)>=6,10*sum(w)<=20],[.1*sum(w)>=.2,sum(w)<=2]}
+    checkMinimum(testCase,[U,G{1},x==sum(w)],x,2);
+    checkMinimum(testCase,[U,G{1},x>=sum(w),x<=sum(w)],x,2);
+    checkMinimum(testCase,[U,G{1},x>=w(1)],x,2);
+end
+checkMinimum(testCase,[U,w(1)>=1,w(1)<=1,sum(w)<=2,x==w(1)],x,1);
+% Distinct endpoints must still describe a slab.
+F = [U,sum(w)>=2,sum(w)<=2+eps(2),x>=w(1)];
+[~,uncertainty] = decomposeUncertain(F,x,[],sdpsettings('verbose',0));
+verifyEqual(testCase,uncertainty.Zmodel.K.f,0);
+end
+
+function testSingletonNormBalls(testCase)
+w = sdpvar(2,1);
+x = sdpvar(1);
+for p = [1 2 inf]
+    U = [norm(w-[2;1],p)<=0,uncertain(w)];
+    checkMinimum(testCase,[U,x==w(1)],x,2);
+    checkMinimum(testCase,[U,x*w(2)==w(1)],x,2);
+end
+end
+
 function testSingletonAndSegment(testCase)
 w = sdpvar(2,1);
 x = sdpvar(1);

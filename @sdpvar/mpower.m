@@ -10,13 +10,30 @@ if isa(d,'sdpvar')
             error('x^d not support SDPVARMATRIX^SDPVARSCALAR')
         else
             if isnumeric(x)
+                diagonal = full(diag(x));
+                if isreal(diagonal) && isdiag(x)
+                    y = diag(diagonal.^d);
+                    return
+                end
+                lambda = diagonal(1);
+                if isreal(lambda) && lambda>0 && all(diagonal==lambda) && (istriu(x) || istril(x))
+                    y = triangularPower(x,d,lambda);
+                    return
+                end
                 [V,D] = eig(x);
                 if ~isreal(D)
                     error('Matrix power x^d requires x to have real eigenvalues');
-                end                
-                D = real(D);
-                y = V*diag(diag(D).^d)*inv(V);
-                y.extra.createTime = definecreationtime;
+                end
+                % Reconstructing from eigenvalues alone loses the
+                % nilpotent part of a defective matrix.
+                if rcond(V) <= sqrt(eps(class(V)))
+                    error('YALMIP:mpower:IllConditionedEigenvectors', ...
+                        'Matrix power with a symbolic exponent requires a well-conditioned eigenvector basis.');
+                end
+                y = V*diag(diag(real(D)).^d)*inv(V);
+                if isa(y,'sdpvar')
+                    y.extra.createTime = definecreationtime;
+                end
                 return                
             else
                 error('Object class not support in x^d');
@@ -138,4 +155,30 @@ else %Integer power of scalar
         y.extra.opname='';
     end
 end
+
+function y = triangularPower(x,d,lambda)
+% For x=lambda*(I+N) with strictly triangular N, the binomial series
+% terminates at N^n=0. Scaling first keeps the powers invariant under
+% a common change of units in x.
+n = size(x,1);
+I = speye(n);
+N = (x-lambda*I)./lambda;
+if nnz(N)~=nnz(x)-n || any(~isfinite(nonzeros(N)))
+    error('YALMIP:mpower:ScaleOutOfRange','Normalized triangular entries are outside the representable range.');
+end
+term = N;
+coefficient = d;
+y = I + coefficient*term;
+for k = 2:n-1
+    term = term*N;
+    if ~nnz(term)
+        break
+    end
+    if any(~isfinite(nonzeros(term)))
+        error('YALMIP:mpower:ScaleOutOfRange','A triangular power is outside the representable range.');
+    end
+    coefficient = coefficient*(d-(k-1))/k;
+    y = y + coefficient*term;
+end
+y = (lambda^d)*y;
 

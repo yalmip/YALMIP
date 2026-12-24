@@ -4,7 +4,9 @@ feasible = 0;
 if isempty(x)
     return
 end
-if ~(all(x < p.ub+tol) && all(x > p.lb-tol))
+% Check residuals directly. At a large endpoint adding tol can round
+% back to the endpoint itself, and an exact bound is feasible at tol=0.
+if ~(all(x-p.ub <= tol) && all(p.lb-x <= tol))
     return
 end
 

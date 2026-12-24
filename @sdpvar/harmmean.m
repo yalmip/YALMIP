@@ -1,5 +1,5 @@
 function varargout = harmmean(varargin)
-%GEOMEAN (overloaded)
+%HARMMEAN (overloaded)
 %
 % t = HARMMEAN(X)
 % For real vector X, returns length(X)/sum(X.^-1))
@@ -35,6 +35,7 @@ switch class(varargin{1})
             t = varargin{2}; % Second arg is the extended operator variable
             X = varargin{3}; % Third arg and above are the args user used when defining t.
 
+            X = reshape(X,[],1);
             n = length(X);
             z = sdpvar(n,1);          
             

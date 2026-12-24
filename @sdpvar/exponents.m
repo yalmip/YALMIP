@@ -5,12 +5,12 @@ mt = yalmip('monomtable');
 x_lin = getvariables(poly);
 
 x_var = [];
-for i = 1:length(x)
+for i = 1:numel(x)
     x_var = [x_var getvariables(extsubsref(x,i))];
 end
 
 ML = mt(x_lin,x_var);
 if any(full(poly.basis(:,1)))
-    ML = [zeros(1,length(x));ML];
+    ML = [sparse(1,size(ML,2));ML];
 end
 dummy = [];

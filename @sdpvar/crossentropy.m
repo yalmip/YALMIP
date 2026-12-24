@@ -9,7 +9,7 @@ function varargout = crossentropy(varargin)
 
 switch class(varargin{1})
        
-    case {'sdpvar','ndsdpvar'}
+    case {'sdpvar','ndsdpvar','double'}
         
         varargin{1} = reshape(varargin{1},[],1);
         varargin{2} = reshape(varargin{2},[],1);

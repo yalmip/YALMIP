@@ -161,3 +161,87 @@ Q = P{-1,[]};
 verifyEqual(testCase,s,[-10 -10]);
 verifyTrue(testCase,all(isnan(v)));
 end
+
+function testUndefinedBounds(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','linprog','verbose',0);
+for bound = {1/a>=1,a.^(-2)>=1,log(a)<=x}
+    P = optimizer([x==1,bound{1}],x,ops,a,x);
+    [v,s] = P{[.5 0 1]};
+    verifyEqual(testCase,s,[0 -10 0]);
+    verifyEqual(testCase,v,[1 nan 1]);
+end
+P = optimizer([x==1,atanh(a)>=0],x,ops,a,x);
+[v,s] = P{[0 1 .5]};
+verifyEqual(testCase,s,[0 -10 0]);
+verifyEqual(testCase,v,[1 nan 1]);
+% Invalidity survives partial substitution. Explicit infinite bounds
+% remain valid even though an infinite reciprocal would be undefined.
+P = optimizer([x==1,1/a>=b],x,ops,{a,b},x);
+Q = P{0,[]};
+[v,s] = Q{[0 1]};
+verifyEqual(testCase,s,[-10 -10]);
+verifyTrue(testCase,all(isnan(v)));
+P = optimizer([x==1,a<=x<=b],x,ops,{a,b},x);
+[v,s] = P{-inf,inf};
+verifyEqual(testCase,s,0);
+verifyEqual(testCase,v,1);
+end
+
+function testMixedCallbackInputs(testCase)
+ops = sdpsettings('solver','fmincon','verbose',0);
+for order = 1:2
+    z = sdpvar(2,1);
+    p = z(order);
+    x = z(3-order);
+    P = optimizer(1<=x<=5,atan2(p,x),ops,p,x);
+    [v,s] = P{[2 3]};
+    assertEqual(testCase,s,[0 0]);
+    verifyEqual(testCase,v,[5 5],'AbsTol',1e-5);
+    f = blackbox([p;x],@(w)(w(1)-w(2))^2);
+    P = optimizer(1<=x<=5,f,ops,p,x);
+    [v,s] = P{[2 3]};
+    assertEqual(testCase,s,[0 0]);
+    verifyEqual(testCase,v,[2 3],'AbsTol',1e-5);
+end
+end
+
+function testPartialMixedCallback(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','fmincon','verbose',0);
+f = blackbox([a;b;x],@(w)(w(1)+w(2)-w(3))^2);
+P = optimizer(0<=x<=5,f,ops,{a,b},[x;a;b]);
+Q = P{1,[]};
+[v,s] = Q{[1 2]};
+assertEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[2 3;1 1;1 2],'AbsTol',1e-5);
+end
+
+function testSparseParameterCompilation(testCase)
+n = 64;
+p = sdpvar(n,1);
+x = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for term = {p(1)^2,p(1)*p(2)}
+    F = x>=sum(p)+term{1};
+    before = size(yalmip('monomtable'),1);
+    P = optimizer(F,x,ops,p,x);
+    % Squaring a generated cone would register all pairwise products.
+    verifyLessThanOrEqual(testCase,size(yalmip('monomtable'),1)-before,n);
+    m = P.model;
+    verifyLessThanOrEqual(testCase,numel(m.precalc.aux),nnz(m.rmvmonoms)+numel(m.c));
+    verifyEqual(testCase,P{ones(n,1)},n+1,'AbsTol',1e-7);
+end
+end
+
+function testSparseParameterProducts(testCase)
+sdpvar a b c x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer(x>=a^2*b*c+a*b^2+2*c,x,ops,{a,b,c},x);
+args = [2 -1 0;3 4 2;1 -2 5];
+[v,s] = P{args(1,:),args(2,:),args(3,:)};
+verifyEqual(testCase,s,[0 0 0]);
+verifyEqual(testCase,v,[32 -28 10],'AbsTol',1e-7);
+Q = P{[],3,[]};
+verifyEqual(testCase,Q{2,1},32,'AbsTol',1e-7);
+end

@@ -2,26 +2,20 @@ function Model = find_internal(pos,x)
 
 n = length(x);
 
-% Binary to model if element is non-zero
-dp = binvar(1,n); % Positve
+% Distinguish zero and the two signs without shrinking either endpoint.
+dp = binvar(1,n);
 dn = binvar(1,n); % Negative
-d = binvar(1,n);
-
-% Binary to model if element is first non-zero
-e = binvar(1,n);
-
+d = dp + dn;
 [M,m] = derivebounds(x);
-M = max(max(abs(M),max(abs(m))));
-% Activate d iff value is sufficiently non-zero
-Model = [x <= 0.00001 + M*dp, x >= -0.00001 - M*dn, -M*d <= x <= M*d,
-         x >= 0.00001-M*(1-dp),   x <= -0.00001 + M*(1-dn)];
+tol = 1e-5;
+Model = [x >= tol*dp + m(:)'.*dn, x <= M(:)'.*dp - tol*dn];
 
-% e(i) should be 1 if d(i) is the first 1
-Model = [Model, d == dn + dp, e(1) == d(1), sum(e)==1];
-for i = 2:n
-     % No non-zeros so far so e must be 0
-     Model = [Model, e(i) <= sum(d(1:i))];
-     % Has to be activated if first 1
-     Model = [Model, e(i) >= d(i)-sum(d(1:i-1))];
+% seen(i) is one from the first nonzero onward. The appended constant
+% guarantees a nonzero even for an all-zero input.
+seen = binvar(1,n);
+Model = [Model, seen >= d, seen(1) == d(1)];
+if n>1
+    Model = [Model, seen(2:end) >= seen(1:end-1), ...
+        seen(2:end) <= seen(1:end-1) + d(2:end)];
 end
-Model = [Model, integer(pos), pos == sum(e.*(1:n))];
+Model = [Model, integer(pos), pos == n+1-sum(seen)];

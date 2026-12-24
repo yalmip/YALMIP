@@ -94,7 +94,9 @@ if fractional | negative | different
             end
             y = [y;temp];
         end
-        y.extra.createTime = definecreationtime;
+        if isa(y,'sdpvar')
+            y.extra.createTime = definecreationtime;
+        end
         return
     else
         base = getbase(x);
