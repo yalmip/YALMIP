@@ -7,7 +7,10 @@ switch class(varargin{1})
 
     case 'char'
 
-        operator = CreateBasicOperator('callback');        
+        operator = CreateBasicOperator('callback');
+        operator.forbidden = [-1 1];
+        operator.range = [0 pi];
+        operator.inflection = [-inf 1 0 -1];
         operator.bounds = @bounds;
         operator.derivative = @(x)(1./(abs(x).*sqrt(x.^2-1)));
 
@@ -20,16 +23,18 @@ switch class(varargin{1})
 end
 
 function [L,U] = bounds(xL,xU)
-if xU <= -1 || xL >= 1
+% The principal real branch increases on each side of the open gap.
+% When both sides are possible, -1 and 1 attain the two range limits.
+if xL <= -1 && xU >= 1
+    L = 0;
+    U = pi;
+elseif xL <= -1
     L = asec(xL);
+    U = asec(min(xU,-1));
+elseif xU >= 1
+    L = asec(max(xL,1));
     U = asec(xU);
-elseif xL < 0 & xU > 0
-    L = 0;
-    U = pi;
-elseif xU < 0 || xL > 0
-    L = real(asec(xL));
-    U = real(asec(xU));
 else
-    L = 0;
-    U = pi;
+    L = inf;
+    U = -inf;
 end

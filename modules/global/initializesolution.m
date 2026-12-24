@@ -11,6 +11,14 @@ else
     midpointSlack = -feastol;
 end
 
+% Evaluating a lifted warm start outside an operator's real domain can
+% produce complex entries. Fall back to the usual seeds and keep this
+% start out of the real-valued relaxation solver.
+if p.options.warmstart && ~isreal(p.x0)
+    p.options.warmstart = 0;
+    p.x0 = [];
+end
+
 % A singleton constraint may have been absorbed into a bound. A small
 % bound violation can then be large in the original row or objective.
 % Project before evaluating the dependent variables and scoring the seed.
@@ -19,7 +27,7 @@ if p.options.warmstart
     z = evaluate_nonlinear(p,x);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
-    if relaxed_feasible && discreteFeasible(p,z)
+    if relaxed_feasible && validSeed(p,z)
         % upper_ = p.f+p.c'*z+z'*p.Q*z;
         upper_ = computecost(p.f,p.c,p.Q,z,p);
         if upper_ <= upper
@@ -47,16 +55,7 @@ else
     z = sdpextendsolution(p,z);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
-    if relaxed_feasible
-        for i = 1:length(p.evalMap)
-            if ~isempty(p.evalMap{i}.properties.forbidden)
-                if z(p.evalMap{i}.variableIndex) > p.evalMap{i}.properties.forbidden(1) && z(p.evalMap{i}.variableIndex) < p.evalMap{i}.properties.forbidden(2)
-                    relaxed_feasible = 0;
-                end
-            end
-        end
-    end
-    if relaxed_feasible && discreteFeasible(p,z)
+    if relaxed_feasible && validSeed(p,z)
         infs = isinf(z);
         if ~any(infs)
             % upper_ = p.f+p.c'*z+z'*p.Q*z;
@@ -107,7 +106,7 @@ else
     z = sdpextendsolution(p,z);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=midpointSlack);
-    if relaxed_feasible && discreteFeasible(p,z)
+    if relaxed_feasible && validSeed(p,z)
         tempcost = computecost(p.f,p.c,p.Q,z,p);
         if tempcost < upper
             upper = tempcost;
@@ -119,7 +118,7 @@ else
 end
 
 
-function ok = discreteFeasible(p,z)
+function ok = validSeed(p,z)
 % A fractional starting point may seed the relaxation but cannot bound
 % the integer optimum. Check the actual values used to compute the cost.
 binary = z(p.binary_variables);
@@ -128,6 +127,9 @@ ok = all(binary==0 | binary==1) && all(isfinite(integer) & integer==round(intege
 if ok && isfield(p,'semibounds') && isstruct(p.semibounds) && ~isempty(p.semicont_variables)
     x = z(p.semicont_variables);
     ok = all(x==0 | (x>=p.semibounds.lb & x<=p.semibounds.ub));
+end
+if ok && ~isempty(p.evalMap)
+    ok = outsideForbiddenRegions(p,z);
 end
 
 function z = propagateAuxilliary(p,z)

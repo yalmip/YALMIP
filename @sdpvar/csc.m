@@ -10,6 +10,8 @@ switch class(varargin{1})
         operator = CreateBasicOperator('callback');
         operator.derivative = @(x)(-csc(x).*cot(x));
         operator.bounds = @bounds;
+        operator.inversebounds = @inversebounds;
+        operator.singularity = [0 -inf inf];
         
         varargout{1} = [];
         varargout{2} = operator;
@@ -20,7 +22,16 @@ switch class(varargin{1})
 end
 
 function [L,U] = bounds(xL,xU)
-if ceil(xL/pi) <= floor(xU/pi)
+if xL==0 && xU==0
+    L = inf;
+    U = -inf;
+elseif xL==0 && xU<pi
+    L = csc(min(xU,pi/2));
+    U = inf;
+elseif xU==0 && xL>-pi
+    L = -inf;
+    U = csc(max(xL,-pi/2));
+elseif ceil(xL/pi) <= floor(xU/pi)
     L = -inf;
     U = inf;
 else
@@ -31,4 +42,16 @@ else
     end
     L = min(values);
     U = max(values);
+end
+
+function [xL,xU] = inversebounds(fL,fU,xL,xU)
+% Opposite signs on a span below pi/2 imply one pole and no
+% stationary point. Each branch extends from its endpoint to infinity.
+if xU-xL < pi/2 && xL~=0 && xU~=0
+    a = csc(xL);
+    b = csc(xU);
+    if sign(a)~=sign(b) && fL>min(a,b) && fU<max(a,b)
+        xL = inf;
+        xU = -inf;
+    end
 end

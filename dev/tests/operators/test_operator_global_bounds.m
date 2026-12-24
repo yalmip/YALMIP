@@ -66,6 +66,18 @@ for g = {cot(x),csc(x)}
         p = model(g{1},shift-.2,shift+.2);
         p = update_one_eval_bound(p,1);
         testCase.verifyEqual([p.lb(2) p.ub(2)],[-inf inf]);
+        % Neither branch reaches the gap between the endpoint values.
+        p.lb(2) = -1;
+        p.ub(2) = 1;
+        q = update_one_inverseeval_bound(p,1);
+        testCase.verifyGreaterThan(q.lb(1),q.ub(1));
+        for endpoint = [p.lb(1) p.ub(1)]
+            p.lb(2) = feval(p.evalMap{1}.fcn,endpoint);
+            p.ub(2) = p.lb(2);
+            q = update_one_inverseeval_bound(p,1);
+            testCase.verifyLessThanOrEqual(q.lb(1),endpoint);
+            testCase.verifyGreaterThanOrEqual(q.ub(1),endpoint);
+        end
         p = model(g{1},shift+.1,shift+3);
         p = update_one_eval_bound(p,1);
         v = feval(p.evalMap{1}.fcn,linspace(p.lb(1),p.ub(1),101));
@@ -73,6 +85,44 @@ for g = {cot(x),csc(x)}
         testCase.verifyGreaterThanOrEqual(p.ub(2),max(v)-1e-10);
     end
 end
+
+function test_one_sided_poles(testCase)
+x = sdpvar(1);
+for g = {cot(x),csc(x)}
+    p = update_one_eval_bound(model(g{1},0,0),1);
+    testCase.verifyGreaterThan(p.lb(2),p.ub(2));
+    for u = [.4 2.4]
+        % On the wider interval csc attains its minimum at pi/2.
+        if strcmp(p.evalMap{1}.fcn,'csc')
+            lo = csc(min(u,pi/2));
+        else
+            lo = cot(u);
+        end
+        p = update_one_eval_bound(model(g{1},0,u),1);
+        testCase.verifyEqual([p.lb(2) p.ub(2)],[lo inf]);
+        p = update_one_eval_bound(model(g{1},-u,0),1);
+        testCase.verifyEqual([p.lb(2) p.ub(2)],[-inf -lo]);
+    end
+end
+
+function test_acot_jump(testCase)
+x = sdpvar(1);
+g = acot(x);
+p = update_one_eval_bound(model(g,-0.0,1),1);
+testCase.verifyEqual([p.lb(2) p.ub(2)],[acot(1) pi/2]);
+p = update_one_eval_bound(model(g,0,-0.0),1);
+testCase.verifyEqual([p.lb(2) p.ub(2)],[pi/2 pi/2]);
+p = update_one_eval_bound(model(g,-1,0),1);
+testCase.verifyEqual([p.lb(2) p.ub(2)],[-pi/2 pi/2]);
+% The jump value at zero is attainable even on the left interval.
+p.lb(2) = pi/2;
+p = update_one_inverseeval_bound(p,1);
+testCase.verifyEqual([p.lb(1) p.ub(1)],[0 0]);
+p = model(g,-1,1);
+p.lb(2) = -.5;
+p.ub(2) = .5;
+p = update_one_inverseeval_bound(p,1);
+testCase.verifyGreaterThan(p.lb(1),p.ub(1));
 
 function test_cosine_cuts(testCase)
 x = sdpvar(1);

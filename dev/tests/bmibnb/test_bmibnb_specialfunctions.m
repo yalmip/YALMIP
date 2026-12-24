@@ -128,9 +128,7 @@ sol = optimize([-1 <= x <= 1], (sec(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmib
 testCase.assertTrue(sol.problem == 0)
 
 function test_asec(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (asec(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@asec,-1)
 
 function test_sech(testCase)
 sdpvar x
@@ -144,14 +142,10 @@ testCase.assertTrue(sol.problem == 0)
 
 %% cot functions
 function test_cot(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (cot(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@cot,-1)
 
 function test_acot(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (acot(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@acot,1)
 
 function test_coth(testCase)
 sdpvar x
@@ -165,10 +159,23 @@ testCase.assertTrue(sol.problem == 0)
 
 %% csc functions
 function test_csc(testCase)
-% Use this to test sign-switching singularity effect on bounds etc
+verifyBranchMinimum(testCase,@csc,1)
+
+function verifyBranchMinimum(testCase,fun,endpoint)
+% A success code alone can hide a solution on an invalid branch.
 sdpvar x
-sol = optimize([-1 <= x <= 1], (csc(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+ops = sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon', ...
+    'savesolveroutput',1,'verbose',0);
+sol = optimize([-1 <= x <= 1],(fun(x-1/pi)-1/pi)^2,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+z = fun(value(x)-1/pi);
+testCase.assertTrue(isreal(z) && isfinite(z));
+expected = (fun(endpoint-1/pi)-1/pi)^2;
+testCase.verifyEqual(value(x),endpoint,'AbsTol',1e-4);
+testCase.verifyEqual((z-1/pi)^2,expected,'AbsTol',1e-4);
+testCase.verifyLessThanOrEqual(sol.solveroutput.lower,expected+1e-5);
+tol = max(ops.bmibnb.absgaptol,ops.bmibnb.relgaptol*(1+abs(expected)));
+testCase.verifyGreaterThanOrEqual(sol.solveroutput.lower,expected-tol);
 
 function test_acsc(testCase)
 sdpvar x
