@@ -8,10 +8,6 @@ if nargin < 3 | isempty(M)
     end
 end
 
-if nargin < 5
-    eps = 1e-5;
-end
-
 if length(X) ~= length(f)
     error('Inconsistent sizes in linearnegativeconstraint_implies_binary: Report bug');
 end
@@ -19,11 +15,10 @@ end
 % X == 1 implies f<=0
 F = [f <= M.*(1-X)];
 
-% X == 0 implies f>=0
-F = [F, f >= m.*X];
-
-% f < -eps implies X==1
-F = [F, f >= -eps + (m+eps).*X];
-
-% f > eps implies X == 0
-F = [F, f <= eps+(M-eps).*(1-X)];
+% X == 0 means f > 0. For integer-affine rows this is exactly f >= 1.
+% For continuous rows retain the closed relaxation f >= 0.
+declared = [yalmip('tempintvariables') yalmip('tempbinvariables')];
+B = getbase(f);
+other = find(~ismember(getvariables(f),declared));
+gap = double(~any(B~=fix(B),2) & ~any(B(:,other+1),2));
+F = [F, f >= gap+(m-gap).*X];

@@ -320,6 +320,8 @@ elseif isequal(subs.type,'{}')
                 % Forced solver selection permits nonlinear parameters at
                 % export. The instantiated model must actually be supported.
                 output = createOutputStructure(-4);
+            elseif strcmp(self.model.solver.call,'calllinprog')
+                output = solveLinearProgram(self.model);
             else
                 output = feval( self.model.solver.call, self.model );
             end
@@ -423,6 +425,20 @@ elseif isequal(subs.type,'{}')
     varargout{6} = output;
 end
 
+function output = solveLinearProgram(model)
+% Substitution can make an entire row tiny, e.g. p*x <= p. LINPROG
+% may discard its nonzero coefficients before testing feasibility.
+scale = full(max(abs(model.F_struc),[],2));
+rows = find(scale>0 & scale<sqrt(eps));
+if ~isempty(rows)
+    [i,j,v] = find(model.F_struc(rows,:));
+    model.F_struc(rows,:) = sparse(i,j,v(:)./scale(rows(i(:))),numel(rows),size(model.F_struc,2));
+end
+output = calllinprog(model);
+if ~isempty(rows) && ~isempty(output.Dual)
+    output.Dual(rows) = output.Dual(rows)./scale(rows);
+end
+
 function model = restrictSemicontinuousDomains(model)
 % Solver adapters can fold singleton rows into the optional interval.
 % Original interval bounds are already in lb/ub. Remaining singleton
@@ -441,7 +457,7 @@ model.semicont_variables = j(zero & interval);
 
 function [model,kept] = instantiate(self,removed,data,parameters,preserveColumns)
 partial = numel(removed)<numel(parameters);
-if ~isfield(self.model,'callbackModels') || self.model.infeasible
+if isempty(removed) || ~isfield(self.model,'callbackModels') || self.model.infeasible
     if partial
         self.model.parameterIndex = removed;
         self = optimizer_precalc(self);

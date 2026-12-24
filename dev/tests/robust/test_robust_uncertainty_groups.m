@@ -88,6 +88,80 @@ verifyEqual(testCase,U.separatedZmodel{1}.lb,-ones(n,1));
 verifyEqual(testCase,U.separatedZmodel{1}.ub,2*ones(n,1));
 end
 
+function testFreeUncertaintyDirection(testCase)
+w = sdpvar(2,1);
+sdpvar x t
+ops = sdpsettings('solver','linprog','verbose',0);
+U = [uncertain(w),-1<=w(1)<=1,-10<=t<=10,-3<=x<=3];
+% No finite t can dominate an unrestricted w(2).
+s = optimize([U,t>=sum(w)],t,ops);
+verifyEqual(testCase,s.problem,1,s.info);
+% A decision-dependent coefficient must vanish even at small scale.
+for scale = [1 1e-14]
+    s = optimize([U,t>=w(1)+scale*(x+1)*w(2)],t+x,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value([t;x]),[1;-1],'AbsTol',1e-7);
+end
+end
+
+function testReducedDualRange(testCase)
+w = sdpvar(2,1);
+sdpvar x t
+ops = sdpsettings('solver','linprog','verbose',0,'robust.lplp','duality');
+% Along [a;1-a] the expression is 1+(x-1)*a, bounded only if x=1.
+for U = {sum(w)<=1,sum(w)==1,-1<=sum(w)<=1}
+    F = [uncertain(w),U{1},-10<=t<=10,-3<=x<=3];
+    for reduce = [0 1]
+        ops.robust.reducedual = reduce;
+        s = optimize([F,t>=x*w(1)+w(2)],t+x,ops);
+        assertEqual(testCase,s.problem,0,s.info);
+        verifyEqual(testCase,value([t;x]),[1;1],'AbsTol',1e-7);
+        s = optimize([F,t>=w(1)],t,ops);
+        verifyEqual(testCase,s.problem,1,s.info);
+    end
+end
+end
+
+function testImplicitSingleton(testCase)
+w = sdpvar(2,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for U = {[w>=0,sum(w)<=0],[w(1)>=0,w(2)<=0,3*w(1)-5*w(2)<=0]}
+    F = [U{1},uncertain(w),-1<=t<=1];
+    s = optimize([F,t*w(1)==0],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),-1,'AbsTol',1e-7);
+    s = optimize([F,t==w(2)],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
+end
+% A thin simplex with positive width still forces t to zero.
+s = optimize([w>=0,sum(w)<=1e-10,uncertain(w),-1<=t<=1,t*w(1)==0],t,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
+end
+
+function testStackedConstraintRows(testCase)
+sdpvar u t x
+ops = sdpsettings('solver','linprog','verbose',0);
+for G = {[x<=1,u<=1,t>=u],[x;u;u-t]<=[1;1;0],[[x;u]==1,t>=u]}
+    s = optimize([-1<=u<=2,uncertain(u),-3<=x<=3,G{1}],t-x,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value([t;x]),[1;1],'AbsTol',1e-7);
+end
+end
+
+function testAffineBoxEndpoints(testCase)
+w = sdpvar(4,1);
+x = sdpvar(3,1);
+% Unused coordinates and opposite signs in adjacent rows.
+U = [[-1;0;2;-3]<=w<=[4;1;3;2],uncertain(w)];
+F = [U,x>=[2*w(3)-w(1);w(1)-3*w(4);1-w(3)]];
+s = optimize(F,sum(x),sdpsettings('solver','linprog','verbose',0));
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(x),[7;13;-1],'AbsTol',1e-7);
+end
+
 function checkWorstCase(testCase,U,t,q,expected)
 ops = sdpsettings('solver','linprog','robust.polya',1,'verbose',0);
 s = optimize([U,t>=q],t,ops);

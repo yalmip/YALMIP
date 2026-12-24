@@ -297,3 +297,50 @@ R = [P{1,[]} P{3,[]}];
 assertEqual(testCase,s,[0 0]);
 verifyEqual(testCase,v,[2 1.5],'AbsTol',1e-5);
 end
+
+function testMergedGraphCosts(testCase)
+sdpvar p q x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer(0<=x<=5,abs(x-p)+q*x,ops,{p,q},x);
+R = [P{1,[]} P{3,[]}];
+% The average absolute distance is flat on [1,3]. The tilt picks an end.
+[v,s] = R{[.25 -.25]};
+assertEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[1 3],'AbsTol',1e-7);
+P = optimizer(0<=x<=5,max(0,x-p)-.75*x,ops,p,x);
+R = [P{1,'nosolve'} P{3,'nosolve'}];
+verifyEqual(testCase,R{[]},3,'AbsTol',1e-7);
+end
+
+function testMergedGraphRows(testCase)
+sdpvar p x
+ops = sdpsettings('solver','linprog','verbose',0);
+% Changing the sign of p swaps terms but leaves each constraint intact.
+for h = {abs(x-p)+abs(x+p),max(0,x-p)+max(0,x+p),norm([x-p;x+p],1)}
+    P = optimizer([0<=x<=1,h{1}<=2],-x,ops,p,x);
+    R = [P{1,'nosolve'} P{-1,'nosolve'}];
+    [v,s] = R{[]};
+    assertEqual(testCase,s,0);
+    verifyEqual(testCase,v,1,'AbsTol',1e-7);
+end
+P = optimizer([x==1,abs(x-p)+abs(x+p)<=2],x,ops,p,x);
+R = [P{1,'nosolve'} P{-1,'nosolve'}];
+[v,s] = R{[]};
+assertEqual(testCase,s,0);
+verifyEqual(testCase,v,1,'AbsTol',1e-7);
+end
+
+function testSmallLinearRows(testCase)
+sdpvar p x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer([0<=x<=5,p*x<=p],-x,ops,p,x);
+[v,s,~,d] = P{[0 1 1e-10 1e-14 -1e-14]};
+assertEqual(testCase,s,zeros(1,5));
+verifyEqual(testCase,v,[5 1 1 1 5],'AbsTol',1e-7);
+% Return duals in the units of the original unscaled constraint.
+verifyEqual(testCase,d{4}*1e-14,d{2},'AbsTol',1e-7);
+P = optimizer([0<=x<=5,p*x==p],x,ops,p,x);
+[v,s] = P{[0 1 1e-10 1e-14 -1e-14]};
+assertEqual(testCase,s,zeros(1,5));
+verifyEqual(testCase,v,[0 1 1 1 1],'AbsTol',1e-7);
+end

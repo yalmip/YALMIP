@@ -19,6 +19,28 @@ p = fixture([3 2 -1]);
 verifyEqual(testCase,evaluate_nonlinear(p,[-2;3;2;0]),[-2;3;2;-36]);
 end
 
+function testRelaxedIncumbentReevaluatesProjectedPoint(testCase)
+% The upper model contains x and x^3. The lower model also has an
+% auxiliary variable, whose position must survive the projection.
+p = fixture(3);
+model = emptyNumericalModel;
+p.K = model.K;
+p.F_struc = [];
+p.options = sdpsettings;
+p.f = 0;
+p.c = [1e9;0];
+p.Q = zeros(2);
+p.lb = [5e-7;0];
+p.ub = [1;1];
+p.binary_variables = [];
+p.integer_variables = [];
+p.monomials = 2;
+p.evaluation_scheme = {struct('group','monom','variables',1)};
+[upper,x] = heuristics_from_relaxed(p,[0;.1;7],inf,[],inf,0);
+verifyEqual(testCase,upper,500,'AbsTol',1e-10);
+verifyEqual(testCase,x,[5e-7;(5e-7)^3;7],'RelTol',1e-12);
+end
+
 function testDependentEvaluations(testCase)
 % Variable 2 is sin(x), variable 3 is sin(x)^3.
 p = fixture([0 3]);

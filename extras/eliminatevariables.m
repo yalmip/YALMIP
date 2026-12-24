@@ -357,6 +357,9 @@ if ~isempty(model.aux_variables)
    temp=ismember(keptvariablesIndex,model.aux_variables);
    model.aux_variables = find(temp);  
 end
+if isfield(model,'extended_variables') && ~isempty(model.extended_variables)
+    model.extended_variables = find(ismember(keptvariablesIndex,model.extended_variables));
+end
 if ~isempty(model.K.sos)
     if ~isempty(model.K.sos.variables)
         for i = 1:length(model.K.sos.variables)

@@ -1,9 +1,11 @@
 function [upper,x_min,cost,info_text,numglobals] = heuristics_from_relaxed(p_upper,x,upper,x_min,cost,numglobals)
 
+n = length(p_upper.c);
+x(1:n) = min(p_upper.ub,max(p_upper.lb,x(1:n)));
 x(p_upper.binary_variables) = round(x(p_upper.binary_variables));
 x(p_upper.integer_variables) = round(x(p_upper.integer_variables));
 
-z = apply_recursive_evaluation(p_upper,x(1:length(p_upper.c)));
+z = apply_recursive_evaluation(p_upper,x(1:n));
 
 relaxed_residual = constraint_residuals(p_upper,z);
 
@@ -25,7 +27,10 @@ info_text = '';
 if relaxed_feasible
     this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
     if (this_upper < (1-1e-5)*upper) & (this_upper < upper - 1e-5)
+        % Return the point that was checked and scored. The relaxation
+        % may have extra columns beyond the variables of the upper model.
         x_min = x;
+        x_min(1:n) = z;
         if isinf(upper)
             info_text = 'Solution found by heuristics';
         else

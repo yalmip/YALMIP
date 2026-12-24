@@ -11,8 +11,11 @@ else
     midpointSlack = -feastol;
 end
 
+% A singleton constraint may have been absorbed into a bound. A small
+% bound violation can then be large in the original row or objective.
+% Project before evaluating the dependent variables and scoring the seed.
 if p.options.warmstart
-    x = p.x0;
+    x = min(p.ub,max(p.lb,p.x0));
     z = evaluate_nonlinear(p,x);
     residual = constraint_residuals(p,z);
     relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
@@ -38,7 +41,7 @@ else
         end
     end
     p = correctEXPConeClosureInitial(p);
-    x = p.x0;
+    x = min(p.ub,max(p.lb,p.x0));
     z = evaluate_nonlinear(p,x);
     z = propagateAuxilliary(p,z);
     z = sdpextendsolution(p,z);
@@ -98,6 +101,7 @@ else
     x = p.x0;
     x(isinf(x))=eps;
     x(isnan(x))=eps;
+    x = min(p.ub,max(p.lb,x));
     z = evaluate_nonlinear(p,x);
     z = propagateAuxilliary(p,z);  
     z = sdpextendsolution(p,z);

@@ -41,6 +41,35 @@ if ops.verbose
     disp([' - Eliminating uncertainty using explicit maximization of ' norm_p])
 end
 
+if strcmp(norm_p,'inf-norm') && is(X,'linear')
+    % An affine row has a numeric coefficient for each box coordinate.
+    % Minimize all rows at their adverse endpoints in one sparse pass.
+    if any(Zmodel.lb>Zmodel.ub)
+        error('The uncertainty box is empty.');
+    end
+    vars = getvariables(X);
+    [isw,loc] = ismember(vars,getvariables(w));
+    if ~any(isw)
+        F = F_xw;
+        return
+    end
+    B = getbase(X);
+    C = B(:,1+find(isw));
+    idx = loc(isw);
+    offset = B(:,1) + min(C,0)*Zmodel.ub(idx) + max(C,0)*Zmodel.lb(idx);
+    A = B(:,1+find(~isw));
+    keep = any(A,2);
+    if any(offset(~keep)<0)
+        error('Problem is trivially infeasible');
+    end
+    if any(keep)
+        F = (A(keep,:)*recover(vars(~isw)) + offset(keep) >= 0);
+    else
+        F = [];
+    end
+    return
+end
+
 [Qs,cs,fs,z,nonquadratic] = vecquaddecomp(X,[x;w]);
 if nonquadratic
     if ~strcmp(norm_p,'inf-norm')

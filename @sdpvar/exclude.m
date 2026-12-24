@@ -17,24 +17,22 @@ function F = exclude(X,Y)
 %    sol = solvesdp(Model,c'*x);
 % end
 
-if isa(X,'sdpvar') & is(X,'binary') &  isnumeric(Y) &  ismember(Y,[0 1])
-    
-    if isequal(size(X),size(Y))
-    else
-        error('Dimension mismatch in EXCLUDE')
-    end
-    
-    zv = find((Y == 0));
-    ov = find((Y == 1));
-    lhs = 0;
-    if ~isempty(zv)
-        lhs = lhs + sum(extsubsref(X,zv));
-    end
-    if ~isempty(ov)
-        lhs = lhs + sum(1-extsubsref(X,ov));
-    end
-    F = [lhs >=1];
-    
-else
-    error('EXCLUDE only applicable to binary variables and data');
+if ~isa(X,'sdpvar') || ~(isnumeric(Y) || islogical(Y)) || ~all(Y(:)==0 | Y(:)==1)
+    error('YALMIP:exclude:NotBinary','EXCLUDE requires binary variables and binary data.');
 end
+if ~isequal(size(X),size(Y))
+    error('YALMIP:exclude:DimensionMismatch','Dimension mismatch in EXCLUDE.');
+end
+
+% The Hamming distance cut requires every entry to be binary-valued.
+% Accept binary variables, their complements and constant zero/one rows.
+B = getbase(X);
+A = B(:,2:end);
+c = B(:,1);
+a = sum(A,2);
+if ~all(ismember(getvariables(X),yalmip('binvariables'))) || ...
+        ~all(sum(A~=0,2)<=1 & (c==0 | c==1) & (a==0 | a==1-2*c))
+    error('YALMIP:exclude:NotBinary','EXCLUDE requires a binary expression in every entry.');
+end
+v = double(Y(:));
+F = ((1-2*v)'*reshape(X,[],1) + sum(v) >= 1);

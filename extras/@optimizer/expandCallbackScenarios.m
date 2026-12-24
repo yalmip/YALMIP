@@ -1,7 +1,6 @@
 function model = expandCallbackScenarios(self)
-% A merged optimizer shares decisions across scenarios. A callback of a
-% decision and an instantiated parameter must still be evaluated once
-% per scenario, using that scenario's fixed inputs and auxiliary rows.
+% Share the decisions but give each scenario its own graph variables,
+% callback arguments and products involving any of these columns.
 [members,weights] = collectMembers(self.model,1);
 model = rmfield(self.model,'callbackModels');
 n = numel(model.c);
@@ -9,66 +8,83 @@ model.scenarioWidth = n;
 fixed = self.orginal_usedvariables(self.orginal_parameterIndex);
 local = ismember(model.used_variables,fixed);
 local(model.aux_variables) = true;
+local(model.extended_variables) = true;
 local(model.evalVariables) = true;
-% Products involving a scenario-specific callback are also local.
 local = find(local(:) | any(model.monomtable(:,local),2));
 m = numel(members);
 width = n+(m-1)*numel(local);
 
 % The first member retains the original column numbering for recovery.
-% Append copies of the local columns and remap their evaluation graphs.
-model.monomtable = blkdiag(members{1}.monomtable,sparse(width-n,width-n));
+% Collect sparse entries in local dimensions. Allocating a full-width
+% model per member would use quadratic space in the scenario count.
 model.variabletype = [model.variabletype repmat(model.variabletype(local),1,m-1)];
 model.used_variables = [model.used_variables zeros(1,width-n)];
 model.evaluation_scheme = [];
-model.evalMap = {};
-model.evalVariables = [];
 model.x0 = [];
+model.c = zeros(width,1);
+model.f = 0;
+model.lb = -inf(width,1);
+model.ub = inf(width,1);
+fields = {'aux_variables','extended_variables','binary_variables','integer_variables','semicont_variables','evalVariables'};
+flags = false(numel(fields),width);
+maps = cell(1,m);
+cones = cell(m,1);
+F = cell(m,1);
+Q = cell(m,1);
+T = cell(m,1);
+offset = 0;
 for i = 1:m
     member = members{i};
     cols = 1:n;
     if i>1
         cols(local) = n+(i-2)*numel(local)+(1:numel(local));
-        model.monomtable(cols(local),cols) = member.monomtable(local,:);
-        for field = {'aux_variables','binary_variables','integer_variables','semicont_variables'}
-            name = field{1};
-            ids = intersect(member.(name),local);
-            model.(name) = [model.(name) cols(ids)];
-        end
     end
+    model.c(cols) = model.c(cols)+weights(i)*member.c;
+    model.f = model.f+weights(i)*member.f;
+    model.lb(cols) = max(model.lb(cols),member.lb);
+    model.ub(cols) = min(model.ub(cols),member.ub);
+
+    cones{i} = member.K;
+    [r,c,v] = find(member.F_struc);
+    columns = [1 1+cols];
+    F{i} = [offset+r(:) reshape(columns(c),[],1) v(:)];
+    offset = offset+size(member.F_struc,1);
+    [r,c,v] = find(member.Q);
+    Q{i} = [reshape(cols(r),[],1) reshape(cols(c),[],1) weights(i)*v(:)];
+    if i==1
+        [r,c,v] = find(member.monomtable);
+    else
+        [r,c,v] = find(member.monomtable(local,:));
+        r = local(r);
+    end
+    T{i} = [reshape(cols(r),[],1) reshape(cols(c),[],1) v(:)];
+
+    for j = 1:numel(fields)
+        flags(j,cols(member.(fields{j}))) = true;
+    end
+    maps{i} = member.evalMap;
     for k = 1:numel(member.evalMap)
         map = member.evalMap{k};
         map.computes = cols(map.computes);
         map.variableIndex = cols(map.variableIndex);
-        model.evalMap{end+1} = map;
+        maps{i}{k} = map;
     end
-    model.evalVariables = [model.evalVariables cols(member.evalVariables)];
 end
+for j = 1:numel(fields)
+    model.(fields{j}) = find(flags(j,:));
+end
+model.integer_variables = setdiff(model.integer_variables,model.binary_variables);
+model.evalMap = [maps{:}];
+model.Q = assemble(Q,width,width);
+model.monomtable = assemble(T,width,width);
+model = mergeOptimizerRows(model,assemble(F,offset,width+1),cones);
+crossed = model.lb>model.ub;
+crossed(model.semicont_variables) = false;
+model.infeasible = model.infeasible || any(crossed);
 
-% Reuse the normal concatenation path for row deduplication and cone
-% ordering. It averages the objectives, hence the factor m below.
-parts = cell(1,m);
-for i = 1:m
-    member = members{i};
-    cols = 1:n;
-    if i>1
-        cols(local) = n+(i-2)*numel(local)+(1:numel(local));
-    end
-    S = sparse(1:n,cols,1,n,width);
-    model.K = member.K;
-    model.F_struc = member.F_struc*blkdiag(1,S);
-    model.lb = -inf(width,1);
-    model.ub = inf(width,1);
-    model.lb(cols) = member.lb;
-    model.ub(cols) = member.ub;
-    model.f = (m*weights(i))*member.f;
-    model.c = (m*weights(i))*(S'*member.c);
-    model.Q = (m*weights(i))*(S'*member.Q*S);
-    self.model = model;
-    parts{i} = self;
-end
-merged = horzcat(parts{:});
-model = merged.model;
+function A = assemble(entries,n,m)
+t = vertcat(entries{:});
+A = sparse(t(:,1),t(:,2),t(:,3),n,m);
 
 function [members,weights] = collectMembers(model,weight)
 % Nested concatenations average each group independently.
@@ -77,11 +93,15 @@ if ~isfield(model,'callbackModels')
     weights = weight;
     return
 end
-members = {};
-weights = [];
-n = numel(model.callbackModels);
-for i = 1:n
-    [part,w] = collectMembers(model.callbackModels{i},weight/n);
-    members = [members part];
-    weights = [weights w];
+members = model.callbackModels;
+n = numel(members);
+if ~any(cellfun(@(member)isfield(member,'callbackModels'),members))
+    weights = repmat(weight/n,1,n);
+    return
 end
+weights = cell(1,n);
+for i = 1:n
+    [members{i},weights{i}] = collectMembers(members{i},weight/n);
+end
+members = [members{:}];
+weights = [weights{:}];

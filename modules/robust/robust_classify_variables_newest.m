@@ -25,24 +25,41 @@ if ~isempty(h_w)
         h = t;
     end
     Dependency = iterateDependance(yalmip('monomtable') | yalmip('getdependence') | yalmip('getdependenceUser'));
-    DependsOnw = find(any((Dependency(:,getvariables(w))),2));    
 end
 
-DoesNotDependOnw = find(~any((Dependency(:,getvariables(w))),2));
-[notused,x_variables] = find(Dependency(DoesNotDependOnw,:));
+usesW = any(Dependency(:,getvariables(w)),2);
+% A user-defined feedback policy depends on w but remains a decision.
+adjustable = any(yalmip('getdependenceUser'),2);
+usesX = any(Dependency(:,~usesW | adjustable),2);
 
 F_w = [];
 F_x = [];
 F_xw = [];
 for i = 1:length(F)
-    F_vars = getvariables(F(i));
-    F_vars = find(any((Dependency(F_vars,:)),1));
-    if all(ismember(F_vars,DependsOnw))
-        F_w = F_w + F(i);
-    elseif all(ismember(F_vars,DoesNotDependOnw))
-       F_x = F_x + F(i);
+    Fi = F(i);
+    vars = getvariables(Fi);
+    if ~any(usesX(vars))
+        F_w = F_w + Fi;
+    elseif ~any(usesW(vars))
+        F_x = F_x + Fi;
+    elseif is(Fi,'elementwise') || is(Fi,'equality')
+        % Each scalar row can describe a different set, even when the
+        % user stacks them in one vector. Keep cone blocks intact.
+        p = sdpvar(Fi);
+        B = getbase(p);
+        B = B(:,2:end);
+        inW = any(B(:,usesW(vars)),2);
+        inX = any(B(:,usesX(vars)),2);
+        if all(inW & inX)
+            F_xw = F_xw + Fi;
+        else
+            eq = is(Fi,'equality');
+            F_w = F_w + selectRows(p,inW & ~inX,eq);
+            F_x = F_x + selectRows(p,~inW,eq);
+            F_xw = F_xw + selectRows(p,inW & inX,eq);
+        end
     else
-       F_xw = F_xw + F(i);
+        F_xw = F_xw + Fi;
     end            
 end
 ops.removeequalities = 0;
@@ -53,6 +70,15 @@ ops.reusemodel = 1; % Might be case x+norm(w)<1, norm(w)<1
 [F_xw,failure,cause] = expandmodel(F_xw,h,ops,w);
 
 w_variables = depends(F_w);
+% Declared uncertainties missing from the set are free in both directions.
+% Eliminate these before classifying auxiliary variables.
+free = setdiff(getvariables(w),w_variables);
+if ~isempty(free) && ~isempty(F_xw)
+    free = intersect(free,depends(F_xw));
+    if ~isempty(free)
+        F_xw = eliminateFreeDirections(F_xw,free);
+    end
+end
 x_variables = unique([depends(F_x) depends(F_xw) depends(h)]);
 x_variables = setdiff(x_variables,w_variables);
 
@@ -102,7 +128,7 @@ end
 [MonomTable,Nonlinear] = yalmip('monomtable');
 Dependency = yalmip('getdependenceUser');
 evar = yalmip('extvariables');
-if length(F_xw_scalar)>0
+if ~isempty(aux_with_w_dependence) && length(F_xw_scalar)>0
     % Optimize dependency graph
     X = sdpvar(F_xw_scalar);
     Xvar = getvariables(X);
@@ -126,7 +152,7 @@ if length(F_xw_scalar)>0
         end
     end      
 end
-if length(F_xw_multi) > 0
+if ~isempty(aux_with_w_dependence) && length(F_xw_multi) > 0
     for i = 1:length(F_xw_multi)
         used = getvariables(F_xw_multi(i));
         used = find(any(MonomTable(used,:),1));
@@ -150,6 +176,49 @@ VariableType.Graph = Dependency;
 VariableType.x_variables = x_variables;
 VariableType.w_variables = w_variables;
 VariableType.aux_with_w_dependence = aux_with_w_dependence;
+
+function F = selectRows(p,keep,eq)
+if ~any(keep)
+    F = [];
+    return
+end
+rows = p(keep);
+if isnumeric(rows)
+    F = [];
+    if any(rows(:)<0) || (eq && any(rows(:)~=0))
+        z = sdpvar(1);
+        F = lmi([z;-z-1]>=0);
+    end
+elseif eq
+    F = lmi(rows(:)==0);
+else
+    F = lmi(rows(:)>=0);
+end
+
+function F = eliminateFreeDirections(F,free)
+% An affine function belongs to a pointed cone for every value on a
+% line only if its coefficient along that line vanishes.
+p = sdpvar(F);
+mt = yalmip('monomtable');
+powers = mt(getvariables(p),free);
+if any(nonzeros(powers)~=1) || any(sum(powers,2)>1)
+    error('YALMIP:NonlinearFreeUncertainty', ...
+        'An unconstrained uncertainty must enter the model affinely.');
+end
+u = recover(free);
+C = jacobian(p(:),u);
+C = C(:);
+F = replace(F,u,0,0);
+B = getbase(C);
+constant = ~any(B(:,2:end),2);
+if any(B(constant,1))
+    % A nonzero numeric coefficient makes the robust model infeasible.
+    z = sdpvar(1);
+    F = lmi([z;-z-1]>=0);
+elseif any(~constant)
+    scale = full(max(abs(B(~constant,:)),[],2));
+    F = F + (C(~constant)./scale == 0);
+end
 
 function Graph = iterateDependance(Graph)
 

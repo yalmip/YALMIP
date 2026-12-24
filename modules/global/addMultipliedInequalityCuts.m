@@ -44,6 +44,8 @@ for i =  p.linears
     end
 end
 if ~isempty(newRows)
-    p.F_struc = [p.F_struc;newRows];
+    % Keep all cone blocks after the linear inequalities.
+    last = p.K.f + p.K.l;
+    p.F_struc = [p.F_struc(1:last,:);newRows;p.F_struc(last+1:end,:)];
     p.K.l = p.K.l + size(newRows,1);
 end

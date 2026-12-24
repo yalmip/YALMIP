@@ -2,6 +2,36 @@ function tests = test_bnb_bound_propagation
 tests = functiontests(localfunctions);
 end
 
+function testScaledSingletonIncumbents(testCase)
+% Zero is within the feasibility tolerance of the presolved bound but
+% violates the original row by 0.5. It must not become the incumbent.
+x = sdpvar(1);
+b = binvar(1);
+for solver = {'bnb','bmibnb'}
+    ops = sdpsettings('solver',solver{1},'bnb.solver','linprog', ...
+        'bmibnb.lowersolver','linprog','bmibnb.uppersolver','none','verbose',0);
+    for k = 1:3
+        ops.warmstart = k ~= 1;
+        assign(x,0);
+        assign(b,0);
+        if k == 1
+            F = [1e6*x >= .5,x <= 1];
+            h = 1e9*x+b;
+        elseif k == 2
+            F = [-1e6*x >= .5,x >= -1];
+            h = -1e9*x+b;
+        else
+            F = [1e6*x == .5];
+            h = 1e9*x+b;
+        end
+        sol = optimize(F,h,ops);
+        testCase.assertEqual(sol.problem,0);
+        testCase.verifyEqual(value(h),500,'AbsTol',1e-6);
+        testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-8);
+    end
+end
+end
+
 function testZeroBranchBeforeTightening(testCase)
 x = semivar(1,1);
 b = binvar(1);

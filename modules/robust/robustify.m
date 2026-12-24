@@ -295,6 +295,29 @@ if uncertainty.Zmodel.K.f
     [i,j,v] = find(A(rows,2:end));
     fixed(j) = -A(rows(i),1)./v(:);
 end
+% A homogeneous inequality whose terms are all nonpositive forces
+% each term to zero. Use signs only, so a narrow simplex with a
+% positive right-hand side is never mistaken for a singleton.
+if any(strcmp(uncertainty.uncertaintyTypes,'unclassified'))
+    K = uncertainty.Zmodel.K;
+    D = uncertainty.Zmodel.F_struc(1:K.f+K.l,:);
+    D = [D;-D(1:K.f,:)];
+    A = D(D(:,1)==0,2:end);
+    single = sum(A~=0,2)==1;
+    nonnegative = any(A(single,:)>0,1);
+    nonpositive = any(A(single,:)<0,1);
+    A = A(~single,:);
+    while ~isempty(A)
+        nonnegative(fixed==0) = true;
+        nonpositive(fixed==0) = true;
+        tight = ~any(A(:,~nonpositive)>0,2) & ~any(A(:,~nonnegative)<0,2);
+        if ~any(tight)
+            break
+        end
+        fixed(any(A(tight,:),1)) = 0;
+        A(tight,:) = [];
+    end
+end
 
 function yes = hasAffineDependencies(uncertainty)
 yes = uncertainty.Zmodel.K.f>0;

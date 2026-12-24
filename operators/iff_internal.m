@@ -29,9 +29,9 @@ elseif (isa(X,'sdpvar') & isa(Y,'lmi'))
     % Binary variable iff a constraint holds
     switch settype(Y)
         case 'elementwise'  % binary X <--> Y(:)>=0
-            varargout{1} = binary_iff_lp(X,-sdpvar(Y),zero_tolerance);
+            varargout{1} = binary_iff_lp(X,normalizeDiscreteRows(-sdpvar(Y)),zero_tolerance);
         case 'equality'
-            varargout{1} = binary_iff_equality(X,sdpvar(Y),zero_tolerance);
+            varargout{1} = binary_iff_equality(X,normalizeDiscreteRows(sdpvar(Y)),zero_tolerance);
         case 'multiple'
             Y1 = Y(find(is(Y,'equality')));
             Y2 = Y(find(is(Y,'elementwise')));
@@ -56,6 +56,25 @@ elseif isa(X,'lmi') & isa(Y,'lmi')
     varargout{1} = [C1,C2];
 end
 
+function f = normalizeDiscreteRows(f)
+% A positive common scale does not change the truth of a row. Remove it
+% so that the integer gap applies also to e.g. .1*x + .15*y <= .25.
+B = getbase(f);
+fractional = any(B~=fix(B),2);
+if ~any(fractional)
+    return
+end
+declared = [yalmip('tempintvariables') yalmip('tempbinvariables')];
+other = find(~ismember(getvariables(f),declared));
+rows = find(fractional & ~any(B(:,other+1),2));
+for i = rows(:)'
+    unit = discreteCommonUnit(nonzeros(B(i,:)));
+    if unit>0
+        B(i,:) = round(B(i,:)/unit);
+    end
+end
+f = setbase(f,B);
+
 function F = binary_iff_lp(X,f,zero_tolerance)
 % X == 1    <=>   f<=0
 [M,m,infbound] = derivebounds(f);
@@ -71,11 +90,11 @@ else
     di = binvar(nf*mf,1);
     F = linearnegativeconstraint_iff_binary(f,di,M,m,zero_tolerance);
     if length(X)==1
-        % X is true if any di
+        % X is true iff all rows hold
         F = [F, X>=sum(di)-length(di)+1, X <= di];
     else
         % This must be a vectorized X(i) iff f(i)
-        F = [F, di == X];
+        F = [F, di == X(:)];
     end
     
     % di=0 means the ith hypeplane is violated
@@ -104,6 +123,13 @@ end
 function F = binary_iff_equality(X,Y,zero_tolerance)
 
 Y = Y(:);
+if numel(Y)==1
+    [truth,F] = binaryEqualityIndicator(Y);
+    if ~isempty(truth)
+        F = [F,combineTruth(X,truth)];
+        return
+    end
+end
 % For a row b+a*y with binary y, the two possible values are b
 % and b+a. Handle both orientations of y==0 and y==1.
 if all(ismember(getvariables(Y),yalmip('binvariables')))
@@ -125,7 +151,7 @@ d = binvar(length(Y),3,'full');
 C = sum(d,2)==1;
 [M,m,infbounds] = derivebounds(Y);
 for i = 1:length(Y)
-    if all(ismember(depends(Y(i)),yalmip('binvariables'))) & all(getbase(Y(i))==fix(getbase(Y(i))))
+    if isIntegerAffineArgument(Y(i),true)
         eps = 0.5;
     else
         eps = 0;

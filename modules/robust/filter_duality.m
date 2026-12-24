@@ -113,6 +113,10 @@ for i = 1:length(X)
             blhs = Ablhs(:,1);
             Alhs = Ablhs(:,2:end);
             Anull = null(full(Alhs));
+        end
+        % Backslash only gives a solution for every right-hand side at
+        % full row rank. Otherwise keep the range conditions explicitly.
+        if ops.robust.reducedual && size(Alhs,2)-size(Anull,2)==size(Alhs,1)
             zeta2 = Alhs\(coefficient-blhs);
             if ~isempty(Anull)
                 zeta2 = zeta2 + Anull*sdpvar(size(Anull,2),1);

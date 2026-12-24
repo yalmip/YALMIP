@@ -16,20 +16,21 @@ end
 % only needs one sparse projection and one pass over the constraints.
 P = varargin{1};
 model = P.model;
-% A mixed callback survives parameter substitution. Even identical maps
-% then refer to different fixed inputs or normalization equations.
-scenarios = ~isempty(model.evalMap) && ~isfield(model,'scenarioWidth') && ...
-    numel(model.parameterIndex)<numel(P.orginal_parameterIndex);
+% Graph operators and callbacks can have different fixed inputs in
+% each scenario even when their symbolic result columns coincide.
+scenarios = numel(model.parameterIndex)<numel(P.orginal_parameterIndex) && ...
+    (~isempty(model.evalMap) || ~isempty(model.aux_variables) || ~isempty(model.extended_variables));
 defer = scenarios || isfield(model,'callbackModels');
 if scenarios
     fixed = P.orginal_usedvariables(P.orginal_parameterIndex);
     separate = ismember(model.used_variables,fixed);
+    separate(model.parameterIndex) = false;
     separate(model.aux_variables) = true;
+    separate(model.extended_variables) = true;
+    separate(model.evalVariables) = true;
 end
 data = cell(nargin,1);
-rows = cell(nargin,8);
-dims = cell(nargin,8);
-top = 1;
+cones = cell(nargin,1);
 for i = 1:nargin
     if ~isa(varargin{i},'optimizer')
         error('YALMIP:optimizer:IncompatibleModels','Expected optimizer objects.')
@@ -91,14 +92,7 @@ for i = 1:nargin
         end
     end
     data{i} = other.F_struc;
-    K = other.K;
-    % Block lengths in the order used by lmi2sedumistruct.
-    lengths = [K.f K.l 2*sum(K.c) sum(K.q) sum(K.r) 3*K.e sum(K.p) sum(K.s.^2)];
-    dims(i,:) = {K.f,K.l,K.c,K.q,K.r,3*ones(1,K.e),K.p,K.s};
-    for k = find(lengths)
-        rows{i,k} = top:top+lengths(k)-1;
-        top = top + lengths(k);
-    end
+    cones{i} = other.K;
 end
 if defer && nargin>1
     model.callbackModels = cell(1,nargin);
@@ -116,42 +110,7 @@ if all(cellfun('isempty',data(2:end)))
     return
 end
 
-data = vertcat(data{:});
-keys = data*randn(size(data,2),1);
-fields = {'f','l','c','q','r','e','p','s'};
-selected = cell(1,length(fields));
-for k = 1:length(fields)
-    index = [rows{:,k}];
-    if isempty(index)
-        continue
-    end
-    if k<=2
-        % Equalities and inequalities must be compared separately.
-        if numel(index)==size(data,1)
-            keep = groupRowsByKey(data,keys);
-        else
-            keep = groupRowsByKey(data(index,:),keys(index));
-        end
-        selected{k} = index(keep);
-        model.K.(fields{k}) = numel(keep);
-    else
-        sizes = [dims{:,k}];
-        sizes = sizes(sizes>0);
-        lengths = sizes;
-        if k==3
-            lengths = 2*sizes;
-        elseif k==8
-            lengths = sizes.^2;
-        end
-        [keep,selected{k}] = uniqueBlocks(data,index,keys,lengths);
-        if k==6
-            model.K.e = nnz(keep);
-        else
-            model.K.(fields{k}) = sizes(keep);
-        end
-    end
-end
-model.F_struc = data([selected{:}],:);
+model = mergeOptimizerRows(model,vertcat(data{:}),cones);
 checkMergedSolver(model);
 P.model = model;
 
@@ -196,35 +155,3 @@ elseif ~supported
     error('YALMIP:optimizer:UnsupportedConstraints', ...
         'The first optimizer''s solver cannot handle the merged constraint types.')
 end
-
-function [keep,rows] = uniqueBlocks(data,rows,keys,lengths)
-% Rows within a cone cannot be removed individually. Compare only
-% complete blocks of the same type and dimension, in row order.
-keep = true(size(lengths));
-keepRows = true(size(rows));
-starts = cumsum(lengths)-lengths;
-for n = unique(lengths)
-    blocks = find(lengths==n);
-    if numel(blocks)>1
-        local = bsxfun(@plus,starts(blocks),(1:n)');
-        index = reshape(rows(local),size(local));
-        h = randn(1,n)*reshape(keys(index),size(index));
-        [~,first,group] = unique(h,'stable');
-        if numel(first)<numel(blocks)
-            duplicate = true(size(blocks));
-            duplicate(first) = false;
-            a = index(:,duplicate);
-            b = index(:,first(group(duplicate)));
-            if ~isequal(data(a(:),:),data(b(:),:))
-                % A projection collided. Rebuild only this size class
-                % using exact row IDs to distinguish the blocks.
-                [~,id] = groupRowsByKey(data(index(:),:),keys(index(:)));
-                [~,first] = unique(reshape(id,size(index))','rows','stable');
-            end
-            keep(blocks) = false;
-            keep(blocks(first)) = true;
-            keepRows(local(:,~keep(blocks))) = false;
-        end
-    end
-end
-rows = rows(keepRows);

@@ -8,6 +8,7 @@ for i =  p.linears
         if ~any(p.variabletype(used))
             % Linear constraint
             ok = 1;
+            monom = zeros(1,length(used));
             for k = 1:length(used)
                 find1 = findrows(p.bilinears(:,2:end),[i used(k)]);
                 find2 = findrows(p.bilinears(:,2:end),[used(k) i]);
@@ -30,6 +31,6 @@ for i =  p.linears
     end
 end
 if ~isempty(newRows)
-    p.F_struc = [newRows;p.F_struc];
+    p.F_struc = [p.F_struc(1:p.K.f,:);newRows;p.F_struc(p.K.f+1:end,:)];
     p.K.f = p.K.f + size(newRows,1);
 end

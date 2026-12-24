@@ -21,16 +21,10 @@ end
 % Avoids introducing a glue binary for the equality
 % Fixes #690
 if isa(X,'lmi') && length(X)==1 && length(sdpvar(X))==1 && is(X,'equality')
-    x = sdpvar(X);
-    if is(x,'binary')
-        B = getbase(x);
-        if isequal(B,[1 -1]) || isequal(B,[-1 1])
-            varargout{1} = implies_internal(recover(depends(x)),Y);
-            return
-        elseif isequal(B,[0 -1]) || isequal(B,[0 1])
-            varargout{1} = implies_internal(1-recover(depends(x)),Y);
-            return
-        end        
+    [truth,F] = binaryEqualityIndicator(sdpvar(X));
+    if ~isempty(truth)
+        varargout{1} = [F,implies_internal(truth,Y,zero_tolerance)];
+        return
     end
 end
 

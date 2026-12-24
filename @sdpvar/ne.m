@@ -70,7 +70,7 @@ if all(ismember(getvariables(D),yalmip('quantvariables')))
         % The smallest weight need not divide every other coefficient.
         % Look for a common unit before enumerating binary assignments.
         for i = find(~exact)'
-            unit = commonUnit(nonzeros(B(i,:)));
+            unit = discreteCommonUnit(nonzeros(B(i,:)));
             if unit>0
                 step(i) = unit;
                 exact(i) = true;
@@ -113,26 +113,3 @@ else
     different = (less+larger>=1);
 end
 F = [implies(less,D<=-gap), implies(larger,D>=gap), different];
-
-function unit = commonUnit(coefficients)
-% RAT proposes simple rational ratios. Accept a denominator only when
-% every original coefficient is an integer multiple to working precision.
-unit = 0;
-base = min(abs(coefficients));
-ratios = abs(coefficients)/base;
-if any(~isfinite(ratios)) || max(ratios)>=flintmax
-    return
-end
-[~,denominators] = rat(ratios,sqrt(eps));
-multiple = 1;
-for d = unique(denominators(:))'
-    multiple = multiple*(d/gcd(d,multiple));
-    if multiple*max(ratios)>=flintmax
-        return
-    end
-end
-candidate = base/multiple;
-normalized = coefficients/candidate;
-if candidate>0 && all(isfinite(normalized)) && all(abs(normalized-round(normalized))<=4*eps(normalized))
-    unit = candidate;
-end

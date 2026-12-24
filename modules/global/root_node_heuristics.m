@@ -1,13 +1,14 @@
 function [x_min,upper] = root_node_heuristics(p,x_min,upper)
 
-% Guess 0, except those fixed to something else
-x = zeros(length(p.c),1);
-x(p.lb == p.ub) = p.lb(p.lb==p.ub);
+% Project the zero guess onto the bounds, including singleton rows
+% removed by presolve. Use that point for all the binary guesses.
+base = min(p.ub,max(p.lb,zeros(length(p.c),1)));
+x = base;
 x = fix_binary_products(p,x);
 [upper,x_min] = tryCandidate(p,x,upper,x_min);
 
 % Guess 1, except those fixed to something else
-x = zeros(length(p.c),1);
+x = base;
 x(p.binary_variables) = 1;
 x(p.lb == p.ub) = p.lb(p.lb==p.ub);
 x = fix_binary_products(p,x);
@@ -16,8 +17,7 @@ x = fix_binary_products(p,x);
 if ~isempty(p.knapsack.variables)
     % Super greedy, we start by sorting knapsacks
     % So we can pick cheapest from cheapest
-    x = zeros(length(p.c),1);
-    x(p.lb == p.ub) = p.lb(p.lb==p.ub);
+    x = base;
     for i = 1:length(p.knapsack.variables)
         c(i) = min(p.c(p.knapsack.variables{i}));
     end
@@ -33,8 +33,7 @@ if ~isempty(p.knapsack.variables)
         [upper,x_min] = tryCandidate(p,x,upper,x_min);
     end
     % Try expensive first
-    x = zeros(length(p.c),1);
-    x(p.lb == p.ub) = p.lb(p.lb==p.ub);
+    x = base;
     [~,cloc] = sort(c,'descend');
     for i = cloc
         if ismember(p.knapsack.type(i),[2 3 4 5])

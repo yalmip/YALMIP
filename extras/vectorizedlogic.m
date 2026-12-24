@@ -1,47 +1,44 @@
-function varargout = vectorizedlogic(fun,varargin);
-if nargin-1 == 1
-    if length(varargin{1})==1
-       % What should be returned on operator(scalar)?
-       varargout{1} = varargin{1};
-    else
-        x = varargin{1};        
-        temp = fun(x(1),x(2));
-        for i = 3:length(x)
-            temp = fun(temp,x(i));
-        end
-        varargout{1} = temp;
+function result = vectorizedlogic(fun,varargin)
+if numel(varargin)==1
+    % Reduce over all entries, including columns of a matrix.
+    x = varargin{1};
+    result = x(1);
+    for i = 2:numel(x)
+        result = fun(result,x(i));
     end
-else
-    dim = size(varargin{1});
-    % Non-scalar element?
-    for i = 2:length(varargin)
-        if prod(size(varargin{i})) > prod(size(dim)) 
-            dim = size(varargin{i});
-        end
+    return
+end
+
+name = func2str(fun);
+dim = size(varargin{1});
+for i = 2:numel(varargin)
+    sz = size(varargin{i});
+    if any(dim~=sz & dim~=1 & sz~=1)
+        error('YALMIP:logic:DimensionMismatch','Incompatible dimensions for %s.',name);
     end
-    
-    if max(dim) > 1
-        % Vectorized operator
-        % First normalize to vectors
-        for i = 1:nargin-1
-            if numel(varargin{i}) == 1
-                varargin{i} = repmat(varargin{i},prod(dim),1);
-            else
-                varargin{i} = reshape(varargin{i},prod(dim),1);
-            end
-        end
-        % And now for every element, create an operator
-        result = [];
-        for j = 1:prod(dim)
-            for i = 1:nargin-1
-                temp{i} = varargin{i}(j);
-            end
-            result = [result; yalmip('define',func2str(fun),temp{:})];
-        end
-        % Devectorize to original shape
-        varargout{1} = reshape(result,dim);
-    else
-        % Scalar operator(x,y,z,...)
-        varargout{1} = yalmip('define',func2str(fun),varargin{:});
+    dim(dim==1) = sz(dim==1);
+end
+if prod(dim)==1
+    result = yalmip('define',name,varargin{:});
+    return
+elseif prod(dim)==0
+    result = zeros(dim);
+    return
+end
+
+% Expand singleton dimensions before indexing the arguments in lockstep.
+for i = 1:numel(varargin)
+    sz = size(varargin{i});
+    if ~isequal(sz,dim)
+        varargin{i} = repmat(varargin{i},dim./sz);
     end
 end
+entries = cell(prod(dim),1);
+args = cell(size(varargin));
+for j = 1:prod(dim)
+    for i = 1:numel(varargin)
+        args{i} = varargin{i}(j);
+    end
+    entries{j} = yalmip('define',name,args{:});
+end
+result = reshape(vertcat(entries{:}),dim);
