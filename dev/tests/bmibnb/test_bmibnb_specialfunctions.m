@@ -136,9 +136,7 @@ sol = optimize([-1 <= x <= 1], (sech(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmi
 testCase.assertTrue(sol.problem == 0)
 
 function test_asech(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (asech(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@asech,1)
 
 %% cot functions
 function test_cot(testCase)
@@ -148,25 +146,24 @@ function test_acot(testCase)
 verifyBranchMinimum(testCase,@acot,1)
 
 function test_coth(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (coth(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@coth,1)
 
 function test_acoth(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 2], (acoth(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@acoth,2,2)
 
 %% csc functions
 function test_csc(testCase)
 verifyBranchMinimum(testCase,@csc,1)
 
-function verifyBranchMinimum(testCase,fun,endpoint)
+function verifyBranchMinimum(testCase,fun,endpoint,upper)
 % A success code alone can hide a solution on an invalid branch.
+if nargin<4
+    upper = 1;
+end
 sdpvar x
 ops = sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon', ...
     'savesolveroutput',1,'verbose',0);
-sol = optimize([-1 <= x <= 1],(fun(x-1/pi)-1/pi)^2,ops);
+sol = optimize([-1 <= x <= upper],(fun(x-1/pi)-1/pi)^2,ops);
 testCase.assertEqual(sol.problem,0,sol.info);
 z = fun(value(x)-1/pi);
 testCase.assertTrue(isreal(z) && isfinite(z));
@@ -183,14 +180,10 @@ sol = optimize([-10 <= x <= 10], (acsc(x-1/pi) - 1/pi)^2,sdpsettings('solver','b
 testCase.assertTrue(sol.problem == 0)
 
 function test_csch(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (csch(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@csch,-1)
 
 function test_acsch(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (acsch(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@acsch,1)
 
 function test_airy(testCase)
 sdpvar x

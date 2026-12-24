@@ -20,6 +20,21 @@ for direction = [1 -1]
 end
 end
 
+function testCrossoverRespectsProductBound(testCase)
+% An upper solver can return x,y within vartol of one. Rounding both
+% to one violates the product constraint after it becomes a bound.
+sdpvar x y
+ops = settings;
+ops.bmibnb.uppersolver = 'fmincon';
+F = [0<=x<=1,0<=y<=1,x*y<=.9995];
+sol = optimize(F,-x-y,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyGreaterThanOrEqual(min(check(F)),-ops.bmibnb.pdtol);
+% (1-x)*(1-y) >= 0 implies x+y <= 1+x*y, attained at (1,.9995).
+testCase.verifyEqual(value(x+y),1.9995,'AbsTol',1e-5);
+testCase.verifyGreaterThanOrEqual(sol.solveroutput.history.upper(end),-1.9995-ops.bmibnb.pdtol);
+end
+
 function testUnresolvedLeaves(testCase)
 sdpvar x y
 ops = settings;

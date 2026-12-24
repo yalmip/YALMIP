@@ -124,6 +124,35 @@ for kind = {'binary_variables','integer_variables'}
 end
 end
 
+function testGreedyBinarySeed(testCase)
+p = model();
+p.K.f = 1;
+p.F_struc = [1 -1 -1 -1];
+p.c = [3;1;2];
+p.Q = sparse(3,3);
+p.lb = zeros(3,1);
+p.ub = ones(3,1);
+p.binary_variables = 1:3;
+p.binarycardinality.up = 1;
+p.options.warmstart = 0;
+p.bilinears = [];
+p.variabletype = [0 0 0];
+p.sdpextendable = 0;
+p.x0 = [];
+[q,x,cost] = initializesolution(p,[],inf,p.options.bnb.feastol);
+verifyEqual(testCase,x,[0;1;0]);
+verifyEqual(testCase,cost,1);
+verifyEmpty(testCase,q.x0);
+% Force the most expensive one on and the cheapest off.
+p.lb(1) = 1;
+p.ub(2) = 0;
+p.binarycardinality.up = 2;
+p.F_struc(1) = 2;
+[~,x,cost] = initializesolution(p,[],inf,p.options.bnb.feastol);
+verifyEqual(testCase,x,[1;0;1]);
+verifyEqual(testCase,cost,5);
+end
+
 function testConeIncumbents(testCase)
 cases = {
     'q',3,[-2;1;0],false

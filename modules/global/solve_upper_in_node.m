@@ -12,9 +12,7 @@ output.Primal(p_upper.binary_variables) = round(output.Primal(p_upper.binary_var
 
 z = apply_recursive_evaluation(p_upper,output.Primal);
 
-[upper_residual,~,feasibility] = constraint_residuals(p_upper,z);
-feasible = ~isempty(z) & ~any(isnan(z)) & all(upper_residual(1:p_upper.K.f)>=-p.options.bmibnb.eqtol) & all(upper_residual(1+p_upper.K.f:end)>=-p.options.bmibnb.pdtol);
-if feasible && outsideForbiddenRegions(p_upper,z)
+if feasibleCandidate(p_upper,z,p.options.bmibnb)
     this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
     if isequal(p_upper.K.f,0) && isequal(p_upper.K.l,0) && isequal(p_upper.K.q,0) && isequal(p_upper.K.s,0) 
         % This is a simple bound-constrained problem. We can try a
@@ -24,11 +22,17 @@ if feasible && outsideForbiddenRegions(p_upper,z)
         xx(j) = p_upper.lb(j);        
         j = find(abs(xx-p_upper.ub)<=p.options.bmibnb.vartol);
         xx(j) = p_upper.ub(j);
-        alt_z = apply_recursive_evaluation(p_upper,xx);
-        alt_upper = p_upper.f + p_upper.c'*alt_z + alt_z'*p_upper.Q*alt_z;
-        if alt_upper < this_upper && outsideForbiddenRegions(p_upper,alt_z)
-            this_upper = alt_upper;
-            z = alt_z;         
+        % Preserve integrality and recheck all bounds after evaluation.
+        % Snapping x and y to their bounds can violate a bound on x*y.
+        xx(p_upper.integer_variables) = output.Primal(p_upper.integer_variables);
+        xx(p_upper.binary_variables) = output.Primal(p_upper.binary_variables);
+        if any(xx~=output.Primal)
+            alt_z = apply_recursive_evaluation(p_upper,xx);
+            alt_upper = p_upper.f + p_upper.c'*alt_z + alt_z'*p_upper.Q*alt_z;
+            if alt_upper < this_upper && feasibleCandidate(p_upper,alt_z,p.options.bmibnb)
+                this_upper = alt_upper;
+                z = alt_z;
+            end
         end
     end
     if this_upper < upper
@@ -82,6 +86,13 @@ elseif output.problem == 0 && p_upper.K.s(1)>0 && ~p_upper.solver.uppersolver.co
     if ~isempty(p_u.cutState) > 0 && cutiterations > 1
         [upper,x_min,info_text,numglobals,timing,p_upper] = solve_upper_in_node(p,p_upper,x,upper,x_min,uppersolver,info_text,numglobals,timing,cutiterations-1);
     end    
+end
+
+function ok = feasibleCandidate(p,z,options)
+ok = ~isempty(z) && isreal(z) && all(isfinite(z)) && outsideForbiddenRegions(p,z);
+if ok
+    r = constraint_residuals(p,z);
+    ok = all(r(1:p.K.f)>=-options.eqtol) && all(r(1+p.K.f:end)>=-options.pdtol);
 end
 
 function p = pruneSDPCone(p)

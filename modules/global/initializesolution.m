@@ -63,7 +63,6 @@ else
             if upper_ <= upper
                 upper = upper_;
                 x_min = z;
-                x0 = x_min;
             end
         else
             % Allow inf solutions if variables aren't used in objective
@@ -74,19 +73,11 @@ else
                 if upper_ <= upper
                     upper = upper_;
                     x_min = z;
-                    x0 = x_min;
                 end
             end
         end
     end
     p.x0 = (p.lb + p.ub)/2;
-    if p.binarycardinality.up < length(p.binary_variables)
-        % Greedy, set the cheapest ones to 1
-        c = p.c(p.binary_variables);
-        [~,index] = sort(c,'ascend');
-        x0(p.binary_variables(index(1:p.binarycardinality.up))) = 1;
-        x0(p.binary_variables(index(p.binarycardinality.up+1:end))) = 0;
-    end
     p.x0(isinf(p.ub))=p.lb(isinf(p.ub));
     p.x0(isinf(p.lb))=p.ub(isinf(p.lb));
     p.x0(isinf(p.lb) & isinf(p.ub))=0;
@@ -94,7 +85,19 @@ else
         p.x0(p.integer_variables) = round(p.x0(p.integer_variables));
     end
     if ~isempty(p.binary_variables)
-        p.x0(p.binary_variables) = round(p.x0(p.binary_variables));
+        binary = p.binary_variables;
+        if p.binarycardinality.up < numel(binary)
+            % Reserve places for forced ones, then try the cheapest free
+            % binaries in the seed that will actually be evaluated.
+            forced = p.lb(binary)>0;
+            free = binary(~forced & p.ub(binary)>=1);
+            count = min(numel(free),max(0,floor(p.binarycardinality.up)-nnz(forced)));
+            [~,order] = sort(p.c(free));
+            p.x0(binary) = forced;
+            p.x0(free(order(1:count))) = 1;
+        else
+            p.x0(binary) = round(p.x0(binary));
+        end
     end
     p = correctEXPConeClosureInitial(p);
     x = p.x0;
@@ -111,7 +114,6 @@ else
         if tempcost < upper
             upper = tempcost;
             x_min = z;
-            x0 = x_min;
         end
     end    
     p.x0 = startx0;

@@ -7,9 +7,10 @@ switch class(varargin{1})
 
     case 'char'
 
-        operator = CreateBasicOperator('positive','callback');        
-        operator.monotonicity = @monotonicity;        
-        operator.bounds = @bounds;        
+        operator = CreateBasicOperator('positive','decreasing','callback');
+        operator.domain = [0 1];
+        operator.bounds = @bounds;
+        operator.inflection = [0 1 1/sqrt(2) -1];
         operator.derivative = @(x)(-1./(x.*sqrt(1-x.^2)));
         operator.singularity = [0 inf inf];
 
@@ -21,23 +22,15 @@ switch class(varargin{1})
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);
 end
 
-function mono = monotonicity(xL,xU)
-if xU <= 0
-    mono = 'increasing';
-elseif xL >= 0
-    mono = 'decreasing';
-else
-    mono = 'none';
-end
-
 function [L, U] = bounds(xL,xU)
-if xU <= 0
-    L = asech(xL);
-    U = asech(xU);
-elseif xL >= 0
-    U = asech(xL);
-    L = asech(xU);
+if xU<=0 || xL>1
+    L = inf;
+    U = -inf;
 else
-    L = min(asech(xL),asech(xU));
-    U = inf;
+    L = asech(min(xU,1));
+    if xL<=0
+        U = inf;
+    else
+        U = asech(xL);
+    end
 end

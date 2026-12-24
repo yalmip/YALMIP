@@ -22,16 +22,14 @@ end
 
 function df = derivative(x)
 
-% z = x(1)/x(2), f = atan(z)
-% f' = z'*1/(1+z^2)
-if ~any(x)
-    % Undefined really..
+% Scale before squaring to avoid overflow and underflow. The callback
+% argument order is [y,x], so the numerator is [x;-y].
+scale = max(abs(x));
+if scale==0
+    % The derivative at the origin is undefined.
     df = [0 ; 0];
-elseif x(2)==0
-    df = [0 ; -1/x(1)];
 else
-    z = x(1)/x(2);
-    dzdx1 = 1/x(2);
-    dzdx2 = -x(1)/x(2)^2;
-    df = [dzdx1 ; dzdx2]/(1+z^2);
+    y = x(1)/scale;
+    z = x(2)/scale;
+    df = ([z;-y]/(y*y+z*z))/scale;
 end

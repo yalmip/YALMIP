@@ -12,13 +12,13 @@ switch class(varargin{1})
             error('Expecting two arguments')
         end
         
-        n = varargin{1};
         k = varargin{2};
         if isa(k,'sdpvar')
             error('SDPVAR/NCHOOSEK currently only supported for fixed k');
         end
         
-        varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+        validateattributes(k,{'numeric'},{'real','scalar','finite','integer','nonnegative'});
+        varargout{1} = InstantiateElementWise('nchoosek_internal',varargin{1},double(k));
 
     case 'char' % YALMIP send 'graph' when it wants the epigraph or hypograph
         
@@ -26,27 +26,28 @@ switch class(varargin{1})
         n = varargin{3};
         k = varargin{4};
         
-        [U,L] = derivebounds(n);
-        if isinf(U) | isinf(L)
-            error('Bounds required on variables in nhoosek');
+        [U,L] = affineScalarBounds(n);
+        if ~isfinite(U)
+            error('YALMIP:nchoosek:Unbounded','NCHOOSEK requires a finite upper bound on N.');
         end
-        L = ceil(L);
+        L = max(0,ceil(L));
         U = floor(U);
-        range = L:U;
-        for i = range
-            if i>=k
-                nchoosekVal(i) = nchoosek(i,k);
-            else
-                nchoosekVal(i) = 0;
-            end
+        if U<L
+            F = [L<=n<=U,t==0];
+        elseif L==U
+            F = [n==L,t==nchoosek_internal(L,k)];
+        else
+            % Index by position, including when N starts at zero or has
+            % a large offset but few possible values.
+            range = L:U;
+            values = nchoosek_internal(range,k);
+            z = binvar(length(range),1);
+            F = [n == range*z, t == values*z, sum(z)==1];
         end
-        nchoosekVal = nchoosekVal(L:U);
-        z = binvar(length(range),1);
-        F = [n == range*z, t == nchoosekVal*z,sum(z)==1];
         
         varargout{1} = F;
         varargout{2} = struct('convexity','none','monotonicity','increasing','definiteness','positive','model','integer');
         varargout{3} = n;
     otherwise
-        error('Strange type on first argument in SDPVAR/SORT');
+        error('Strange type on first argument in SDPVAR/NCHOOSEK');
 end
