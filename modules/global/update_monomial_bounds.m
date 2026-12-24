@@ -12,6 +12,12 @@ if nargin == 1 & all(model.variabletype<=2) & any(model.variabletype)
     
     model.lb(z) = max(model.lb(z),minz);
     model.ub(z) = min(model.ub(z),maxz);
+    % A zero factor fixes the product even for an unbounded second factor
+    % where the corner expressions above contain 0*Inf.
+    fixedZero = model.lb==0 & model.ub==0;
+    if any(fixedZero)
+        model = intersectZero(model,z(fixedZero(x) | fixedZero(y)));
+    end
     return
 end
 
@@ -40,9 +46,16 @@ end
 Fixed_to_zero = find(model.lb == 0 & model.ub==0);
 if ~isempty(Fixed_to_zero)
     implied_zero = find(any(model.monomtable(:,Fixed_to_zero)>0,2));
-    if ~isempty(implied_zero)
-        model.lb(implied_zero) = 0;
-        model.ub(implied_zero) = 0;
+    model = intersectZero(model,implied_zero);
+end
+
+function model = intersectZero(model,j)
+% A removed singleton row may already exclude zero. Keep that conflict.
+if ~isempty(j)
+    model.lb(j) = max(model.lb(j),0);
+    model.ub(j) = min(model.ub(j),0);
+    if any(model.lb(j)>model.ub(j))
+        model.feasible = 0;
     end
 end
 

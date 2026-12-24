@@ -204,6 +204,10 @@ p = detect_quadratic_disjoints_generalized(p);
 p = detect_hiddendelayedconvex_sdp(p);
 p = presolve_bounds_from_domains(p);
 p = presolve_bounds_from_modelbounds(p,1);
+% Once singleton rows have become bounds, even a small fractional part
+% can represent a large row residual. Intersect with the discrete domain
+% before evaluating any candidate for the initial upper bound.
+p = update_integer_bounds(p);
 % An empty intersection with an operator domain must be detected before
 % evaluating powers or accepting a trivial point as an incumbent.
 inverted = p.lb > p.ub;
@@ -211,10 +215,8 @@ if any(inverted)
     L = p.lb(inverted);
     U = p.ub(inverted);
     scale = max(1,max(abs(L),abs(U)));
-    if any(~isfinite(scale) | L-U > 8*eps(scale))
-        timing.total = toc(timing.total);
-        history = struct('lower',inf,'upper',inf,'solutions',[]);
-        output = bmibnbOutput(p,n_in,nan(n_in,1),1,0,inf,history,timing,p.counter);
+    if ~p.feasible || any(~isfinite(scale) | L-U > 8*eps(scale))
+        output = infeasibleAtRoot(p,n_in,timing);
         return
     end
     % Reopen a roundoff-sized inversion and retain the operator domain.
@@ -248,6 +250,11 @@ if isempty(p.KCut.f==0) && isempty(p.KCut.l==0)
     p = presolve_remove_dominatedinequalities(p);
     p = presolve_remove_equalitydominateinequality(p);
     p = presolve_strengthen_coefficients(p);
+end
+p = update_integer_bounds(p);
+if ~p.feasible
+    output = infeasibleAtRoot(p,n_in,timing);
+    return
 end
 
 % *************************************************************************
@@ -610,6 +617,11 @@ end
 
 x_min = dediagonalize(p,x_min);
 output = bmibnbOutput(p,n_in,x_min,problem,solved_nodes,lower,History,timing,counter);
+
+function output = infeasibleAtRoot(p,n_in,timing)
+timing.total = toc(timing.total);
+history = struct('lower',inf,'upper',inf,'solutions',[]);
+output = bmibnbOutput(p,n_in,nan(n_in,1),1,0,inf,history,timing,p.counter);
 
 function output = bmibnbOutput(p,n_in,x_min,problem,solved_nodes,lower,History,timing,counter)
 output = createOutputStructure(problem);

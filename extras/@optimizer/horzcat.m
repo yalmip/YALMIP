@@ -16,7 +16,16 @@ end
 % only needs one sparse projection and one pass over the constraints.
 P = varargin{1};
 model = P.model;
-defer = isfield(model,'callbackModels');
+% A mixed callback survives parameter substitution. Even identical maps
+% then refer to different fixed inputs or normalization equations.
+scenarios = ~isempty(model.evalMap) && ~isfield(model,'scenarioWidth') && ...
+    numel(model.parameterIndex)<numel(P.orginal_parameterIndex);
+defer = scenarios || isfield(model,'callbackModels');
+if scenarios
+    fixed = P.orginal_usedvariables(P.orginal_parameterIndex);
+    separate = ismember(model.used_variables,fixed);
+    separate(model.aux_variables) = true;
+end
 data = cell(nargin,1);
 rows = cell(nargin,8);
 dims = cell(nargin,8);
@@ -65,6 +74,10 @@ for i = 1:nargin
         model.ub = min(model.ub,other.ub);
         crossed = model.lb>model.ub;
         crossed(model.semicont_variables) = false;
+        if scenarios
+            % These columns are local to each scenario at solve time.
+            crossed(separate) = false;
+        end
         model.infeasible = model.infeasible || other.infeasible || any(crossed);
         if other.infeasible && isfield(other,'invalidParameters')
             model.invalidParameters = true;

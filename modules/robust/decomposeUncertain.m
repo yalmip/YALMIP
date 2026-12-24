@@ -46,9 +46,11 @@ end
 % order to use them if possible in 2-norm explicit maximization
 F_w = convertquadratics(F_w);
 
-% Convert quadratic constraints in uncertain model to SOCPs. This will
-% enable us to use conic/conic robustification
-F_xw = convertquadratics(F_xw);
+% Auxiliary projection needs the cone types here. Otherwise defer this
+% conversion until robustify has substituted fixed uncertainties.
+if ~isempty(VariableType.aux_with_w_dependence)
+    F_xw = convertquadratics(F_xw);
+end
 
 % Export uncertainty model to numerical format
 ops.solver = '';

@@ -1,56 +1,48 @@
-function varargout=quadratic_over_affine(varargin)
-%quadratic_over_affine (overloaded)
-%
-% p = quadratic_over_affine(x,t)
-%
-% Returns p = (x.^2)./t
+function z = quadratic_over_affine(p,t)
+%QUADRATIC_OVER_AFFINE Elementwise quotient of a homogeneous PSD quadratic
+% numerator and an affine denominator, with scalar expansion.
 
-switch class(varargin{1})
-    case 'double'
-        varargout{1} = varargin{1}/varargin{2};
-        
-    case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
-        if is(varargin{1},'quadratic') & ~is(varargin{1},'linear') & is(varargin{2},'linear')
-            p = varargin{1};
-            t = varargin{2};
-            if length(p)>1
-                if length(t)==1
-                    t = repmat(t,size(p,1),size(p,2));
-                end
-                temp = [];
-                for i = 1:length(p)
-                    temp = [temp;quadratic_over_affine(p(i),t(i))];
-                end
-                temp = reshape(temp,size(p,1),size(p,2));
-                varargout{1} = temp;
-            elseif length(t)>1
-                temp = [];
-                for i = 1:length(t)
-                    temp = [temp;quadratic_over_affine(p,t(i))];
-                end
-                temp = reshape(temp,size(t,1),size(t,2));
-                varargout{1} = temp;
-            else
-                [Q,c,f,x,info] = quaddecomp(p);
-                if any(f) || any(c)
-                    error('quadratic_over_affine does not support linear of constant terms');
-                end
-                [R,info] = chol(Q);
-                if info
-                    [U,S,V] = svd(full(Q));
-                    used = find(diag(S)>1e-12);
-                    q = S(used,used)^0.5*V(:,used)'*x;
-                else
-                    q = R*x,
-                end
-                varargin{1} = q;
-                varargout{1} = yalmip('define','quadratic_over_affine_expanded',varargin{:});
-            end
-        else
-            error('First argument should be quadratic and second affine')
-        end
-        
-        
-    otherwise
-        error([upper(mfilename) ' called with weird argument']);
+if isnumeric(p) && isnumeric(t)
+    z = p./t;
+    return
 end
+if ~isreal(p) || ~isreal(t) || (~isnumeric(t) && ~is(t,'linear'))
+    error('YALMIP:quadratic_over_affine:InvalidInput','Expected a real quadratic numerator and a real affine denominator.');
+end
+if ~isscalar(p) && ~isscalar(t) && ~isequal(size(p),size(t))
+    error('YALMIP:quadratic_over_affine:SizeMismatch','Expected equal sizes or a scalar operand.');
+end
+
+if numel(p)>1 || numel(t)>1
+    if numel(p)>1
+        dims = size(p);
+    else
+        dims = size(t);
+    end
+    terms = cell(prod(dims),1);
+    for i = 1:numel(terms)
+        terms{i} = quadratic_over_affine(p(min(i,numel(p))),t(min(i,numel(t))));
+    end
+    z = reshape(vertcat(terms{:}),dims);
+    return
+end
+
+if isnumeric(p)
+    if p<0
+        error('YALMIP:quadratic_over_affine:Indefinite','The numerator must be nonnegative.');
+    end
+    q = sqrt(p);
+else
+    [Q,c,f,x,info] = quaddecomp(p);
+    if info || nnz(c) || f~=0
+        error('YALMIP:quadratic_over_affine:InvalidNumerator','Expected a homogeneous quadratic numerator.');
+    end
+    % Retain small positive modes and reject negative curvature. Singular
+    % values alone cannot distinguish the two signs.
+    [R,failed] = factorizeQuadratic(Q);
+    if failed
+        error('YALMIP:quadratic_over_affine:Indefinite','The quadratic numerator must be positive semidefinite.');
+    end
+    q = R*x;
+end
+z = yalmip('define','quadratic_over_affine_expanded',q,t);

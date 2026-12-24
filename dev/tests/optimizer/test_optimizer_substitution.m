@@ -245,3 +245,55 @@ verifyEqual(testCase,v,[32 -28 10],'AbsTol',1e-7);
 Q = P{[],3,[]};
 verifyEqual(testCase,Q{2,1},32,'AbsTol',1e-7);
 end
+
+function testConflictingSingletonEqualities(testCase)
+sdpvar x a b
+ops = sdpsettings('solver','fmincon','verbose',0);
+for F = {[x==1,x==3],[x==3,-x==-1]}
+    s = optimize(F{1},x,ops);
+    verifyEqual(testCase,s.problem,1,s.info);
+end
+P = optimizer([x==a,x==b],x,ops,{a,b},x);
+[v,s] = P{[1 1 3],[1 3 1]};
+verifyEqual(testCase,s,[0 1 1]);
+verifyEqual(testCase,v,[1 nan nan],'AbsTol',1e-7);
+% Equivalent scaled rows can differ by one rounding step.
+[lo,hi,~,~,bad] = remove_bounds_from_Aeqbeq([.1;-1],[.3;-3],-inf,inf);
+verifyFalse(testCase,logical(bad));
+verifyEqual(testCase,lo,hi);
+verifyEqual(testCase,lo,3,'AbsTol',1e-14);
+end
+
+function testMergedMixedCallbackCosts(testCase)
+sdpvar a x
+ops = sdpsettings('solver','fmincon','verbose',0);
+% One order uses the original parameter as a fixed input. The other
+% uses an auxiliary variable fixed by a normalization equation.
+for args = {[a;x],[x;a]}
+    h = blackbox(args{1},@(z)(z(1)-z(2))^2);
+    P = optimizer(0<=x<=5,h,ops,a,x);
+    A = P{1,'nosolve'};
+    B = P{3,'nosolve'};
+    R = [A B];
+    S = [B A];
+    T = [R A];
+    verifyEqual(testCase,[R{[]} S{[]} T{[]}],[2 2 1.5],'AbsTol',1e-5);
+end
+end
+
+function testMergedMixedCallbackRows(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','fmincon','verbose',0);
+h = blackbox([x;a],@(z)(z(1)-z(2))^2);
+P = optimizer([0<=x<=5,h<=4],x,ops,a,x);
+R = [P{1,'nosolve'} P{3,'nosolve'}];
+% The two intervals intersect in [1,3].
+[v,s] = R{[]};
+assertEqual(testCase,s,0);
+verifyEqual(testCase,v,1,'AbsTol',1e-5);
+P = optimizer(0<=x<=5,h+b*x,ops,{a,b},x);
+R = [P{1,[]} P{3,[]}];
+[v,s] = R{[0 1]};
+assertEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[2 1.5],'AbsTol',1e-5);
+end

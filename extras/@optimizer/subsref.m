@@ -286,8 +286,10 @@ elseif isequal(subs.type,'{}')
             [self.model,keptvariablesIndex] = instantiate(self,self.model.parameterIndex,thisData(:),self.model.parameterIndex,false);
         end
 
-        % Turn off equality presolving for simple programs. equality
-        % presolve has benefits when the are stuff like log
+        if ~NoSolve && ~self.model.infeasible && isfield(self.model,'callbackModels')
+            self.model = expandCallbackScenarios(self);
+        end
+        % Equality presolve helps with operators such as log.
         self.model.presolveequalities = length(self.model.evalMap) > 0;
         if ~NoSolve && ~self.model.infeasible && ~isempty(self.model.semicont_variables)
             self.model = restrictSemicontinuousDomains(self.model);
@@ -335,6 +337,10 @@ elseif isequal(subs.type,'{}')
                 v = find(ismember(self.orginal_usedvariables,self.model.used_variables));
                 x(v) = nan(length(v),1);
             else
+                if isfield(self.model,'scenarioWidth')
+                    % Additional scenario columns are internal to the solve.
+                    output.Primal = output.Primal(1:self.model.scenarioWidth);
+                end
                 x(ismember(self.orginal_usedvariables,self.model.used_variables)) = output.Primal;
             end
             output.Primal = x;

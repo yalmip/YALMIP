@@ -103,16 +103,21 @@ end
 
 function F = binary_iff_equality(X,Y,zero_tolerance)
 
-% Things like iff(x,y==1) is sent as X, 1-Y
-if isLogicalVector(X) && isLogicalVector(Y)
-    if isequal(getbase(Y),[0 -1]) | isequal(getbase(Y),[-1 1])
-        Y = -Y;
-    end
-     F = [1-X == Y];
-     return
- end
 Y = Y(:);
-d = binvar(length(Y),3);
+% For a row b+a*y with binary y, the two possible values are b
+% and b+a. Handle both orientations of y==0 and y==1.
+if all(ismember(getvariables(Y),yalmip('binvariables')))
+    B = getbase(Y);
+    A = B(:,2:end);
+    b = B(:,1);
+    a = sum(A,2);
+    if all(sum(A~=0,2)==1 & abs(a)==1 & (b==0 | b==-a))
+        truth = 1-(a+2*b).*Y;
+        F = combineTruth(X,truth);
+        return
+    end
+end
+d = binvar(length(Y),3,'full');
 % We have to model every single line of equality.
 % di1 : Yi < -eps
 % di2 : -eps < Yi < eps
@@ -136,23 +141,13 @@ for i = 1:length(Y)
         C = [C,d(i,3)==0];
     end
 end
-% X is true if all di2 are true and v.v
-F = [C,X <= d(:,2), X >= sum(d(:,2))-length(Y)+1];
+F = [C,combineTruth(X,d(:,2))];
 
-function yes = isLogicalVector(X)
-yes = 0;
-X = sdpvar(X);
-B = getbase(X);
-if all(ismember(depends(X),yalmip('binvariables')))
-    b = B(:,1);
-    if all(b==0 | b==1)
-        A = B(:,2:end);
-        if all(A == 0 | A == 1 | A == -1)
-            if all(sum(A | A,2)==1)
-                if all(sum(B,2)<= 1)
-                    yes = 1;
-                end
-            end
-        end
-    end        
+function F = combineTruth(X,truth)
+% A scalar indicator is true iff every equality holds. A vector
+% supplies one indicator per row, as in binary_iff_lp.
+if numel(X)==1 && numel(truth)>1
+    F = [X<=truth, X>=sum(truth)-numel(truth)+1];
+else
+    F = (X(:)==truth);
 end

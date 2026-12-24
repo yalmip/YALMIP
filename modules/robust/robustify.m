@@ -71,6 +71,17 @@ if isempty(UncertainModel.F_xw)
     error('The uncertainty does not enter the model anywhere.');
 end
 
+% Substitute fixed coordinates before testing the degree in w. In
+% particular, x*w^2 is a linear term in x when w is a singleton.
+fixed = fixedUncertainty(Uncertainty,length(w));
+used = find(~isnan(fixed));
+if ~isempty(used)
+    UncertainModel.F_xw = replace(UncertainModel.F_xw,w(used),fixed(used),0);
+end
+if isempty(VariableType.aux_with_w_dependence) && ~isempty(UncertainModel.F_xw)
+    UncertainModel.F_xw = convertquadratics(UncertainModel.F_xw);
+end
+
 % Experimental code for conic-conic case
 if ops.robust.coniclp.useconicconic || ((any(is(UncertainModel.F_xw,'sdp')) ||  any(is(UncertainModel.F_xw,'socp'))) && (any(is(Uncertainty.F_w,'sdp')) ||  any(is(Uncertainty.F_w,'socp'))))
     SOSModel = [];
@@ -257,6 +268,33 @@ if ops.verbose
     disp('***** Derivation of robust counterpart done ***********************');
 end
 
+
+function fixed = fixedUncertainty(uncertainty,n)
+fixed = nan(n,1);
+for i = 1:numel(uncertainty.uncertaintyTypes)
+    group = uncertainty.separatedZmodel{i};
+    vars = uncertainty.uncertaintyGroups{i};
+    switch uncertainty.uncertaintyTypes{i}
+        case 'inf-norm'
+            equal = group.lb==group.ub;
+            fixed(vars(equal)) = group.lb(equal);
+        case '2-norm'
+            if group.r==0
+                fixed(vars) = group.center;
+            end
+        case 'simplex'
+            if group.simplexSum==0
+                fixed(vars) = 0;
+            end
+    end
+end
+% Explicit singleton equations can also occur in coupled polytopes.
+if uncertainty.Zmodel.K.f
+    A = uncertainty.Zmodel.F_struc(1:uncertainty.Zmodel.K.f,:);
+    rows = find(sum(A(:,2:end)~=0,2)==1);
+    [i,j,v] = find(A(rows,2:end));
+    fixed(j) = -A(rows(i),1)./v(:);
+end
 
 function yes = hasAffineDependencies(uncertainty)
 yes = uncertainty.Zmodel.K.f>0;
