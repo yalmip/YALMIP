@@ -13,17 +13,7 @@ switch class(varargin{1})
 
     case 'double'
 
-        if nargin < 2
-            M = repmat(1,size(varargin{1}));
-        else
-            M = varargin{2};
-        end
-
-        x = varargin{1};
-        if isscalar(M) && ~isscalar(x)
-            M = repmat(M,size(x));
-        end
-       
+        [x,M] = inputs(varargin{:});
         y = x.^2;
         r = find(abs(x) > M);
         y(r) = M(r).*(2*abs(x(r)) - M(r));
@@ -31,27 +21,7 @@ switch class(varargin{1})
         
     case 'sdpvar' % Pass on args and save them.
 
-        if nargin < 2
-            M = 1;
-            varargin{end+1} = 1;
-        else
-            M = varargin{2};
-        end
-
-        X = varargin{1};
-        [n,m] = size(X);
-        if min(n,m) == 1
-            X = X(:);
-        end
-        
-        if ~isequal(size(M),size(X))
-            M = repmat(M,size(X));
-            if ~isequal(size(M),size(X))
-                error('M must be scalar or same size as x')
-            end
-            varargin{2} = M;
-        end
-        
+        [X,M] = inputs(varargin{:});
         y = [];
         for i = 1:size(X,2)
             varargin{1} = X(:,i);
@@ -83,4 +53,24 @@ switch class(varargin{1})
             varargout{3} = [];
         end
     otherwise
+end
+
+function [x,M] = inputs(x,M)
+if nargin<2
+    M = 1;
+end
+if ~isnumeric(M) || ~isreal(M) || any(~isfinite(M(:)) | M(:)<0)
+    error('YALMIP:huber:InvalidThreshold','M must be a finite nonnegative real threshold.')
+end
+if min(size(x))==1
+    x = x(:);
+    if isvector(M)
+        M = M(:);
+    end
+end
+M = double(M);
+if isscalar(M)
+    M = repmat(M,size(x));
+elseif ~isequal(size(M),size(x))
+    error('YALMIP:huber:SizeMismatch','M must be scalar or the same size as x.')
 end

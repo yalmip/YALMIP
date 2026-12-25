@@ -11,10 +11,14 @@ if any(p.K.l)
             if length(var)==1
                 if p.variabletype(var)==2
                     if val > 0 && a < 0
-                        x = find(p.monomtable(var,:));                        
-                        p.quadraticdisjoints = [p.quadraticdisjoints [x;sqrt(-a);-sqrt(-a)]];
-                        % val*x^2 - a >= 0
-                        % i.e >=sqrt(a) or <=-sqrt(a)
+                        % val*x^2 >= -a. Take square roots before dividing
+                        % to avoid overflow, and round towards a smaller gap.
+                        w = sqrt(-a)/sqrt(val);
+                        w = w - 4*eps(w);
+                        if isfinite(w) && w>0
+                            x = find(p.monomtable(var,:));
+                            p.quadraticdisjoints(:,end+1) = [x;w;-w];
+                        end
                     end
                 end
             end

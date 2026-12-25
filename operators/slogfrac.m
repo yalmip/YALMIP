@@ -8,7 +8,7 @@ function varargout = slogfrac(varargin)
 switch class(varargin{1})
     case 'double'
         x = varargin{1};        
-        varargout{1} = log1p(x(1)/x(2));
+        varargout{1} = logfraction(x(1),x(2));
      
     case 'sdpvar'
         if min(size(varargin{1}))>1
@@ -23,7 +23,7 @@ switch class(varargin{1})
         operator.range = [-inf inf];
         operator.domain = [-inf inf];
         operator.bounds = @bounds;        
-        operator.derivative = @(x) [1/(x(1)+x(2)); -(x(1)/(x(1)+x(2)))/x(2)];
+        operator.derivative = @derivative;
         
         varargout{1} = [];
         varargout{2} = operator;
@@ -31,6 +31,29 @@ switch class(varargin{1})
 
     otherwise
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);
+end
+
+function v = logfraction(a,b)
+r = a/b;
+if r==inf && b~=0
+    % A positive ratio can overflow even though its logarithm is finite.
+    v = log(abs(a))-log(abs(b));
+elseif r<-.5 && r>=-1
+    % Near -1 the addition is more accurate before the division.
+    v = log((a+b)/b);
+else
+    v = log1p(r);
+end
+
+function df = derivative(x)
+a = x(1);
+b = x(2);
+s = a+b;
+if isinf(s) && isfinite(a) && isfinite(b)
+    h = a/2+b/2;
+    df = [.5/h; -((a/2)/h)/b];
+else
+    df = [1/s; -(a/s)/b];
 end
 
 function [L,U] = bounds(xL,xU)
@@ -42,20 +65,22 @@ if xL(2) <= 0 && xU(2) >= 0
     return
 end
 
-% Derive bounds on x1/x2
-z = [xL(1)./xL(2) xU(1)./xL(2) xL(1)./xU(2) xU(1)./xU(2)];
-fL = min(z);
-fU = max(z);
-
-if fL <= -1
-    L = -inf;
-else
-    L = log1p(fL);
+% Change signs together so the denominator is positive. Take the
+% extremal corners before the division, as several ratios may overflow.
+if xU(2)<0
+    [xL,xU] = deal(-xU,-xL);
 end
-if fU <= -1
-    U = -inf;
-else
-    U = log1p(fU);
+L = -inf;
+U = -inf;
+if xL(1)>=0
+    L = logfraction(xL(1),xU(2));
+elseif xL(1)>-xL(2)
+    L = logfraction(xL(1),xL(2));
+end
+if xU(1)>=0
+    U = logfraction(xU(1),xL(2));
+elseif xU(1)>-xU(2)
+    U = logfraction(xU(1),xU(2));
 end
 
 

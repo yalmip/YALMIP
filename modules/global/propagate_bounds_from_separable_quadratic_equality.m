@@ -1,92 +1,70 @@
-function p = propagate_bounds_from_separable_quadratic_equality(p);
-% Looking for case z == b + q1(x1) + q2(x2) + ... where q quadratic
-
-% Temporarily treat polynomials/functions as linear variables
-saved = p.variabletype;
-p.variabletype(find(p.variabletype > 2))=0;
-if p.boundpropagation.sepquad
-    found = 0;
-    for j = 1:p.K.f
-        a = p.F_struc(j,2:end);
-        b = p.F_struc(j,1);
-        used = find(a);
-        data = [];
-        if nnz(a) > 2 && all(p.variabletype(used) == 2 | p.variabletype(used) == 0)
-            % Only linear or quadratic and there is a mixed term
-            nonlinears = used(find(p.variabletype(used)==2));
-            if (nnz(a) > length(nonlinears)) && length(nonlinears) > 0
-                data = [];
-                for i = 1:length(nonlinears)
-                    linear = find(p.monomtable(nonlinears(i),:));
-                    data = [data;linear a(linear) a(nonlinears(i))];
-                    a(linear)=0;
-                    a(nonlinears(i))=0;
-                    found = 1;
-                end
-            end
-        end
-        if nnz(a) == 1 & ~isempty(data)
-            k = find(a);
-            ai = a(k);
-            data(:,2:end) =  data(:,2:end)/(-ai);
-            b = b/-ai;
-            L = b;
-            U = b;
-            for i = 1:size(data,1)
-                [Li,Ui] = wcquad(data(i,2:3),p.lb(data(i,1)),p.ub(data(i,1)));
-                L = L + Li;
-                U = U + Ui;
-            end
-            p.lb(k) = max(p.lb(k),L);
-            p.ub(k) = min(p.ub(k),U);
-        end
+function p = propagate_bounds_from_separable_quadratic_equality(p)
+% Look for z == b + q1(x1) + q2(x2) + ... where each q is quadratic.
+if ~p.boundpropagation.sepquad
+    return
+end
+found = false;
+for j = 1:p.K.f
+    a = p.F_struc(j,2:end);
+    used = find(a);
+    if numel(used)<=2 || any(p.variabletype(used)==1)
+        continue
     end
-    if ~found
-        % Turn off this feature
-        p.boundpropagation.sepquad = 0;
+    squares = used(p.variabletype(used)==2);
+    if isempty(squares)
+        continue
     end
-end
-p.variabletype = saved;
-
-
-function [Li,Ui] = wcquad(c,lb,ub)        
-
-% Stationary point
-xs = -c(1)/(2*c(2));
-fs = c(1)*xs+c(2)*xs^2;
-stationaryInBounds = (xs >= lb) && (xs <= ub);
-
-if isinf(lb)
-    if c(2)>0
-        fl = inf;
-    else
-        fl = -inf;
+    % Transpose so FIND visits the square terms in row order.
+    [base,~] = find(p.monomtable(squares,:)');
+    if numel(base)~=numel(squares)
+        continue
     end
-else
-    fl = c(1)*lb+c(2)*lb^2;
-end
-if isinf(ub)
-    if c(2)>0
-        fu = inf;
-    else
-        fu = -inf;
+    rest = a;
+    rest(base) = 0;
+    rest(squares) = 0;
+    k = find(rest);
+    if ~isscalar(k)
+        continue
     end
-else
-    fu = c(1)*ub+c(2)*ub^2;
+    found = true;
+    % Work in the original row scale. Dividing by a(k) first can
+    % overflow, and summing directly can lose the entire constant.
+    [lo,hi] = quadraticRange(full(a(squares))',full(a(base))',p.lb(base),p.ub(base));
+    b = full(p.F_struc(j,1));
+    n = numel(squares);
+    lower = b + sum(lo);
+    upper = b + sum(hi);
+    lower = lower - (n+3)*eps*(abs(b)+sum(abs(lo)));
+    upper = upper + (n+3)*eps*(abs(b)+sum(abs(hi)));
+    scale = -full(a(k));
+    if scale<0
+        [lower,upper] = deal(upper,lower);
+    end
+    p.lb(k) = max(p.lb(k),lower/scale);
+    p.ub(k) = min(p.ub(k),upper/scale);
+end
+if ~found
+    p.boundpropagation.sepquad = false;
+end
 end
 
-if stationaryInBounds
-    Li = min([fl fu fs]);
-    Ui = max([fl fu fs]);
-else
-    Li = min([fl fu]);
-    Ui = max([fl fu]);
+function [lo,hi] = quadraticRange(a,b,lb,ub)
+% Include the stationary value on the interval. Infinite endpoints
+% contribute only the limit determined by the sign of the square.
+xs = -(b./a)/2;
+x = [lb ub min(max(xs,lb),ub)];
+q = (a.*x).*x;
+l = b.*x;
+v = q+l;
+err = 8*eps*(abs(q)+abs(l)) + realmin;
+left = v-err;
+right = v+err;
+% If a finite evaluation overflowed, skip tightening that term.
+bad = ~isfinite(v) | ~isfinite(err);
+left(bad) = -inf;
+right(bad) = inf;
+left(isinf(x) & a>0 & isfinite(xs)) = inf;
+right(isinf(x) & a<0 & isfinite(xs)) = -inf;
+lo = min(left,[],2);
+hi = max(right,[],2);
 end
-
-if any(isnan([Li Ui]))
-    error('hej')
-end
-         
-   
-   
- 

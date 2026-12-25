@@ -1,49 +1,42 @@
 function p = extract_global_cardinality(p)
-% Derive crude bounds on global cardinality from knapsacks
-if length(p.knapsack.b) > 0
-    start = [];
-    total = 0;
-    for i = 1:length(p.knapsack.b)
-        rate(i) = p.knapsack.b{i}/sum(p.knapsack.a{i});
+% Derive bounds on global cardinality from knapsacks.
+if isempty(p.knapsack.b)
+    return
+end
+
+% Count each binary only once, visiting the tightest packing rows first.
+% The variable lists already describe the rows, so no dense matrix is needed.
+type = p.knapsack.type;
+packing = find(type>=2 & type<=5);
+rate = zeros(size(packing));
+for i = 1:numel(packing)
+    j = packing(i);
+    rate(i) = p.knapsack.b{j}/sum(p.knapsack.a{j});
+end
+[~,order] = sort(rate,'ascend');
+seen = false(numel(p.c),1);
+upper = numel(p.binary_variables);
+for i = order(:)'
+    j = packing(i);
+    vars = p.knapsack.variables{j};
+    fresh = numel(vars)-nnz(seen(vars));
+    upper = upper - max(0,fresh-p.knapsack.b{j});
+    seen(vars) = true;
+end
+p.binarycardinality.up = min(p.binarycardinality.up,upper);
+
+% A cover row can require additional ones beyond all previous columns.
+seen(:) = false;
+lower = 0;
+cover = find(type==9 | type==10);
+for j = cover(:)'
+    vars = p.knapsack.variables{j};
+    overlap = nnz(seen(vars));
+    if overlap < numel(vars)
+        lower = lower + max(0,p.knapsack.b{j}-overlap);
     end
-    [~,loc] = sort(rate,'ascend');
-    A = zeros(0,length(p.c));
-    b = [];
-    for k = 1:length(p.knapsack.b)
-        j = loc(k);       
-        if ismember(p.knapsack.type(j),[2 3 4 5])
-            A(end+1,p.knapsack.variables{j})=1;
-            b(end+1,1)=p.knapsack.b{j};
-            s = setdiff(p.knapsack.variables{j},start);
-            start = union(start,s);
-            total = total + min(p.knapsack.b{j},length(s));
-        end
-    end
-    if length(start)==length(p.binary_variables)
-        p.binarycardinality.up = min(p.binarycardinality.up,total);
-    else
-        p.binarycardinality.up = min(p.binarycardinality.up,total + length(p.binary_variables) - length(start));
-    end
-    start = [];
-    total = 0;
-    % Use set covers/lower cardinality
-    for k = 1:length(p.knapsack.b)
-        if ismember(p.knapsack.type(k),[9 10])
-            already_used = intersect(p.knapsack.variables{k},start);
-            s = setdiff(p.knapsack.variables{k},start);
-            start = union(start,s);
-            if length(s)>0
-                total = total + min(max(0,p.knapsack.b{k}-length(already_used)));
-            end
-        end
-    end
-    %         for j = 1:length(p.atleast.groups)
-    %     s = setdiff(p.atleast.groups{j},start);
-    %     start = union(start,s);
-    %     total = total + min(p.atleast.bounds(j),length(s));
-    % end
-    p.binarycardinality.down = max(p.binarycardinality.down,total);
-    % Silly in case we missed something
-    k = nnz(p.lb(p.binary_variables)==1);
-    p.binarycardinality.down = max(p.binarycardinality.down,k);
+    seen(vars) = true;
+end
+fixed = nnz(p.lb(p.binary_variables)==1);
+p.binarycardinality.down = max([p.binarycardinality.down lower fixed]);
 end

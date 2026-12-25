@@ -29,9 +29,7 @@ testCase.assertTrue(sol.problem == 0)
 
 %% Gamma functions
 function test_gamma(testCase)
-sdpvar x
-sol = optimize([-1 <= x <= 1], (gamma(x-1/pi) - 1/pi)^2,sdpsettings('solver','bmibnb','bmibnb.uppersolver','fmincon'));
-testCase.assertTrue(sol.problem == 0)
+verifyBranchMinimum(testCase,@gamma,1)
 
 function test_gammaln(testCase)
 sdpvar x

@@ -20,6 +20,12 @@ switch class(varargin{1})
             varargout{1} = log(sum(exp(x)));
             return
         end
+        if isreal(x) && isvector(x) && numel(x)==2 && all(isfinite(x))
+            % In particular softplus(x) uses the pair [0;x]. Adding
+            % exp(-abs(x)) to one first would lose the negative tail.
+            varargout{1} = max(x) + log1p(exp(-abs(x(1)-x(2))));
+            return
+        end
         shift = max(x);
         shift(~isfinite(shift)) = 0;
         varargout{1} = shift + log(sum(exp(bsxfun(@minus,x,shift))));

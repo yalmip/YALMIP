@@ -41,14 +41,16 @@ end
 if ~all(base(2:end)==1)
     return
 end
-modelst = yalmip('extstruct',getvariables(x));
-if isempty(modelst)
-    return;
-end
-if length(modelst)==1
-    models{1} = modelst;
-else
-    models = modelst;
+vars = getvariables(x);
+models = yalmip('extstruct',vars);
+% Ordinary variables may leave empty cells or trailing missing entries.
+% A shortcut must account for every term in the sum.
+if isempty(models)
+    return
+elseif isstruct(models)
+    models = {models};
+elseif numel(models)~=numel(vars) || any(cellfun('isempty',models))
+    return
 end
 % LOG(DET(X))
 if length(models)==1
@@ -67,9 +69,6 @@ for i = 1:length(models)
         return
     end      
 end
-p = [];
-for i = 1:length(models)
-    p = [p;models{i}.arg{1}];
-end
-f = logsumexp(p);
+p = cellfun(@(model)model.arg{1},models,'UniformOutput',false);
+f = logsumexp(vertcat(p{:}));
 

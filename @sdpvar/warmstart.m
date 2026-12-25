@@ -49,15 +49,15 @@ if ~isa(X,'sdpvar')
     error('First arguments must be an sdpvar object')
 end
 
-if is(X,'complex')
-    assign(real(X),real(value));
-    assign(imag(X),imag(value));
-    return
-end
-
 x_lmi_variables = X.lmi_variables;
 b = value(:)-X.basis(:,1);
 A = X.basis(:,2:end);
+if ~isreal(X.basis)
+    % A real decision variable can occur in both parts of the expression.
+    % Solve their equations together before modifying the stored solution.
+    A = [real(A);imag(A)];
+    b = [real(b);imag(b)];
+end
 feas_var = A\b;
 % Improve
 e = A*feas_var-b;
@@ -66,7 +66,7 @@ feas_var = feas_var-de;
 
 if ~ls
     if norm(A*feas_var-b)>sqrt(eps)
-        error('Inconsistent assignment')
+        error('YALMIP:warmstart:InconsistentAssignment','Inconsistent assignment')
     end
 end
 

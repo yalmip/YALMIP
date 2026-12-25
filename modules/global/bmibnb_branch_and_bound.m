@@ -870,12 +870,14 @@ x = x_min;
 for i = 1:length(p.evalMap)
     if ~isempty(p.evalMap{i}.properties.singularity)
         if isequal(spliton, p.evalMap{i}.variableIndex)
-            included = (p.evalMap{i}.properties.singularity(1:3:end) > p.lb(spliton)) & (p.evalMap{i}.properties.singularity(1:3:end) < p.ub(spliton));
-            if any(included)                
-                position = find(included);
-                position = position(1);                
-                position = p.evalMap{i}.properties.singularity(1 + 3*(position-1));
-                bounds = [p.lb(spliton) position p.ub(spliton)];
+            poles = p.evalMap{i}.properties.singularity;
+            if isa(poles,'function_handle')
+                poles = poles(p.lb(spliton),p.ub(spliton));
+            end
+            poles = poles(1:3:end);
+            first = find(poles>p.lb(spliton) & poles<p.ub(spliton),1);
+            if ~isempty(first)
+                bounds = [p.lb(spliton) poles(first) p.ub(spliton)];
                 return
             end
         end

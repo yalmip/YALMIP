@@ -13,7 +13,11 @@ switch class(varargin{1})
 
     case 'double'
         x = varargin{1};
-        varargout{1} = log(1 + exp(x));
+        if isreal(x)
+            varargout{1} = max(x,0) + log1p(exp(-abs(x)));
+        else
+            varargout{1} = log(1 + exp(x));
+        end
 
     case 'sdpvar'
 

@@ -5,8 +5,27 @@ function varargout = kullbackleibler(varargin)
 %
 % Computes/declares the convex Kullback-Leibler divergence sum(x.*log(x./y))
 % Alternatively -sum(x.*log(y/x)), i.e., negated perspectives of log(y)
+% Each term is zero at x=0,y>=0 and +Inf outside the closed domain.
 %
 % See also ENTROPY, CROSSENTROPY, LOGSUMEXP, PLOG, PEXP, EXPCONE
+
+if nargin==2 && ~ischar(varargin{1})
+    x = varargin{1}(:);
+    y = varargin{2}(:);
+    if numel(x)~=numel(y)
+        if numel(x)==1
+            x = repmat(x,numel(y),1);
+        elseif numel(y)==1
+            y = repmat(y,numel(x),1);
+        else
+            error('YALMIP:kullbackleibler:SizeMismatch','Expected equal lengths or a scalar argument.')
+        end
+    end
+    if isa(x,'sdpvar') || isa(y,'sdpvar')
+        varargout{1} = yalmip('define',mfilename,[x;y]);
+        return
+    end
+end
 
 switch class(varargin{1})
 
@@ -16,32 +35,20 @@ switch class(varargin{1})
             z = reshape(z,[],2);
             x = z(:,1);
             y = z(:,2);
-        else
-            x = varargin{1}(:);
-            y = varargin{2}(:);
         end
-        l = -log(y./x);
-        l(x<=0) = 0;
-        l = real(l);
-        varargout{1} = sum(x.*l);       
-
-    case {'sdpvar','ndsdpvar'}
-
-        varargin{1} = reshape(varargin{1},[],1);
-        varargin{2} = reshape(varargin{2},[],1);    
-        
-        if length(varargin{1})~=length(varargin{2})
-            if length(varargin{1})==1
-                varargin{1} = repmat(varargin{1},length(varargin{2}),1);
-            elseif  length(varargin{2})==1
-                varargin{2} = repmat(varargin{2},length(varargin{1}),1);
-            else
-                error('Dimension mismatch in kullbackleibler')
-            end
+        if any(x<0 | y<0 | (x>0 & y==0))
+            varargout{1} = inf;
+            return
         end
-        
-        varargout{1} = yalmip('define',mfilename,[varargin{1};varargin{2}]);
-        
+        keep = x~=0;
+        x = x(keep);
+        y = y(keep);
+        % Avoid overflow of x/y, preserving accuracy near x=y.
+        l = log(x)-log(y);
+        near = abs(x-y)<=y/2;
+        l(near) = log1p((x(near)-y(near))./y(near));
+        varargout{1} = sum(x.*l);
+
     case 'char'
 
         operator = CreateBasicOperator('convex','callback');
@@ -58,8 +65,11 @@ switch class(varargin{1})
 end
 
 function df = derivative(x)
-z = abs(reshape(x,[],2));
+z = reshape(x,[],2);
 x = z(:,1);
 y = z(:,2);
-% Use KL = -Entropy + Cross Entropy
-df = [1+log(x);0*y] + [-log(y);-x./y];
+% At the origin, x-y supports the closed perspective.
+origin = x==0 & y==0;
+x(origin) = 1;
+y(origin) = 1;
+df = [1+(log(x)-log(y));-x./y];
