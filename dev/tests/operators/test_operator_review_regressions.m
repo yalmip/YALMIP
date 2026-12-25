@@ -1,6 +1,17 @@
 function tests = test_operator_review_regressions
 tests = functiontests(localfunctions);
 
+function test_matrix_entropy(testCase)
+X = sdpvar(2,2,'full');
+for matrix = {[0 .5;1 .5],[.25 .5;.75 1]}
+    A = matrix{1};
+    assign(X,A);
+    positive = A(A>0);
+    expected = -sum(positive.*log(positive));
+    verifyEqual(testCase,entropy(A),expected,'AbsTol',1e-14);
+    verifyEqual(testCase,value(entropy(X)),expected,'AbsTol',1e-14);
+end
+
 function test_hinge(testCase)
 x = sdpvar(2,1);
 z = [-2;2];

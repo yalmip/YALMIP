@@ -38,7 +38,7 @@ if any(p.K.e)
             % At y=0 the closed cone requires x<=0 and z>=0.
             slack = min([-zi(1);zi(2);zi(3)]);
         else
-            slack = zi(3)-zi(2)*exp(zi(1)/zi(2));
+            slack = zi(3)-scaledExponential(zi(2),zi(1)/zi(2));
         end
         detailed.e = [detailed.e;slack];
     end

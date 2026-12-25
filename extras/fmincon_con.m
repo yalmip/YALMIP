@@ -40,7 +40,7 @@ if any(model.K.q)
     z0 = model.F_struc*[1;xevaled];
     for i = 1:length(model.K.q)
         z = z0(top:top+model.K.q(i)-1);
-        g = [g;-(z(1) - sqrt(z(2:end)'*z(2:end)))];
+        g = [g;norm(full(z(2:end)))-z(1)];
         top = top + model.K.q(i);
     end
 end
@@ -64,7 +64,9 @@ if any(model.K.p)
         n = model.K.p(i);
         alpha = model.F_struc(top+n-1,1);
         X = model.F_struc(top:top+n-2,:)*[1;xevaled];       
-        r = X(1)^alpha*X(2)^(1-alpha)-norm(X(3:end));
+        % Nonnegative axes are imposed separately. Stay real at trial
+        % points just outside that domain.
+        r = max(0,X(1))^alpha*max(0,X(2))^(1-alpha)-norm(full(X(3:end)));
         g = [g;-r];
         top = top + n;          
     end
@@ -197,42 +199,30 @@ if model.options.debugplot && size(dg,1)==2
     1;
 end
 
+function direction = normDirection(v)
+% Use the exact derivative off the origin and a zero subgradient at it.
+direction = v(:);
+radius = norm(full(direction));
+if radius > 0
+    direction = direction./radius;
+end
+
 function conederiv = computeSOCPDeriv(model,z,dzdx)
 conederiv = [];
-z = sparse(z(:));
 if any(model.K.q)
+    z = sparse(z(:));
     top = startofSOCPCone(model.K);
     for i = 1:length(model.K.q)
-        d = model.F_struc(top,1);
-        b = model.F_struc(top+1:top+model.K.q(i)-1,1);
-        cA = model.F_struc(top:top+model.K.q(i)-1,2:end);
-        c = cA(1,:)';
-        A = cA(2:end,:);
-        % -c'*x - d + ||Ax+b||<=0
+        n = model.K.q(i);
+        block = model.F_struc(top:top+n-1,:);
+        e = block(2:end,:)*[1;z];
+        temp = normDirection(e)'*block(2:end,2:end)-block(1,2:end);
         if nargin == 2
-            % No inner derivative
-            if length(model.linearindicies)==length(model.c)
-                e = A*z + b;
-                smoothed = sqrt(10^-10 + e'*e);
-                temp = -c+(A'*(b + A*z))/smoothed;
-                conederiv = [conederiv temp];
-            else
-                A = A(:,model.linearindicies);
-                c = c(model.linearindicies);                
-                e = A*z(model.linearindicies) + b;
-                smoothed = sqrt(10^-10 + e'*e);
-                temp = (-c'+(A'*(b + A*z(model.linearindicies)))'/smoothed);
-                conederiv = [conederiv temp'];
-            end
+            conederiv = [conederiv temp(model.linearindicies)'];
         else
-            % -c'*x - d + ||Ax+b||>=0
-            e = A*z + b;
-            
-            smoothed = sqrt(10^-10 + e'*e);
-            temp = (-c'+(A'*(b + A*z))'/smoothed);
             conederiv = [conederiv (temp*dzdx)'];
         end
-        top = top + model.K.q(i);
+        top = top + n;
     end
 end
 conederiv = conederiv';
@@ -248,10 +238,16 @@ if x(2) <= 0
     end
 else
     ratio = x(1)/x(2);
-    e = exp(ratio);
-    g = x(2)*e-x(3);
+    g = scaledExponential(x(2),ratio)-x(3);
     if nargout > 1
-        gradient = [e e*(1-ratio) -1];
+        e = exp(ratio);
+        if ratio == -inf
+            gradient = [0 0 -1];
+        elseif ratio < log(realmin)
+            gradient = [e scaledExponential(1-ratio,ratio) -1];
+        else
+            gradient = [e e*(1-ratio) -1];
+        end
     end
 end
 
@@ -276,38 +272,28 @@ conederiv = conederiv';
 
 function conederiv = computePOWDeriv(model,z,dzdx)
 conederiv = [];
-z = sparse(z(:));
 if any(model.K.p)
+    z = sparse(z(:));
     top = startofPOWCone(model.K);
     for i = 1:length(model.K.p)
         n = model.K.p(i);
-        c1 = model.F_struc(top,2:end);
-        c2 = model.F_struc(top+1,2:end);
-        c3 = model.F_struc(top+2:top+n-2,2:end);
         alpha = model.F_struc(top+n-1,1);
-        x = model.F_struc(top:top+n-2,:)*[1;z];
-        x1 = x(1);x2 = x(2);x3 = x(3:end);
-        % x1^alpha*x2^(1-alpha) - norm(x3)
-        % (c1'*x + )^alpha*(c2'x+ )^(1-alpha) - norm(c3*x + )
-        % x3 - x2exp(x1/x2) >= 0
-        % d/dx = [-exp(x1) -(exp(x1/x2)-x1/x2*exp(x1/x2)) 1]  
-        if x(1)*x(2)==0
-            a = 1;b = 1;
+        block = model.F_struc(top:top+n-2,:);
+        x = block*[1;z];
+        % Test axes separately since even two positive values can
+        % multiply to zero. At an axis use a finite search direction.
+        if x(1) > 0 && x(2) > 0
+            a = alpha*x(1)^(alpha-1)*x(2)^(1-alpha);
+            b = (1-alpha)*x(1)^alpha*x(2)^(-alpha);
         else
-            a = x1^(alpha-1)*x2^(1-alpha);
-            b = x1^alpha*x2^(-alpha);
+            a = alpha;
+            b = 1-alpha;
         end
+        temp = [-a -b normDirection(x(3:end))']*block(:,2:end);
         if nargin == 2
-            c1=c1(model.linearindicies);
-            c2=c2(model.linearindicies);
-            c3=c3(:,model.linearindicies);
-            smoothed = sqrt(10^-15 + x3'*x3);            
-            temp = c1*alpha*a + (1-alpha)*c2*b - (x3'*c3)/smoothed;
-            conederiv = [conederiv -temp'];
+            conederiv = [conederiv temp(model.linearindicies)'];
         else
-            smoothed = sqrt(10^-15 + x3'*x3);
-            temp = c1*alpha*a + (1-alpha)*c2*b - (x3'*c3)/smoothed;                       
-            conederiv = [conederiv -(temp*dzdx)'];           
+            conederiv = [conederiv (temp*dzdx)'];
         end
         top = top + n;
     end

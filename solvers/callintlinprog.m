@@ -34,7 +34,7 @@ infostr = yalmiperror(problem,'INTLINPROG');
 % Save all data sent to solver?
 if options.savesolverinput
     solverinput.model = model;    
-    solverinput.options = ops;
+    solverinput.options = model.ops;
 else
     solverinput = [];
 end

@@ -53,9 +53,8 @@ if isnumeric(d)
         y = x;
         return
     end
-    if isnan(d)
-        disp('You have NaNs in model (<a href="yalmip.github.io/naninmodel">learn to debug</a>)')
-        error('NaN power makes no sense.');
+    if any(~isfinite(d(:)))
+        error('YALMIP:power:NonfiniteExponent','Exponents must be finite.');
     end
 end
 
@@ -122,17 +121,5 @@ if fractional | negative | different
     return
 end
 
-% Back to scalar power...
-d = d(1,1);
-if x.dim(1)>1 | x.dim(2)>1
-    switch d
-        case 0
-            y = 1;
-        case 1
-            y = x;
-        otherwise
-            y = x.*power(x,d-1);
-    end
-else
-    error('This should not appen. Report bug (power does not use mpower)')
-end
+% The remaining entries all have the same positive integer exponent.
+y = positiveIntegerPower(x,d(1),@times);

@@ -536,10 +536,19 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
     was_lp_really_feasible = checkfeasiblefast(ptemp,x,tolerance);
     integerInfeasibility = max([0;abs(x(integer_variables)-round(x(integer_variables)))]);
     integral = integerInfeasibility <= tolerance;
-    if was_lp_really_feasible && integral && checkfeasiblefast(p_original,x,tolerance)
-        if cost < upper
-            upper = cost;
-            best_x = x;
+    if was_lp_really_feasible && integral
+        % Even a tiny fractional part can carry a large coefficient.
+        % Keep the relaxation point for separation and its lower bound.
+        rounded = x;
+        roundedCost = cost;
+        if integerInfeasibility > 0
+            rounded(integer_variables) = round(x(integer_variables));
+            roundedCost = p.f+p.c'*rounded+rounded'*p.Q*rounded;
+        end
+        roundedFeasible = checkfeasiblefast(p_original,rounded,tolerance);
+        if roundedFeasible && roundedCost < upper
+            upper = roundedCost;
+            best_x = rounded;
         end
     end
     if output.problem == 16
@@ -583,7 +592,7 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
     end
 
     if p.options.cutsdp.sdppump && p.sdpextendable && integerPhase && integral
-        [xtemp,upptemp,~,p_original] = sdpPump(p_original,x,tolerance);
+        [xtemp,upptemp,~,p_original] = sdpPump(p_original,rounded,tolerance);
         if upptemp < upper
             upper = upptemp;
             best_x = xtemp;
@@ -605,17 +614,9 @@ while solved_nodes < p.options.cutsdp.maxiter && etime(clock,cutsdpsolvertime) <
 
     % A failed continuous-variable heuristic does not certify that an
     % integer assignment is impossible. Only exclude fully discrete points.
-    if integerPhase && integral && p.all_integers && output.problem == 0 && infeasibility < -tolerance
-        rounded = round(x);
-        if ~checkfeasiblefast(p_original,rounded,tolerance)
-            p_lp = add_nogood_cut(p,p_lp,rounded,infeasibility);
-        else
-            roundedCost = p.f+p.c'*rounded+rounded'*p.Q*rounded;
-            if roundedCost < upper
-                upper = roundedCost;
-                best_x = rounded;
-            end
-        end
+    if integerPhase && integral && p.all_integers && output.problem == 0 && ...
+            infeasibility < -tolerance && ~roundedFeasible
+        p_lp = add_nogood_cut(p,p_lp,rounded,infeasibility);
     end
 
     if p.options.cutsdp.plot
@@ -805,6 +806,7 @@ end
 
 function p_lp = addActivationCuts(p,p_lp)
 if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) == length(p.c)
+    tolerance = abs(p.options.cutsdp.feastol);
     top = startofSDPCone(p.K);
     for k = 1:length(p.K.s)
         F0 = p.F_struc(top:top+p.K.s(k)^2-1,1);
@@ -813,7 +815,7 @@ if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) ==
         added = 0; % Avoid adding more than 2*n cuts (we hope for sparse model...)
         while row <= p.K.s(k)-1 && added <= 2*p.K.s(k)            
             j = find(F0(row,:));
-            if ~isempty(j) && min(eig(full(F0(j,j))))<0
+            if ~isempty(j) && requiresActivation(F0(j,j),tolerance)
                 index = reshape(1:p.K.s(k)^2,p.K.s(k),p.K.s(k));
                 index = index(j,j);
                 S = p.F_struc(top + index(:)-1,2:end);
@@ -827,9 +829,8 @@ if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) ==
             j = find(F0(row,:));
             j = j(j>row);
             for col = j(:)'
-                if F0(row,row)*F0(col,col)-F0(row,col)^2<0
+                if requiresActivation(F0([row col],[row col]),tolerance)
                     index = sub2ind([p.K.s(k),p.K.s(k)],[row row col],[row col col]);
-                    p.F_struc(top + index-1,2:end);
                     S = p.F_struc(top + index-1,2:end);
                     S = S | S;S = sum(S,1);S = S | S;
                     % Some of these have to be different from 0
@@ -843,6 +844,14 @@ if p.options.cutsdp.activationcut && any(p.K.s) && length(p.binary_variables) ==
         top = top + p.K.s(k)^2;
     end
 end
+
+function yes = requiresActivation(A,tolerance)
+% A negative eigenvalue due to roundoff on a singular PSD block cannot
+% justify excluding an entire binary assignment. Use the same test for
+% pairs to avoid cancellation and overflow in the determinant.
+A = full(A);
+margin = 10*size(A,1)*eps(norm(A,inf));
+yes = min(eig(A)) < -max(tolerance,margin);
 
 function p_lp = addDiagonalCuts(p,p_lp)
 if any(p.K.s)

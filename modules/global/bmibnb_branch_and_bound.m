@@ -309,10 +309,22 @@ while go_on
     % *********************************************************************
     % SOLVE LOWER AND UPPER
     % *********************************************************************
+    % Propagation can close a node without solving its relaxation. In
+    % particular, cuts for nearly fixed high powers can be ill-conditioned.
+    % Use the same absolute cutoff as after a successful lower solve.
+    boxLower = -inf;
+    if time_ok && p.feasible && isfinite(upper) && ~nnz(p.Q)
+        boxLower = linearBoxBound(p,p.lb,p.ub);
+    end
     if ~time_ok
         info_text = 'Time-out during bound propagation';
         keep_digging = 0; 
         cost = p.lower;
+    elseif isfinite(boxLower) && upper-boxLower <= min(1e-5,options.bmibnb.absgaptol)
+        info_text = 'Objective bound from variable bounds';
+        keep_digging = 0;
+        % Preserve a residual gap in terminalLower below.
+        cost = max(p.lower,boxLower);
     elseif p.feasible
         
         % *********************************************************************
@@ -733,6 +745,12 @@ else
     p =[];
 end
 
+function lower = linearBoxBound(p,lb,ub)
+% Include the constant and omit zero coefficients on unbounded variables.
+pos = find(p.c>0);
+neg = find(p.c<0);
+lower = p.f + p.c([pos(:);neg(:)])'*[lb(pos,:);ub(neg,:)];
+
 function [stack,lower] = prune(stack,upper,options,solved_nodes,p)
 if ~isempty(stack)
     toolarge = find([stack.lower]>=upper);
@@ -743,11 +761,7 @@ if ~isempty(stack)
         % A linear objective has a valid lower bound over each node's box.
         % The objective constant must be included before comparing with the
         % incumbent. A quadratic objective needs a bound on its Q term too.
-        indPOS = find(p.c>0);
-        indNEG = find(p.c<0);
-        LB = [stack.lb];
-        UB = [stack.ub];
-        LOWER = p.f + p.c([indPOS(:);indNEG(:)])'*[LB(indPOS,:);UB(indNEG,:)];
+        LOWER = linearBoxBound(p,[stack.lb],[stack.ub]);
         toolarge = find(LOWER >= upper);
         stack(toolarge)=[];
     end

@@ -129,7 +129,7 @@ if nnz(powers_1)==1 && nnz(powers_2)==1 && nonzeros(powers_1) == nonzeros(powers
     model.monomtable(polynomial,:) = 0;
     model.monomtable(polynomial,index1) = n;
     if even(n) && model.ub(polynomial) >= 0
-        invbound = model.ub(polynomial)^(1/n);
+        invbound = monomialRootBound(model.ub(polynomial),n,true);
         model.lb(index1) = max(model.lb(index1),-invbound);
         model.ub(index1) = min(model.ub(index1),invbound);
     end    

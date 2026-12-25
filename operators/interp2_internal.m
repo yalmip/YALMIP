@@ -4,8 +4,8 @@ function varargout = interp2_internal(varargin)
 switch class(varargin{1})
     
     case 'double'
-        if isequal(varargin{5},'graph') || isequal(varargin{5},'lp') || isequal(varargin{5},'milp') || isequal(varargin{5},'sos2')           
-            varargout{1} = griddata(varargin{2},varargin{3},varargin{4},varargin{1}(1),varargin{1}(2));
+        if any(strcmpi(varargin{5},{'graph','lp','milp','sos2'}))
+            varargout{1} = triangleValue(varargin{1:4});
             return
         end
         varargout{1} = interp2(varargin{2},varargin{3},varargin{4},varargin{1}(1),varargin{1}(2),varargin{5});
@@ -53,7 +53,7 @@ switch class(varargin{1})
             varargout{3} = varargin{3};
             
         else
-            if isequal(varargin{end},'graph')
+            if strcmpi(method,'graph')
                 % We want graph, YALMIP asks for exact representation
                 varargout{1} = [];
                 varargout{2} = [];
@@ -61,37 +61,25 @@ switch class(varargin{1})
             
             elseif strcmpi(method,'sos2') || strcmpi(method,'milp') || strcmpi(method,'lp')
                 
-                xi = varargin{4};
-                yi = varargin{5};
-                zi = varargin{6};
                 [N,M] = size(xi);
-                xy = varargin{3};
-                x = xy(1);
-                y = xy(2);
-                z = varargin{2};
-                
                 Lambda = sdpvar(N,M,'full');
-                xinterp = sum(sum(xi.*Lambda));
-                yinterp = sum(sum(yi.*Lambda));
-                zinterp = sum(sum(zi.*Lambda));
                 colsos = sdpvar(M,1,'full');
                 rowsos = sdpvar(N,1,'full');
-                F = [sum(sum(Lambda))==1, Lambda >= 0];
+                F = [sum(Lambda(:))==1, Lambda(:) >= 0];
                 F = [F, colsos == sum(Lambda,1)'];
                 F = [F, rowsos == sum(Lambda,2)];
                 F = [F, 0 <= colsos <= 1, 0 <= rowsos <= 1];
                 F = [F, sos2(colsos), sos2(rowsos)];
-                F = [F, z == sum(sum(Lambda.*zi)),
-                    x == sum(sum(Lambda.*xi)),
-                    y == sum(sum(Lambda.*yi))];
-                
-                Elements = reshape(1:N*M,N,M);
-                for i = -(N+M):N+M
-                    j = diag(fliplr(Elements),i);
-                    if length(j) >= 3
-                        F = [F, sos2(Lambda(j))];
-                    end
-                end
+                F = [F, t == zi(:)'*Lambda(:), x == xi(:)'*Lambda(:), y == yi(:)'*Lambda(:)];
+
+                % Row and column adjacency select a cell. Its opposite
+                % corners (i,j) and (i+1,j+1) must not both carry mass.
+                % Adjacent anti-diagonal sums select one of the two
+                % triangles used by isconvexmeshdata and triangleValue.
+                index = bsxfun(@plus,(1:N)',0:M-1);
+                S = sparse(index(:),1:N*M,1,N+M-1,N*M);
+                diagonal = sdpvar(N+M-1,1);
+                F = [F, diagonal == S*Lambda(:), 0 <= diagonal <= 1, sos2(diagonal)];
                 operator = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');
                 varargout{1} = F;
                 varargout{2} = operator;
@@ -111,46 +99,71 @@ switch class(varargin{1})
         error('SDPVAR/INTERP2_INTERNAL called with strange argument');
 end
 
-function [L,U] = bounds(xL,xU,varargin)
+function v = triangleValue(q,x,y,z)
+% For a skewed mesh, locate the point in the explicit grid triangles.
+if ~isvector(x) && (any(any(bsxfun(@ne,x,x(1,:)))) || any(any(bsxfun(@ne,y,y(:,1)))))
+    n = size(x,1);
+    k = reshape(1:numel(x),size(x));
+    k = k(1:end-1,1:end-1);
+    k = k(:);
+    cells = [k k+n k+1; k+n+1 k+1 k+n];
+    mesh = triangulation(cells,x(:),y(:));
+    [i,weights] = pointLocation(mesh,q(:)');
+    if isnan(i)
+        v = NaN;
+    else
+        v = weights*reshape(z(cells(i,:)),3,1);
+    end
+    return
+end
+% Use the grid's own ordering so descending axes keep the same diagonal.
+if ~isvector(x), x = x(1,:); end
+if ~isvector(y), y = y(:,1); end
+[j,u] = cellCoordinate(x,q(1));
+[i,w] = cellCoordinate(y,q(2));
+if isempty(i) || isempty(j)
+    v = NaN;
+elseif u+w <= 1
+    v = (1-u-w)*z(i,j) + u*z(i,j+1) + w*z(i+1,j);
+else
+    v = (u+w-1)*z(i+1,j+1) + (1-u)*z(i+1,j) + (1-w)*z(i,j+1);
+end
 
-xv = varargin{1};
-yv = varargin{2};
-zv = varargin{3};
-i = 1;
-lowindex = zeros(2,1);
-highindex = zeros(2,1);
-if xL(1) <= xv(1)
-    lowindex(i) = 1;
-else
-    temp = find(xL(1) > xv(1,:));lowindex(i) = max(1,max(temp));
+function [k,t] = cellCoordinate(knots,q)
+if knots(1) > knots(end)
+    knots = -knots;
+    q = -q;
 end
-if xU(1) >= xv(end)
-    highindex(i) = size(xv,2);
-else
-    temp = find(xv(1,:) < xU(1));highindex(i) = min(size(xv,2),max(temp)+1);
-end
-i = 2;
-if xL(2) <= yv(1)
-    lowindex(i) = 1;
-else
-    temp = find(xL(2) > yv(:,1));lowindex(i) = max(1,max(temp));
-end
-if xU(2) >= yv(end)
-    highindex(i) = size(yv,1);
-else
-    temp = find(yv(:,1) < xU(2));highindex(i) = min(size(yv,1),max(temp)+1);
+k = [];
+t = [];
+if q >= knots(1) && q <= knots(end)
+    k = min(find(knots <= q,1,'last'),numel(knots)-1);
+    t = (q-knots(k))/(knots(k+1)-knots(k));
 end
 
-if isequal(varargin{4},'linear')
-    Z = zv(lowindex(1):highindex(1),lowindex(2):highindex(2));
+function [L,U] = bounds(xL,xU,x,y,z,method)
+if ~isvector(x), x = x(1,:); end
+if ~isvector(y), y = y(:,1); end
+xL = max(xL(:),[min(x);min(y)]);
+xU = min(xU(:),[max(x);max(y)]);
+if any(xL > xU)
+    L = inf;
+    U = -inf;
+elseif all(xL == xU)
+    L = interp2(x,y,z,xL(1),xL(2),method);
+    U = L;
+elseif strcmpi(method,'linear') || strcmpi(method,'nearest')
+    % A bilinear patch attains its extrema at the corners of the
+    % clipped cell. The same points cover all nearest-neighbor values.
+    tx = [xL(1);reshape(x(x>xL(1) & x<xU(1)),[],1);xU(1)];
+    ty = [xL(2);reshape(y(y>xL(2) & y<xU(2)),[],1);xU(2)];
+    [X,Y] = meshgrid(tx,ty);
+    Z = interp2(x,y,z,X,Y,method);
     L = min(Z(:));
     U = max(Z(:));
 else
-    dx = (xv(1,highindex(1))-xv(1,lowindex(1)))/(size(xv,2)*25);
-    dy = (yv(highindex(2),1)-yv(lowindex(2),1))/(size(yv,1)*25);
-    [X,Y] = meshgrid(xv(1,lowindex(1)):dx:xv(1,highindex(1)),yv(lowindex(2),1):dy:yv(highindex(2),1));
-    Z = interp2(xv,yv,zv,X,Y,varargin{4});
-    % To account for finite grid, we add a precision dependent margin
-    L = min(Z(:))-dx-dy;
-    U = max(Z(:))+dx+dy;
+    % Splines can overshoot between samples by an arbitrary amount.
+    % Preserve the caller's bounds until a certified enclosure is available.
+    L = -inf;
+    U = inf;
 end

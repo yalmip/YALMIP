@@ -42,23 +42,25 @@ if ~isempty(p.high_monom_model)
         j = p.high_monom_model(i,1);
         % x(j) = x(b)^c
         [a,b,c] = find(p.high_monom_model(i,2:end));
-        if length(a) == 1
+        if length(a) == 1 && c > 0 && c == fix(c)
             if  even(c)
-                p.ub(b) = min([p.ub(b) p.ub(j)^(1/c)]);
-                p.lb(b) = max([p.lb(b) -p.ub(j)^(1/c)]);
+                p.lb(j) = max(0,p.lb(j));
+                if p.ub(j) < 0
+                    p.feasible = 0;
+                    continue
+                end
+                radius = monomialRootBound(p.ub(j),c,true);
+                p.ub(b) = min(p.ub(b),radius);
+                p.lb(b) = max(p.lb(b),-radius);
                 if p.lb(b) > 0
-                    p.lb(j) = max([p.lb(j) p.lb(b)^c]);
-                    p.lb(b) = max([p.lb(b) p.lb(j)^(1/c)]);
+                    p.lb(j) = max(p.lb(j),p.lb(b)^c);
+                    p.lb(b) = max(p.lb(b),monomialRootBound(p.lb(j),c,false));
                 elseif p.ub(b) < 0
-                    p.lb(b) = max([p.lb(b) -p.ub(j)^(1/c)]);
-                    p.ub(b) = min([p.ub(b) -p.lb(j)^(1/c)]);
+                    p.ub(b) = min(p.ub(b),-monomialRootBound(p.lb(j),c,false));
                 end
             else
-                if c>0
-                    p.ub(b) = min([p.ub(b) sign(p.ub(j))*(abs(p.ub(j))^(1/c))]);
-                    p.lb(b) = max([p.lb(b) sign(p.lb(j))*(abs(p.lb(j))^(1/c))]);
-                else
-                end
+                p.ub(b) = min(p.ub(b),monomialRootBound(p.ub(j),c,true));
+                p.lb(b) = max(p.lb(b),monomialRootBound(p.lb(j),c,false));
             end
         end
     end

@@ -3,7 +3,7 @@ function varargout = entropy(varargin)
 %
 % y = ENTROPY(x)
 %
-% Computes/declares concave entropy -sum(x.*log(x))
+% Computes/declares concave entropy -sum(x(:).*log(x(:)))
 %
 % Implemented as either evalutation based-nonlinear operator, or
 % represented using exponential cones depending on solver. Hence, the
@@ -15,7 +15,7 @@ function varargout = entropy(varargin)
 switch class(varargin{1})
 
     case 'double'
-        x = varargin{1};
+        x = varargin{1}(:);
         % Safe version with defined negative values (helps fmincon when
         % outside feasible region)
         if any(x<=0)

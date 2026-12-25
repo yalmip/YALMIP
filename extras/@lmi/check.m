@@ -192,7 +192,7 @@ for j = 1:nlmi
                 v = dual(2,:);
                 slack = dual(3,:);
                 inside = u<0;
-                slack(inside) = slack(inside)+u(inside).*exp(v(inside)./u(inside)-1);
+                slack(inside) = slack(inside)-scaledExponential(-u(inside),v(inside)./u(inside)-1);
                 slack(u>0 | (u==0 & v<0)) = -inf;
                 resdual(j,1) = min(slack);
             case 54

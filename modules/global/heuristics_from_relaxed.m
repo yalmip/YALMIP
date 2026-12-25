@@ -25,8 +25,9 @@ if eq_ok && iq_ok && outsideForbiddenRegions(p_upper,z)
         else
             info_text = 'Improved solution found by heuristics';
         end
-        upper = this_upper;        
-        cost = cost-1e-10; % Otherwise we'll fathome!
+        % Leave the relaxation bound intact. A matching incumbent
+        % closes the node even when the requested optimality gap is zero.
+        upper = this_upper;
         numglobals = numglobals + 1;
     end
 end

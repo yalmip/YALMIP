@@ -8,12 +8,9 @@ switch class(varargin{1})
     case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.
         if isreal(varargin{1})
             varargout{1} = yalmip('define',mfilename,varargin{1});
-            B = getbase(varargin{1});
-            if all(all(fix(B)==B))
+            if isIntegerAffineArgument(varargin{1},false)
                 CurrInt = yalmip('quantvariables');
-                if all(ismember(getvariables(varargin{1}),CurrInt))
-                    yalmip('setintvariables',[CurrInt getvariables(varargout{1})]);
-                end
+                yalmip('setintvariables',[CurrInt getvariables(varargout{1})]);
             end
         else
             % For complex args, abs(X) is defined [norm(X(i,j),2)] in MATLAB

@@ -43,16 +43,16 @@ if ~Y_is_spdvar
 end
 
 if isnumeric(X)
-    if any(isnan(X))
+    if any(isnan(X(:)))
         disp('You have NaNs in model (<a href="yalmip.github.io/naninmodel">learn to debug</a>)')
         error('Adding NaN to an SDPVAR makes no sense.');
     end
 end
 if isnumeric(Y)
-     if any(isnan(Y))
+    if any(isnan(Y(:)))
         disp('You have NaNs in model (<a href="yalmip.github.io/naninmodel">learn to debug</a>)')
         error('Adding NaN to an SDPVAR makes no sense.');
-     end
+    end
 end
 
 switch 2*X_is_spdvar+Y_is_spdvar

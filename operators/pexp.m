@@ -37,15 +37,10 @@ switch class(varargin{1})
             else
                 varargout{1} = inf;
             end
+        elseif x(1)>0
+            varargout{1} = scaledExponential(x(1),x(2)/x(1));
         else
-            z = x(2)/x(1);
-            if x(1)>0 && (z>log(realmax) || z<log(realmin))
-                % The scaled result can be representable even if exp(z)
-                % overflows or underflows.
-                varargout{1} = exp(log(x(1))+z);
-            else
-                varargout{1} = x(1)*exp(z);
-            end
+            varargout{1} = x(1)*exp(x(2)/x(1));
         end
 
 

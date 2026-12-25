@@ -28,7 +28,7 @@ switch type
         y = X(2,:);
         slack = X(3,:);
         inside = y > 0;
-        slack(inside) = slack(inside)-y(inside).*exp(X(1,inside)./y(inside));
+        slack(inside) = slack(inside)-scaledExponential(y(inside),X(1,inside)./y(inside));
         slack(y < 0 | (y == 0 & X(1,:) > 0)) = -inf;
         slack = min(slack);
 end

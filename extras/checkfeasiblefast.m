@@ -47,7 +47,7 @@ if ~isempty(p.F_struc)
                 if X(1) > tol
                     return
                 end
-            elseif X(3) - X(2)*exp(X(1)/X(2)) < -tol
+            elseif X(3) - scaledExponential(X(2),X(1)/X(2)) < -tol
                 return
             end
         end
@@ -71,10 +71,24 @@ if ~isempty(p.F_struc)
         for i = 1:length(p.K.s)
             n = p.K.s(i);
             X = reshape(vecres(top:top+n^2-1),n,n);top = top+n^2;
-            X = (X+X')/2 + tol*eye(n);
+        X = (X+X')/2 + tol*eye(n);
             [~,fail] = chol(X);
             if fail
+            % At zero tolerance a singular PSD block can fail Cholesky.
+            % Normalize before allowing for eigensolver roundoff so a
+            % large diagonal cannot hide an unrelated negative eigenvalue.
+            if tol > 0 || any(diag(X)<0) || any(~isfinite(X(:)))
                 return
+            end
+            d = sqrt(diag(X));
+            if nnz(X(d==0,:))
+                return
+            end
+            d(d==0) = 1;
+            C = bsxfun(@rdivide,bsxfun(@rdivide,full(X),d),d');
+            if any(abs(C(:))>1+4*eps) || min(eig((C+C')/2)) < -n*eps(norm(C,inf))
+                return
+            end
             end
         end
     end

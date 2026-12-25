@@ -1,15 +1,27 @@
 function X=permute(X,p)
 %PERMUTE (overloaded)
 
-if length(X.dim) < length(p)
-    X = ndsdpvar(X);        
-    X = permute(X,p);
-    return
+% Validate the permutation without allocating a matrix of linear indices.
+permute(0,p);
+if numel(p) == 2
+    if p(1) == 2
+        X = transpose(X);
+    end
+else
+    % Inserting singleton axes only changes the storage order when the
+    % two original axes exchange positions.
+    sz = [X.dim ones(1,numel(p)-2)];
+    if find(p==2,1) < find(p==1,1)
+        X = transpose(X);
+    end
+    sz = sz(p);
+    while numel(sz)>2 && sz(end)==1
+        sz(end) = [];
+    end
+    X.dim = sz;
 end
-i = 1:prod(X.dim);
-i = reshape(i,X.dim);
-i = permute(i,p);
-X.basis = X.basis(i,:);
-X.dim = X.dim(p);
 X.conicinfo = [0 0];
 X.extra.opname = '';
+if numel(X.dim)>2
+    X = ndsdpvar(X);
+end

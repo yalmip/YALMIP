@@ -6,8 +6,12 @@ switch class(varargin{4})
         if nargin == 5
             varargin{6} = 'linear';
         end
-        
-        if isequal(varargin{6},'graph')
+        if isvector(varargin{1}) && isvector(varargin{2}) && ...
+                any(strcmpi(varargin{6},{'graph','lp','sos2','milp'}))
+            [varargin{1},varargin{2}] = meshgrid(varargin{1},varargin{2});
+        end
+
+        if strcmpi(varargin{6},'graph')
             if  ~isconvexmeshdata(varargin{1},varargin{2},varargin{3})
                 error('Triangulation of data has to be convex or concave for graph approximant');
             end

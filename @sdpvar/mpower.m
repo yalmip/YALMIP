@@ -58,9 +58,8 @@ if d==1
     y = x;
     return
 end
-if isnan(d)
-	disp('You have NaNs in model (<a href="yalmip.github.io/naninmodel">learn to debug</a>)')
-	error('NaN power makes no sense.');
+if ~isfinite(d)
+    error('YALMIP:power:NonfiniteExponent','Exponents must be finite.');
 end
     
 
@@ -118,14 +117,7 @@ end
 
 % Integer power of matrix
 if x.dim(1)>1 | x.dim(2)>1
-    switch d
-        case 0
-            y = 1;
-        case 1
-            y = x;
-        otherwise
-            y = x*mpower(x,d-1);
-    end
+    y = positiveIntegerPower(x,d,@mtimes);
 else %Integer power of scalar
     
     base = x.basis;
