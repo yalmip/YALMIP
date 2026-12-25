@@ -1,7 +1,8 @@
 function model = expandCallbackScenarios(self)
 % Share the decisions but give each scenario its own graph variables,
 % callback arguments and products involving any of these columns.
-[members,weights] = collectMembers(self.model,1);
+[members,weights] = collectMembers(self.model);
+weights = weights/sum(weights);
 model = rmfield(self.model,'callbackModels');
 n = numel(model.c);
 model.scenarioWidth = n;
@@ -86,22 +87,22 @@ function A = assemble(entries,n,m)
 t = vertcat(entries{:});
 A = sparse(t(:,1),t(:,2),t(:,3),n,m);
 
-function [members,weights] = collectMembers(model,weight)
-% Nested concatenations average each group independently.
+function [members,weights] = collectMembers(model)
+% A leaf may itself be a merged model with a shared callback.
 if ~isfield(model,'callbackModels')
     members = {model};
-    weights = weight;
+    weights = scenarioCount(model);
     return
 end
 members = model.callbackModels;
 n = numel(members);
 if ~any(cellfun(@(member)isfield(member,'callbackModels'),members))
-    weights = repmat(weight/n,1,n);
+    weights = cellfun(@scenarioCount,members);
     return
 end
 weights = cell(1,n);
 for i = 1:n
-    [members{i},weights{i}] = collectMembers(members{i},weight/n);
+    [members{i},weights{i}] = collectMembers(members{i});
 end
 members = [members{:}];
 weights = [weights{:}];

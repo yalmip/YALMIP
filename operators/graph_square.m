@@ -12,11 +12,20 @@ switch class(varargin{1})
     case 'char' % YALMIP send 'graph' when it wants the epigraph or hypograph
         switch varargin{1}
             case 'graph'
-                % Description using epigraphs
+                % ||[2*X;t-1]|| <= t+1 is equivalent to X^2 <= t.
                 t = varargin{2};
-                X = varargin{3};             
-                varargout{1} = cone([t;X]);                
-                varargout{2} = struct('convexity','convex','monotonicity','none','definiteness','positive','model','graph');
+                X = varargin{3};
+                varargout{1} = cone([t+1;2*X;t-1]);
+                % A norm is nonnegative, so its epigraph can be composed
+                % with the increasing branch of the square.
+                monotonicity = 'none';
+                if isequal(getbase(X),[0 1])
+                    inner = yalmip('extstruct',getvariables(X));
+                    if ~isempty(inner) && strcmp(inner.fcn,'norm')
+                        monotonicity = 'increasing';
+                    end
+                end
+                varargout{2} = struct('convexity','convex','monotonicity',monotonicity,'definiteness','positive','model','graph');
                 varargout{3} = X;           
             otherwise
                 error('SDPVAR/GRAPH_SQUARE called with CHAR argument?');

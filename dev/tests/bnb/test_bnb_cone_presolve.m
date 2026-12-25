@@ -54,6 +54,27 @@ p.F_struc = [0 1;0 0;0 0;-1 0;0 0;0 0];
 verifyTrue(testCase,logical(bad));
 end
 
+function testZeroRadiusAtZeroTolerance(testCase)
+x = sdpvar(1);
+b = binvar(1);
+F = [-2<=x<=2,b==0,cone([x-1;0],b)];
+ops = sdpsettings('solver','bnb','bnb.solver','sedumi','verbose',0,'bnb.feastol',0);
+d = optimize(F,x,ops);
+assertEqual(testCase,d.problem,0,d.info);
+verifyEqual(testCase,value([x;b]),[1;0],'AbsTol',1e-8);
+end
+
+function testContradictoryConstantRows(testCase)
+% A non-unit coefficient in another row activates the GCD reduction.
+x = binvar(2,1);
+v = [sum(x);0];
+ops = sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0,'debug',1);
+for F = {v >= [2;1], v == [2;1]}
+    d = optimize(F{1},sum(x),ops);
+    verifyEqual(testCase,d.problem,1,d.info);
+end
+end
+
 function testPowerBase(testCase)
 p = model();
 p.K.p = 4;

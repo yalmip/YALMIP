@@ -31,6 +31,12 @@ if scenarios
 end
 data = cell(nargin,1);
 cones = cell(nargin,1);
+count = scenarioCount(model);
+if count>1
+    model.f = count*model.f;
+    model.c = count*model.c;
+    model.Q = count*model.Q;
+end
 for i = 1:nargin
     if ~isa(varargin{i},'optimizer')
         error('YALMIP:optimizer:IncompatibleModels','Expected optimizer objects.')
@@ -97,9 +103,11 @@ for i = 1:nargin
             crossed(separate) = false;
         end
         model.infeasible = any(crossed);
-        model.f = model.f + other.f;
-        model.c = model.c + other.c;
-        model.Q = model.Q + other.Q;
+        weight = scenarioCount(other);
+        count = count+weight;
+        model.f = model.f + weight*other.f;
+        model.c = model.c + weight*other.c;
+        model.Q = model.Q + weight*other.Q;
         % Optimizers with different costs often share all constraints.
         if isequal(model.F_struc,other.F_struc) && isequal(model.K,other.K)
             continue
@@ -118,10 +126,11 @@ if defer && nargin>1
         model.callbackModels{i} = varargin{i}.model;
     end
 end
-% Use average objective.
-model.f = model.f/nargin;
-model.c = model.c/nargin;
-model.Q = model.Q/nargin;
+% Give every scenario equal weight regardless of concatenation order.
+model.scenarioCount = count;
+model.f = model.f/count;
+model.c = model.c/count;
+model.Q = model.Q/count;
 if all(cellfun('isempty',data(2:end)))
     checkMergedSolver(model);
     P.model = model;

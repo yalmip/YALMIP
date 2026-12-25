@@ -6,7 +6,7 @@ function [p] = registerjacobian(p)
 if ~isfield(p.extra,'jacobianBasis') || ...
         ~isequal(p.extra.jacobianVariables,p.lmi_variables) || ...
         ~isequal(p.extra.jacobianBasis,p.basis)
-    x = recover(depends(p));
+    x = recover(differentiationVariables(p));
     p.extra.jacobian = jacobian(reshape(p,[],1),x);
     p.extra.jacobianBasis = p.basis;
     p.extra.jacobianVariables = p.lmi_variables;

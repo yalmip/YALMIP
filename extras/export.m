@@ -183,7 +183,14 @@ switch lower(solver.tag)
         model = yalmip2optidsdp(interfacedata);
 
     case {'gurobi','gurobi-gurobi','gurobi-nonconvex'}
-        model = yalmip2gurobi(interfacedata);
+        if ~isempty(interfacedata.evalMap) || any(interfacedata.variabletype>2)
+            model = yalmip2gurobinonlinear(interfacedata);
+        else
+            model = yalmip2gurobi(interfacedata);
+        end
+
+    case 'gurobi-nonlinear'
+        model = yalmip2gurobinonlinear(interfacedata);
 
     case {'mosek','mosek-socp','mosek-lp/qp','mosek-geometric','mosek-sdp','mosek-lp/qp-integer'}
         try

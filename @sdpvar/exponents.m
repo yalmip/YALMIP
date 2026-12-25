@@ -4,13 +4,15 @@ function [ML,dummy] = exponents(poly,x)
 mt = yalmip('monomtable');
 x_lin = getvariables(poly);
 
-x_var = [];
-for i = 1:numel(x)
-    x_var = [x_var getvariables(extsubsref(x,i))];
-end
+% Traverse the basis in input order. Repeated entries, permutations and
+% entries involving multiple variables must retain their column order.
+B = getbase(x);
+[columns,~] = find(B(:,2:end).');
+variables = getvariables(x);
+x_var = variables(columns);
 
 ML = mt(x_lin,x_var);
-if any(full(poly.basis(:,1)))
+if nnz(poly.basis(:,1))
     ML = [sparse(1,size(ML,2));ML];
 end
 dummy = [];

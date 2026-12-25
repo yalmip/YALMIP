@@ -2,13 +2,13 @@ function [base,v] = coefficients(p,x,vin)
 %COEFFICIENTS Extract coefficients and monomials from polynomials
 %
 %   [c,v] = COEFFICIENTS(p,x) extracts the coefficents
-%   of a scalar polynomial p(x) = c'*v(x)
+%   of a scalar polynomial p(x) = c.'*v(x)
 %
 %   c = COEFFICIENTS(p,x) extracts the all coefficents
 %   of a matrix polynomial, in a long list
 %
 %   [c,v] = COEFFICIENTS(p,x) extracts the all coefficents
-%   of a matrix polynomial with a common basis, vectorized c
+%   of a matrix polynomial with a common basis, p(:) = c*v(x)
 %
 %
 %   INPUT
@@ -28,7 +28,6 @@ function [base,v] = coefficients(p,x,vin)
 %   See also SDPVAR
 
 if nargin==2 && nargout == 2 && numel(p)>1
-    % Slow, but matrix case now fully supported at least
     v = monolist(x,degree(p));
     base = fullcoefficients(p,x,v);
     return
@@ -213,9 +212,27 @@ else
 end
 
 function c = fullcoefficients(p,x,v)
-c = [];
-for i = 1:length(p)
-	[ci,vi] = coefficients(p(i),x,v);
-	c = [c;ci(:)'];
+% A pure monomial basis already stores the mapping from variable IDs to
+% basis rows. Project all entries together, retaining the constant column.
+B = getbase(v);
+[covered,loc] = ismember(getvariables(p),getvariables(v));
+if all(covered) && size(B,1)==size(B,2) && nnz(B)==size(B,1) && ...
+        all(nonzeros(B)==1) && all(sum(B,1)==1) && all(sum(B,2)==1)
+    c = getbase(p)*B(:,[1 1+loc]).';
+    return
 end
+
+% Coefficients may themselves depend on parameters outside x. Align each
+% entry with the full basis, including literal zeros and constants.
+rows = cell(numel(p),1);
+for i = 1:numel(p)
+    entry = p(i);
+    if isnumeric(entry)
+        rows{i} = sparse(1,1,entry,1,numel(v));
+    else
+        [ci,~] = coefficients(entry,x,v);
+        rows{i} = ci(:).';
+    end
+end
+c = vertcat(rows{:});
     

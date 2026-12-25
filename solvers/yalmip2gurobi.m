@@ -128,23 +128,6 @@ else
     VARTYPE(intersect(semicont_variables,integer_variables)) = 'N';
 end
 
-% Gurobi assumes semi-continuous variables only can take negative values so
-% we negate semi-continuous violating this
-%[NegativeSemiVar,Q,c,A,lb,ub,semicont_variables] = negateNegativeSemiContVariables(Q,c,A,lb,ub,semicont_variables,[]);
-NegativeSemiVar = [];
-if ~isempty(semicont_variables)
-    NegativeSemiVar = find(UB(semicont_variables) < 0);
-    if ~isempty(NegativeSemiVar)
-        temp = UB(semicont_variables(NegativeSemiVar));
-        UB(semicont_variables(NegativeSemiVar)) = -LB(semicont_variables(NegativeSemiVar));
-        LB(semicont_variables(NegativeSemiVar)) = -temp;
-        A(:,semicont_variables(NegativeSemiVar)) = -A(:,semicont_variables(NegativeSemiVar));
-        c(semicont_variables(NegativeSemiVar)) = -c(semicont_variables(NegativeSemiVar));
-        if ~isempty(x0)
-            x0(semicont_variables(NegativeSemiVar)) = -x0(semicont_variables(NegativeSemiVar));
-        end
-    end
-end
 
 if ~isempty(K.sos.type)
     for i = 1:length(K.sos.type)
@@ -219,48 +202,8 @@ if ~isempty(nonconvexdata)
             map(monomials(j),:) = old2retained(s);
         end
     end
-    for i = 1:size(nonconvexdata.eq,1)
-        bi = nonconvexdata.eq(i,1);
-        row = nonconvexdata.eq(i,2:end);
-        qi = row(find(variabletype_original == 0))';
-        if length(qi)<m
-            % The number of variables has been extended above when SOCPs
-            % have been normalized and cast as convex quadratics
-            qi(m)=0;
-        end
-        di = row(monomials);
-        Qi = spalloc(m,m,0);
-        for k = find(di)            
-            Qi(map(monomials(k),1),map(monomials(k),2)) = Qi(map(monomials(k),1),map(monomials(k),2)) + di(k)/2;
-            Qi(map(monomials(k),2),map(monomials(k),1)) = Qi(map(monomials(k),2),map(monomials(k),1)) + di(k)/2;            
-        end
-        model.quadcon(end+1).Qc = -Qi;
-        model.quadcon(end).q = -qi;
-        model.quadcon(end).rhs = bi;
-        model.quadcon(end).sense = '=';        
-    end
-    for i = 1:size(nonconvexdata.ineq,1)
-        bi = nonconvexdata.ineq(i,1);
-        row = nonconvexdata.ineq(i,2:end);
-        qi = row(find(variabletype_original == 0))';
-        if length(qi)<m
-            % The number of variables has been extended above when SOCPs
-            % have been normalized and cast as convex quadratics
-            qi(m)=0;
-        end
-        di = row(monomials);
-        Qi = spalloc(m,m,0);
-        for k = 1:length(monomials)
-            if di(k)
-                Qi(map(monomials(k),1),map(monomials(k),2)) = Qi(map(monomials(k),1),map(monomials(k),2)) + di(k)/2;
-                Qi(map(monomials(k),2),map(monomials(k),1)) = Qi(map(monomials(k),2),map(monomials(k),1)) + di(k)/2;
-            end
-        end       
-        model.quadcon(end+1).Qc = -Qi;
-        model.quadcon(end).q = -qi;
-        model.quadcon(end).rhs = bi;
-        model.quadcon(end).sense = '<';       
-    end   
+    model.quadcon = appendGurobiQuadratics(model.quadcon,nonconvexdata, ...
+        monomials,map(monomials,:),find(variabletype_original==0),m);
 end
 
 if interfacedata.options.verbose == 0
@@ -279,7 +222,6 @@ if ~isempty(x0)
         model.start=[];
     end
 end
-model.NegativeSemiVar=NegativeSemiVar;
 
 if isfield(model,'quadcon') && isempty(model.quadcon)
 	model = rmfield(model,'quadcon');
@@ -310,3 +252,4 @@ if length(interfacedata.evalMap) > 0
         end
     end
 end
+model = normalizeGurobiSemiVariables(model,semicont_variables);

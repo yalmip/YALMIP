@@ -9,6 +9,10 @@ if p.K.l+p.K.f>0 && p.feasible
         for i = 1:p.K.f+p.K.l
             row = bA(i,:);           
             [~,idx,val] = find(row(2:end));
+            if isempty(val)
+                % Constant rows have no divisor and are checked separately.
+                continue
+            end
             d = gcdfactor(val);
             if d > 1
                 row = row/d;

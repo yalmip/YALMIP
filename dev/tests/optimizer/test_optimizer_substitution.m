@@ -71,8 +71,9 @@ R = P{1,[]};
 A = [Q R];
 B = [R Q];
 C = [A Q];
-% At b=1, A has coefficient pi/8-.2 and C has coefficient pi/16-.2.
-verifyEqual(testCase,[Q{1} R{1} A{1} B{1} C{1}],[1 -1 -1 -1 1],'AbsTol',1e-7);
+D = [Q R Q];
+% At b=1, A has coefficient pi/8-.2. Both C and D have pi/12-.2.
+verifyEqual(testCase,[Q{1} R{1} A{1} B{1} C{1} D{1}],[1 -1 -1 -1 -1 -1],'AbsTol',1e-7);
 end
 
 function testPartialMergedCallback(testCase)
@@ -277,7 +278,30 @@ for args = {[a;x],[x;a]}
     R = [A B];
     S = [B A];
     T = [R A];
-    verifyEqual(testCase,[R{[]} S{[]} T{[]}],[2 2 1.5],'AbsTol',1e-5);
+    % A occurs twice and B once, so the minimizer is (1+3+1)/3.
+    U = [A B A];
+    verifyEqual(testCase,[R{[]} S{[]} T{[]} U{[]}],[2 2 5/3 5/3],'AbsTol',1e-5);
+end
+end
+
+function testNestedScenarioMeans(testCase)
+sdpvar p x
+ops = sdpsettings('solver','quadprog','verbose',0);
+P = optimizer(-20<=x<=20,(x-p)^2,ops,p,x);
+A = P{0,'nosolve'};
+B = P{3,'nosolve'};
+C = P{9,'nosolve'};
+flat = [A B C];
+left = [[A B] C];
+right = [A [B C]];
+verifyEqual(testCase,[flat{[]} left{[]} right{[]}],[4 4 4],'AbsTol',1e-6);
+% Constant, linear and quadratic parts all carry the same weights.
+for group = {left,right}
+    actual = group{1}.model;
+    expected = flat.model;
+    verifyEqual(testCase,actual.f,expected.f,'AbsTol',1e-10);
+    verifyEqual(testCase,actual.c,expected.c,'AbsTol',1e-10);
+    verifyEqual(testCase,actual.Q,expected.Q,'AbsTol',1e-10);
 end
 end
 

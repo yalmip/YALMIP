@@ -2,7 +2,7 @@ function dfdx = shadowjacobian(f,x)
 % See SDPVAR/jacobian
 
 if nargin==1
-    x = recover(depends(f));
+    x = recover(differentiationVariables(f));
 end
 if isa(f,'double')
     dfdx = zeroJacobian(numel(f),numel(x));
@@ -12,6 +12,19 @@ if size(f,2)>1
     error('Jacobian only defined for column vectors.')
 end
 
+extended = yalmip('extvariables');
+if ~isempty(extended)
+    % Explicit differentiation variables remain independent, even when
+    % the user asks for a partial with respect to an operator output.
+    active = setdiff(intersect(depends(f),extended),getvariables(x));
+    if ~isempty(active)
+        dfdx = callbackJacobian(f,x,active);
+        return
+    end
+end
+dfdx = polynomialJacobian(f,x);
+
+function dfdx = polynomialJacobian(f,x)
 % Differentiate each distinct monomial once for each variable it contains.
 % The coefficient matrix maps the resulting terms to entries of J(:).
 mt = yalmip('monomtable');
@@ -53,16 +66,48 @@ end
 
 % The monomial table is ordered by variable ID. The input can contain a
 % permutation or repeated entries, e.g. the two halves of a symmetric X.
-if nargin==2
-    [rows,columns] = find(getbase(x));
-    if numel(rows)~=numel(x) || any(columns==1) || numel(unique(rows))~=numel(x)
-        error('YALMIP:InvalidJacobianVariables','Each entry of x must identify one variable.');
+[rows,columns] = find(getbase(x));
+if numel(rows)~=numel(x) || any(columns==1) || numel(unique(rows))~=numel(x)
+    error('YALMIP:InvalidJacobianVariables','Each entry of x must identify one variable.');
+end
+order = zeros(1,numel(x));
+order(rows) = columns-1;
+if numel(order)~=nx || any(order~=(1:nx))
+    dfdx = dfdx(:,order);
+end
+
+function J = callbackJacobian(f,x,active)
+% First differentiate the polynomial treating callback outputs as
+% independent, then propagate their derivatives through the arguments.
+n = numel(x);
+partial = polynomialJacobian(f,[x(:);recover(active(:))]);
+J = partial(:,1:n);
+ops = yalmip('extstruct',active);
+if ~iscell(ops)
+    ops = {ops};
+end
+for i = 1:numel(active)
+    op = ops{i};
+    arg = op.arg{1};
+    if ~isa(arg,'sdpvar') || numel(op.computes)~=1 || ...
+            any(cellfun(@(a)isa(a,'sdpvar'),op.arg(2:end-1)))
+        error('YALMIP:jacobian:UnsupportedOperator','Cannot differentiate %s symbolically.',op.fcn);
     end
-    order = zeros(1,numel(x));
-    order(rows) = columns-1;
-    if numel(order)~=nx || any(order~=(1:nx))
-        dfdx = dfdx(:,order);
+    D = shadowjacobian(arg(:),x);
+    if isnumeric(D) && ~nnz(D)
+        continue
     end
+    try
+        [~,properties] = feval(op.fcn,'callback',op.var,op.arg{1:end-1});
+        gradient = properties.derivative(arg);
+        if numel(gradient)~=numel(arg)
+            error('Expected one derivative per argument entry.');
+        end
+    catch err
+        error('YALMIP:jacobian:UnsupportedOperator', ...
+            'Cannot differentiate %s symbolically. %s',op.fcn,err.message);
+    end
+    J = J + partial(:,n+i)*(gradient(:).'*D);
 end
 
 function J = zeroJacobian(n,m)

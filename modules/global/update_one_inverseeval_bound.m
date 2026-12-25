@@ -1,4 +1,4 @@
-function p = update_one_inverseeval_bound(p,i)
+function p = update_one_inverseeval_bound(p,i,L,U)
 
 arg = p.evalMap{i}.variableIndex;
 xL = p.lb(arg);
@@ -8,33 +8,34 @@ if ~all(xL==xU)
     fU = p.ub(p.evalMap{i}.computes);
     try
         if ~isempty(p.evalMap{i}.properties.inverse)
-            if strcmpi(p.evalMap{i}.properties.monotonicity,'increasing')
-                % Be careful about edge-cases
-                if isequal(fL,p.evalMap{i}.properties.range(1))    
-                    invfiL = p.evalMap{i}.properties.domain(1);
+            % Invert only bounds tighter than the forward image [L,U].
+            % Near saturation erfinv(erf(x)) can differ from x by far
+            % more than roundoff, or even be infinite for a finite x.
+            if nargin<4
+                [~,L,U] = update_one_eval_bound(p,i);
+            end
+            op = p.evalMap{i}.properties;
+            increasing = strcmpi(op.monotonicity,'increasing');
+            if fL>fU || (~increasing && ~strcmpi(op.monotonicity,'decreasing'))
+                return
+            end
+            % Round an independent bound outwards before inversion to
+            % cover values that round to the same floating-point endpoint.
+            if fL>L && isfinite(fL) && fL-eps(fL)>op.range(1)
+                v = feval(op.inverse,fL-eps(fL),p.evalMap{i}.arg{2:end-1});
+                if increasing
+                    p.lb(arg) = max(xL,v);
                 else
-                    invfiL = real(feval(p.evalMap{i}.properties.inverse,fL,p.evalMap{i}.arg{2:end-1}));
+                    p.ub(arg) = min(xU,v);
                 end
-                if isequal(fU,p.evalMap{i}.properties.range(2))
-                    invfiU = p.evalMap{i}.properties.domain(2);
+            end
+            if fU<U && isfinite(fU) && fU+eps(fU)<op.range(2)
+                v = feval(op.inverse,fU+eps(fU),p.evalMap{i}.arg{2:end-1});
+                if increasing
+                    p.ub(arg) = min(xU,v);
                 else
-                    invfiU = real(feval(p.evalMap{i}.properties.inverse,fU,p.evalMap{i}.arg{2:end-1}));
+                    p.lb(arg) = max(xL,v);
                 end
-                p.lb(arg) = max(p.lb(arg),invfiL);
-                p.ub(arg) = min(p.ub(arg),invfiU);
-            elseif strcmpi(p.evalMap{i}.properties.monotonicity,'decreasing')                
-                if isequal(fU,p.evalMap{i}.properties.range(2))
-                    invfiL = p.evalMap{i}.properties.domain(1);
-                else
-                    invfiL = real(feval(p.evalMap{i}.properties.inverse,fU,p.evalMap{i}.arg{2:end-1}));
-                end
-                if isequal(fL,p.evalMap{i}.properties.range(1))                    
-                    invfiU = p.evalMap{i}.properties.domain(2);
-                else
-                    invfiU = real(feval(p.evalMap{i}.properties.inverse,fL,p.evalMap{i}.arg{2:end-1}));
-                end
-                p.lb(arg) = max(p.lb(arg),invfiL);
-                p.ub(arg) = min(p.ub(arg),invfiU);
             end
         elseif ~isempty(p.evalMap{i}.properties.inversebounds)
             [invfiL,invfiU] = feval(p.evalMap{i}.properties.inversebounds,fL,fU,xL,xU);

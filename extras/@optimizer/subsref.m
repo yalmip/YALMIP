@@ -501,8 +501,8 @@ if isempty(removed) || ~isfield(self.model,'callbackModels') || self.model.infea
 end
 
 % Each member has the same parameter and output layout, but a different
-% substitution for at least one callback. Keep nested objective averages
-% by merging in the original order once each member has been reduced.
+% substitution for at least one callback. Merge the reduced members with
+% their original scenario counts.
 members = self.model.callbackModels;
 remaining = setdiff(parameters,removed,'stable');
 for i = 1:numel(members)

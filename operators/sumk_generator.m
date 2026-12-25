@@ -35,10 +35,16 @@ if vector
     % Each active rank has one nonnegative slack per input entry.
     Z = sdpvar(numel(X),r,'full');
     U = Z + repmat(s.',numel(X),1);
-    V = repmat(X(:),1,r);
-    Model = [Z(:)>=0,U(:)>=V(:)];
-    if absolute
-        Model = [Model,U(:)>=-V(:)];
+    if absolute && ~isreal(X)
+        % Share each complex magnitude across all active ranks.
+        a = sdpvar(numel(X),1);
+        Model = [Z(:)>=0,cone([a.';real(X(:)).';imag(X(:)).']),U(:)>=repmat(a,r,1)];
+    else
+        V = repmat(X(:),1,r);
+        Model = [Z(:)>=0,U(:)>=V(:)];
+        if absolute
+            Model = [Model,U(:)>=-V(:)];
+        end
     end
     cost = cost + sum(Z,1)*weights;
 else

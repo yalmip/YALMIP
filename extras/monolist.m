@@ -10,27 +10,41 @@ function new_x = monolist(x,dmax,dmin)
 %
 %  Input
 %     x      : Vector with SDPVAR variables
-%     dmax   : Maximum degree
-%     dmin   : Minimum degree (default 0)
+%     dmax   : Maximum total degree, or individual degree limits
+%              with maximum total degree max(dmax)
+%     dmin   : Minimum total degree (default 0)
 %
 %  See also POLYNOMIAL, DEGREE
 
 % Flatten
 x = reshape(x,1,numel(x));
-x_orig = x;
+dmax = dmax(:).';
+if ~isscalar(dmax) && numel(dmax)~=numel(x)
+    error('Expected a scalar maximum degree or one limit per variable.');
+end
+if any(~isfinite(dmax) | dmax<0)
+    error('Maximum degrees must be finite and nonnegative.');
+end
+% Half-Newton bases can have a non-integer upper limit.
+dmax = floor(dmax);
 
 if nargin == 3
-    if ~isscalar(dmin) || any(dmin > dmax(:)) || ~isequal(dmin,fix(dmin))
-        error('dmin has to be an integer scalar no larger than dmax');
+    if ~isscalar(dmin) || dmin < 0 || dmin > max(dmax) || dmin~=fix(dmin)
+        error('dmin must be a nonnegative integer scalar no larger than max(dmax).');
     end
 elseif nargin == 2
     dmin = 0;
 end
 
-if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
-    dmax = dmax(1);
-    % Powers in monomials
-    powers = monpowers(length(x),dmax);
+if islinear(x) && ~isa(x,'ncvar')
+    uniform = all(dmax(1)==dmax);
+    if uniform
+        dmax = dmax(1);
+        powers = monpowers(length(x),dmax);
+    else
+        powers = boundedPowers(dmax);
+        dmax = max(dmax);
+    end
    
     keep = sum(powers,2)>=dmin;
     powers = powers(keep,:);
@@ -47,7 +61,7 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
     % FIX : Urgent, find underlying indexing...
     
     % Vectorize quadratic and quadrtic case
-    if dmax==2 & length(x)>1
+    if uniform && dmax==2 && length(x)>1
         V=x.'*[1 x];
         ind=funkyindicies(length(x));
         new_x = [1 V(ind(:)).'].';
@@ -55,7 +69,7 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
             new_x = new_x(keep);
         end
         return
-    elseif (length(x)==4 & dmax==6)
+    elseif uniform && length(x)==4 && dmax==6
         
          ind =[    1           2           3           4           5           6           7           8,
 
@@ -126,7 +140,7 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
             new_x = new_x(keep);
         end
         return
-    elseif dmax==4 & (1<=length(x)) & length(x)<=4 %& length(x)>1
+    elseif uniform && dmax==4 && length(x)>=1 && length(x)<=4
         v=monolist(x,2);
         V=v(2:end)*v.';
 
@@ -162,7 +176,7 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
     for i = 1:length(x)
         temp = x(i);
         precalc{i,1} = temp;
-        for j = 2:1:dmax
+        for j = 2:max(powers(:,i))
             temp = temp*x(i);
             precalc{i,j} = temp;
         end
@@ -185,38 +199,45 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
 else
 
     if isscalar(dmax)
-        dmax = repmat(dmax,1,numel(x_orig));
+        dmax = repmat(dmax,1,numel(x));
     else
         dmax = dmax(:).';
     end
 
-    x = [1 x];
-
-    % Lame loop to generate all combinations
+    % Keep limits tied to their original argument positions.
     new_x = 1;
     for j = 1:1:max(dmax)
-        temp = [];
-        for i = 1:length(x)
+        temp = new_x;
+        for i = find(dmax>=j)
             temp = [temp x(i)*new_x];
         end
-        new_x = temp;
-        new_x = fliplr(unique(new_x));
-        new_degrees = degree(new_x,x(2:end));
-        remv = [];
-        for i = 1:length(dmax);
-            if new_degrees(i)>=dmax(i)
-                x = recover(setdiff(getvariables(x),getvariables(x_orig(i))));
-                x = [1;x(:)];
-                remv = [remv i];
-            end
-        end
-        dmax = dmax(setdiff(1:length(dmax),remv));
+        new_x = fliplr(unique(temp));
     end
     if dmin > 0
         new_x = new_x(degree(new_x,[],1)>=dmin);
     end
 end
 new_x = reshape(new_x(:),length(new_x),1);
+
+function powers = boundedPowers(limits)
+% Introduce one variable at a time, keeping only admissible powers.
+% Generating the entire unrestricted simplex first can be prohibitive.
+total = max(limits);
+powers = zeros(1,numel(limits));
+for i = find(limits)
+    degrees = sum(powers,2);
+    blocks = cell(1,limits(i)+1);
+    blocks{1} = powers;
+    for j = 1:limits(i)
+        next = powers(degrees<=total-j,:);
+        next(:,i) = j;
+        blocks{j+1} = next;
+    end
+    powers = vertcat(blocks{:});
+end
+% Match the degree and variable order used by monpowers.
+[~,order] = sortrows([sum(powers,2) fliplr(powers)]);
+powers = powers(order,:);
 
 function ind = funkyindicies(n)
 

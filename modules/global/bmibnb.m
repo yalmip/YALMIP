@@ -496,39 +496,29 @@ if ~isempty(complementary)
     end
 end
 
-% Some code to extract bounds in complementary conditions, when the
-% complementary variables hasn't been defined
+% For x*y == 0, the domain of x is the union of {0} and the values
+% feasible with y fixed to zero. A bound from only one branch is local.
 for i = 1:size(p.complementary,1)
-    if (isinf(p.lb(p.complementary(i,1))) |  isinf(p.ub(p.complementary(i,1))))
-        if ismember(p.complementary(i,1),p.branch_variables)
-            %x*y == 0 where x is unbounded. Hence x is either 0, or bounded by
-            %the value obtained when y is 0
-            pp=p;
-            pp.ub(p.complementary(i,2))=0;
-            pp = presolveloop(pp,upper);
-            if pp.feasible
-                p.ub(p.complementary(i,1)) = min(pp.ub(p.complementary(i,1)),p.ub(p.complementary(i,1)));
-                p.lb(p.complementary(i,1)) = max(pp.lb(p.complementary(i,1)),p.lb(p.complementary(i,1)));
-            else
-                p.ub(p.complementary(i,1))=0;
-                p.lb(p.complementary(i,1))=0;
+    for j = 1:2
+        x = p.complementary(i,j);
+        y = p.complementary(i,3-j);
+        if (isinf(p.lb(x)) || isinf(p.ub(x))) && ismember(x,p.branch_variables)
+            L = 0;
+            U = 0;
+            if p.lb(y)<=0 && p.ub(y)>=0
+                pp = p;
+                pp.lb(y) = 0;
+                pp.ub(y) = 0;
+                pp = presolveloop(pp,upper);
+                if pp.feasible
+                    L = min(0,pp.lb(x));
+                    U = max(0,pp.ub(x));
+                end
             end
-        end
-    end
-    if (isinf(p.lb(p.complementary(i,2))) |  isinf(p.ub(p.complementary(i,2))))
-        if ismember(p.complementary(i,2),p.branch_variables)
-            %x*y == 0 where y is unbounded. Hence y is either 0, or bounded by
-            %the bounds obtained when x is 0
-            pp=p;
-            pp.ub(p.complementary(i,1))=0;
-            pp = presolveloop(pp,upper);
-            if pp.feasible
-                p.ub(p.complementary(i,2)) = min(pp.ub(p.complementary(i,2)),p.ub(p.complementary(i,2)));
-                p.lb(p.complementary(i,2)) = max(pp.lb(p.complementary(i,2)),p.lb(p.complementary(i,2)));
-            else
-                % This case is infeasible, hence the other term has to be zero
-                p.ub(p.complementary(i,2))=0;
-                p.lb(p.complementary(i,2))=0;
+            p.lb(x) = max(p.lb(x),L);
+            p.ub(x) = min(p.ub(x),U);
+            if p.lb(x)>p.ub(x)
+                p.feasible = 0;
             end
         end
     end

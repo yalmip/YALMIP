@@ -9,7 +9,7 @@ if any(p.K.q)
         M = p.F_struc(top:top+m-1,:);
         fixed = ~any(M(1,2:end));
         if fixed
-            if M(1) <= -p.options.bnb.feastol
+            if M(1) < -p.options.bnb.feastol
                 infeasible = 1;
                 return
             elseif M(1) <= 0

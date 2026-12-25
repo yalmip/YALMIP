@@ -49,6 +49,22 @@ if any(partialExponents<log2(realmin) | partialExponents>=log2(realmax))
     end
 end
 
+% With one nonzero term per factor the product is one monomial. Sum
+% exponent rows before registering it, avoiding all intermediate products.
+% Leave operator-specific rewrites and signomial arithmetic to mtimes.
+if nnz(X.basis)==numel(X)
+    [mt,types] = yalmip('monomtable');
+    vars = X.lmi_variables;
+    if ~any(types(vars)==4) && ~any(ismember(vars,yalmip('extvariables')))
+        counts = sum(spones(X.basis(:,2:end)),1);
+        powers = counts*mt(vars,:);
+        active = find(powers);
+        factor = prod(full(sum(X.basis,2)));
+        product = (factor*scale)*recovermonoms(powers(active),recover(active));
+        return
+    end
+end
+
 product = 1;
 for i = 1:numel(X)
     product = product*extsubsref(X,i);

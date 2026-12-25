@@ -13,12 +13,12 @@ if isa(p,'double')
     return
 end
 
-if is(p,'linear') & ~is(p,'compound')
+if is(p,'linear') && ~is(p,'compound') && isempty(intersect(getvariables(p),yalmip('extvariables')))
     plin = p;
     return
 end
 
-x = recover(depends(p));
+x = recover(differentiationVariables(p));
 x0 = double(x);
 p0 = double(p);
 
