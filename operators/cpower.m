@@ -45,14 +45,29 @@ switch class(varargin{1})
             p = varargin{4};
 
             if p>0
-                [p,q] = rat(abs(p));
-                F = pospower(X,t,p,q);
+                [p,q] = rat(p);
+                monotonicity = 'increasing';
                 if p>q
                     convexity = 'convex';
-                    monotonicity = 'increasing';
                 else
                     convexity = 'concave';
-                    monotonicity = 'decreasing';
+                end
+                if q==1 && rem(p,2)==0
+                    % An even power is convex on the entire real line.
+                    % The padded factors in detset must be nonnegative.
+                    monotonicity = 'none';
+                    if 2^ceil(log2(p)) > p
+                        a = sdpvar(1);
+                        F = [-a <= X <= a, pospower(a,t,p,q)];
+                    else
+                        F = pospower(X,t,p,q);
+                    end
+                else
+                    F = pospower(X,t,p,q);
+                    if p>q && 2^ceil(log2(p))==p
+                        % Without padding, X appears only inside a norm.
+                        F = [F,X>=0];
+                    end
                 end
             else
                 [p,q] = rat(abs(p));

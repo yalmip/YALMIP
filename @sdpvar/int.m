@@ -21,24 +21,30 @@ if nargin < 2
     xi = depends(f);  
     x = recover(xi);
 end
+% Inside a class method x(:) indexes the object itself. Reshape the
+% symbolic matrix explicitly so every entry is integrated.
+x = reshape(x,[],1);
+n = numel(x);
 
 if nargin < 3
-    from = zeros(length(x),1);
+    from = zeros(n,1);
 end
 
 if nargin < 4
     to = x;
 end
 
-if length(from)==1 && length(x) > 1
-    from = repmat(from,length(x),1);
-elseif length(from) ~= length(x)
+from = reshape(from,[],1);
+to = reshape(to,[],1);
+if numel(from)==1 && n > 1
+    from = repmat(from,n,1);
+elseif numel(from) ~= n
     error('The lower integration bound is inconsistent with the integrand dimension');
 end
 
-if length(to)==1 && length(x) > 1
-    to = repmat(to,length(x),1);
-elseif length(to) ~= length(x)
+if numel(to)==1 && n > 1
+    to = repmat(to,n,1);
+elseif numel(to) ~= n
     error('The upper integration bound is inconsistent with the integrand dimension');
 end
 

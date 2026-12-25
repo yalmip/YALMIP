@@ -6,7 +6,11 @@ if ~isempty(model.F_struc)
     if any(any(model.F_struc(:,1+model.nonlinears)))
         model.originallyNonlinearConstraints = 1;
     end
-    [L,U,cand_rows_eq,cand_rows_lp] = find_lp_bounds(model.F_struc,model.K);
+    discrete = [model.integer_variables(:);model.binary_variables(:)];
+    if isfield(model,'implied_integers')
+        discrete = [discrete;model.implied_integers(:)];
+    end
+    [L,U,cand_rows_eq,cand_rows_lp] = find_lp_bounds(model.F_struc,model.K,[],[],0,discrete);
     model.lb = max([model.lb L],[],2);
     model.ub = min([model.ub U],[],2);    
     model.equalitypresolved = 1;

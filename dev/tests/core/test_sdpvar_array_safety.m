@@ -48,6 +48,34 @@ assign(x,3);
 verifyEqual(testCase,full(value(A\(B*x+C))),A\(3*B+C),'AbsTol',1e-11);
 end
 
+function testMatrixRightDivision(testCase)
+X = sdpvar(2,4,'full');
+B = reshape(1:8,2,4);
+assign(X,B);
+Y = (2+1i)*X+B;
+C = (2+1i)*B+B;
+A = [1 2 0 1;3 4 5 0];
+for matrix = {A,sparse(A),A(1,:),[A;eye(4)],A+1i*flipud(A),diag(1:4),3}
+    M = matrix{1};
+    verifyEqual(testCase,full(value(Y/M)),C/M,'AbsTol',1e-11);
+end
+end
+
+function testCumulativeSums(testCase)
+X = sdpvar(4,5,'full');
+B = reshape(1:20,4,5);
+assign(X,B);
+for input = {X,(1+2i)*X+B,ones(4,5)*X(1),X(:,1),X(1,:)}
+    Y = input{1};
+    for dim = 1:3
+        verifyEqual(testCase,full(value(cumsum(Y,dim))),cumsum(value(Y),dim));
+    end
+end
+% The implicit and explicit dimension paths should have the same cost.
+v = (1:10000)'*X(1);
+verifyEqual(testCase,getbase(cumsum(v,1)),getbase(cumsum(v)));
+end
+
 function testRankDeficientLeftDivision(testCase)
 A = [1 2;2 4;0 0];
 X = sdpvar(3,2,'full');

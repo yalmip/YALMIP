@@ -9,46 +9,16 @@ if (isa(Y,'sdpvar'))
     end
 end
 
-try
-    
-    % Quick exit on scalar division
-    if length(Y)==1
-        if isinf(Y)
-            y = zeros(X.dim);
-            return
-        else
-            y = X;
-            y.basis = y.basis/Y;
-        end
-        y.conicinfo = [0 0];
-        return
-    end
-
-    lmi_variables = getvariables(X);
-    nv = length(lmi_variables);
-    y  = X;
-    y.conicinfo = [0 0];
-    n = X.dim(1);
-    m = X.dim(2);    
-    if (n==1) & (m==1) % SPECIAL CODE FOR FREAKY MATLAB BUG        
-        temp = reshape(full(X.basis(:,1)),n,m)/Y;
-        y.basis = sparse(temp(:));
-        for i = 1:nv
-            temp = reshape(full(X.basis(:,i+1)),n,m)/Y;
-            y.basis(:,i+1) = sparse(temp(:));   
-        end;
+if isscalar(Y)
+    if isinf(Y)
+        y = zeros(X.dim);
     else
-        temp = reshape(X.basis(:,1),n,m)/Y;
-        y.basis = temp(:);
-        for i = 1:nv
-            temp = reshape(X.basis(:,i+1),n,m)/Y;
-            y.basis(:,i+1) = temp(:);   
-        end;   
+        y = X;
+        y.basis = y.basis/Y;
+        y.conicinfo = [0 0];
     end
-    
-    y.dim(1) = size(temp,1);
-    y.dim(2) = size(temp,2);    
-catch
-    error(lasterr);
+else
+    % Use the grouped left solve for all coefficient matrices together.
+    y = (Y'\X')';
 end
 

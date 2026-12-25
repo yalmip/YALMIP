@@ -1,5 +1,20 @@
 function F = nnz_internal(z,x,direction)
 
+% For c+a*b with b binary, the indicator of a nonzero entry is itself
+% affine in b. Evaluate it at both endpoints before applying any tolerance.
+vars = getvariables(x);
+if ~isempty(vars) && all(ismember(vars,yalmip('tempbinvariables')))
+    B = getbase(x);
+    c = B(:,1);
+    A = B(:,2:end);
+    S = spones(A);
+    if all(sum(S,2)<=1)
+        change = double(c+sum(A,2)~=0) - double(c~=0);
+        F = (z == nnz(c) + (change'*S)*recover(vars));
+        return
+    end
+end
+
 switch direction
     case 0
         [nx,mx] = size(x);

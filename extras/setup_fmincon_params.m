@@ -9,7 +9,7 @@ model.evalinobjective  = 0;
 if ~isempty(model.evalMap)
     [i,j,k] = find(model.monomtable(:,model.evalVariables));
     evalInvolved = union(model.evalVariables,i);
-    model.evalinobjective = any(model.c(evalInvolved)) | any(model.Q(evalInvolved,1));
+    model.evalinobjective = any(model.c(evalInvolved)) || nnz(model.Q(evalInvolved,:)) > 0;
     if size(model.Anonlineq,1)>0
         if nnz(model.Anonlineq(:,evalInvolved))>0
             model.evalinconstraint = 1;
@@ -36,53 +36,35 @@ if ~isempty(model.evalMap)
     end
 end
 
-% Figure out if YALMIP easily can compute the gradient of the objective
-% This will done completely general later
+% Select the simplest applicable objective gradient.
 model.SimpleLinearObjective = 0;    % Linear
 model.SimpleQuadraticObjective = 0; % Quadratic
 model.SimpleNonlinearObjective = 1; % Polynomial
-if isempty(model.evalMap)
-    if nnz(model.c(nonlinearindicies)) == 0
-        if (nnz(model.Q)==0)
-            model.SimpleLinearObjective = 1;
-        else
-            if nnz(model.Q(nonlinearindicies,nonlinearindicies))==0
-                model.SimpleQuadraticObjective = 1;
-            end
-        end
-    end
-elseif ~model.evalinobjective
-    if nnz(model.c(nonlinearindicies)) == 0
-        if (nnz(model.Q)==0)
-            model.SimpleLinearObjective = 1;
-        else
-            if nnz(model.Q(nonlinearindicies,nonlinearindicies))==0
-                model.SimpleQuadraticObjective = 1;
-            end
-        end
-    elseif nnz(model.Q)==0
-        r = find(model.c);
-        if all(model.variabletype(r)<=2)
-            if isempty(intersect(r,model.evalVariables))
-                % Simple quadratic function
-                for i = r(:)'
-                    if model.variabletype(i)==2
-                        j = find(model.monomtable(i,:));
-                        model.Q(j,j) = model.c(i);
-                        model.c(i) = 0;
-                    elseif model.variabletype(i)==1
-                        j = find(model.monomtable(i,:));
-                        model.Q(j(1),j(2)) = model.c(i)/2;
-                        model.Q(j(2),j(1)) = model.c(i)/2;
-                        model.c(i) = 0;
-                    end
-                end
-                model.SimpleQuadraticObjective = 1;
-            end
-        end
-    end
-else
+hasQuadratic = nnz(model.Q) > 0;
+if model.evalinobjective || (hasQuadratic && nnz(model.Q(nonlinearindicies,:)))
+    % Mixed quadratic terms with evaluated variables need the chain rule.
     model.SimpleNonlinearObjective = 0;
+elseif nnz(model.c(nonlinearindicies)) == 0
+    model.SimpleLinearObjective = ~hasQuadratic;
+    model.SimpleQuadraticObjective = hasQuadratic;
+elseif ~isempty(model.evalMap) && ~hasQuadratic
+    r = find(model.c);
+    if all(model.variabletype(r)<=2)
+        % Quadratic objective with callbacks confined to the constraints.
+        for i = r(:)'
+            if model.variabletype(i)==2
+                j = find(model.monomtable(i,:));
+                model.Q(j,j) = model.c(i);
+                model.c(i) = 0;
+            elseif model.variabletype(i)==1
+                j = find(model.monomtable(i,:));
+                model.Q(j(1),j(2)) = model.c(i)/2;
+                model.Q(j(2),j(1)) = model.c(i)/2;
+                model.c(i) = 0;
+            end
+        end
+        model.SimpleQuadraticObjective = 1;
+    end
 end
 
 model.linearconstraints = isempty(model.Anonlinineq) && isempty(model.Anonlineq) && ~anyCones(model.K);
@@ -100,64 +82,31 @@ end
 
 % Structure for fast evaluation of monomial terms in differentiation
 if isempty(model.evalMap) && (model.nonlinearinequalities || model.nonlinearequalities || model.nonlinearcones) && ~isfield(model,'fastdiff')
-%     allA = [model.Anonlineq;model.Anonlinineq];
-%     if anyCones(model.K)
-%         allA = [allA;model.F_struc(startofSOCPCone(model.K):end,2:end)];
-%         allA = allA(any(allA,2),:);
-%     end    
-    dgAll = [];
-    n = length(model.c);
-    linearindicies = model.linearindicies;
-    mtNonlinear = model.monomtable(model.nonlinearindicies,:);
-    
-    allDerivemt = [];
-    news = [];
-    c = [];
-    mtNonlinear = mtNonlinear(:,linearindicies);
-    mtNonlinear = mtNonlinear';
-    
-    [jj,ii,val] = find(mtNonlinear');
-    for k = 1:length(ii)
-        i = ii(k);
-        j = jj(k);
-        s=mtNonlinear(:,j);
-        c = [c;s((i))];
-        s((i)) = s((i))-1;
-        allDerivemt = [allDerivemt s(:)];
-        news = [news;j i];
+    % Each nonzero exponent gives one Jacobian entry. Duplicate only
+    % the participating sparse rows and reduce the differentiated power.
+    powers = sparse(monomtable(nonlinearindicies,linearindicies));
+    [term,variable,c] = find(powers);
+    term = term(:);
+    variable = variable(:);
+    n = numel(linearindicies);
+    count = numel(c);
+    partials = powers(term,:) - sparse(1:count,variable,1,count,n);
+    [factor,entry,exponent] = find(partials');
+    model.fastdiff.c = c(:);
+    model.fastdiff.factor = factor(:);
+    model.fastdiff.exponent = exponent(:);
+    % A single factor per partial needs no grouped product.
+    if isequal(entry(:),(1:count)')
+        model.fastdiff.entry = [];
+    else
+        model.fastdiff.entry = entry(:);
     end
-    
-    allDerivemt = allDerivemt';
-    
-    model.fastdiff.news = news;
-    model.fastdiff.allDerivemt = allDerivemt;
-    model.fastdiff.c = c;
-    model.fastdiff.univariateDifferentiates = 0;
-        
-    a1 =  model.fastdiff.news(1:length(model.fastdiff.c),2); 
-    a2 =  model.nonlinearindicies(model.fastdiff.news(1:length(model.fastdiff.c),1))'; 
-    zzz = [ones(length(a1),1)]; 
-    nn = max(max(length(model.linearindicies)),max(news(:,2))); 
-    mm = max(max(linearindicies),max(model.nonlinearindicies(news(:,1))));
-    a1f = [a1(:);(1:length(model.linearindicies))']; 
-    a2f = [a2(:);model.linearindicies(:)];    
-    zzzf = [zzz;ones(length(linearindicies),1)]; 
-    
-    %model.fastdiff.newdxx = sparse(a1f,a2f,zzzf,nn,mm); 
-    %model.fastdiff.linear_in_newdxx = sub2ind([nn mm],a1(:),a2(:));
-    model.fastdiff.newdxx = sparse(a1f,a2f,zzzf,nn,mm)'; 
-    model.fastdiff.linear_in_newdxx = sub2ind([mm nn],a2(:),a1(:));
-    model.fastdiff.newdxx(model.fastdiff.linear_in_newdxx)=1;
-    
-    if all(sum(allDerivemt | allDerivemt,2)==1)
-        model.fastdiff.univariateDifferentiates = 1;
-        [i,j,k] = find(allDerivemt');
-        if any(diff(j)<0)
-            error;
-        end
-        model.fastdiff.univariateDiffMonom = i(:);
-        model.fastdiff.univariateDiffPower = k(:);
-    end
+
+    rows = nonlinearindicies(term);
+    shape = [numel(model.c) n];
+    model.fastdiff.newdxx = sparse([rows(:);linearindicies(:)], ...
+        [variable;(1:n)'],1,shape(1),shape(2));
+    model.fastdiff.linear_in_newdxx = sub2ind(shape,rows(:),variable);
  else
       allA = [model.Anonlineq;model.Anonlinineq]; 
       if anyCones(model.K)

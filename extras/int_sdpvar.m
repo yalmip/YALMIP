@@ -11,7 +11,7 @@ if length(f)>1
     return
 end
 
-for i = 1:length(x)
+for i = 1:numel(x)
     if ~isa(x(i),'sdpvar')
         error('An element in the integration variable is not an sdpvar. Third argument must be an sdpvar');
     end

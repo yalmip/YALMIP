@@ -1,40 +1,32 @@
 function Z = variable_replace(X,Y,W)
 
 [mt,variabletype] = yalmip('monomtable');
-if isequal(getbase(Y),[0 1]) && isequal(getbase(W),[0 1])    
-    % Super standard case, replace monom with other monom
-    % However, it is a nonlinear monom to be replaced
-    % so it must mean monom replacement, not actually replacing a variable
-    % i.e. replace(x+x^2,x,y) means y+y^2 but we have
-    % i.e. replace(x+x^2,x^2,y) meaning x+y but we have
-    % Special case added for the nonlinear kkt rewrite to work
-    k = getvariables(Y);
-    if variabletype(k)
-       % Yep, that's the case here
-       k_new = getvariables(W);
-       Z = X;
-       Z = struct(Z);
-       i = find(Z.lmi_variables == k);
-       if ~isempty(i)         
-        Z.lmi_variables(i) = k_new;
-        % Messed up order (lmi_variables should be sorted)
-        if any(diff(Z.lmi_variables)<0)
-            [i,j]=sort(Z.lmi_variables);
-            Z.basis = [Z.basis(:,1) Z.basis(:,j+1)];
-            Z.lmi_variables = Z.lmi_variables(j);
-        end
-        Z = sdpvar(Z.dim(1),Z.dim(2),[],Z.lmi_variables,Z.basis);
-       else
-           Z = X;
-       end          
-       return
-    end
-end
-
-% Check so that Y is a simple unit variable
 Yvariables = getvariablesSORTED(Y);
 Xbase = getbase(X);
 Xvariables = getvariables(X);
+
+if any(variabletype(Yvariables))
+    % Replace whole monomials before substituting the remaining factors.
+    % Add their new values last so substitutions are simultaneous and
+    % terms with a shared variable ID combine into one basis column.
+    monoms = find(variabletype(Yvariables));
+    [hit,idx] = ismember(Xvariables,Yvariables(monoms));
+    Z = X;
+    if any(hit)
+        columns = 1+find(hit);
+        direct = Xbase(:,columns)*reshape(W(monoms(idx(hit))),[],1);
+        Xbase(:,columns) = 0;
+        Z = clean(setbase(X,Xbase));
+    end
+    ordinary = find(variabletype(Yvariables)==0);
+    if ~isempty(ordinary)
+        Z = replace(Z,Y(ordinary),W(ordinary),0);
+    end
+    if any(hit)
+        Z = Z + reshape(direct,size(X));
+    end
+    return
+end
 
 % Linear, or at least linear in Y
 if all(variabletype(Xvariables) == 0) %| all(sum(mt(any(mt(getvariables(X),getvariables(Y)),2),:),2)==1)

@@ -1,7 +1,8 @@
-function F = detset(t,P)
+function F = detset(t,P,matrixPadding)
 %DETSET Internal function used in construction of MAXDET formulations
 %
-% F = detset(t,P) creates the model t <= det(P)^(1/(2^ceil(log2(length(P)))))
+% Unit padding gives the next power-of-two root. Padding a matrix
+% factorization with t instead gives the ordinary n-th root.
 
 [n,m]=size(P);
 
@@ -14,7 +15,9 @@ else
         x = [P(:);ones(p-max(n,m),1)];
         F = ([]);
     else
-        % This code should never run!! (Taken care of in geomean.m)
+        if nargin < 3
+            matrixPadding = t;
+        end
         % Is P square?
         if n~=m
             error('P has to be square in the constraint t<det(P)^1/n')
@@ -33,7 +36,7 @@ else
         delta = diag(D);
         F = ([P D;D' diag(delta)] >= 0);
         p = 2^ceil(log2(n));
-        x = [delta;t*ones(p-n,1)];
+        x = [delta;matrixPadding*ones(p-n,1)];
     end
     
     if 0

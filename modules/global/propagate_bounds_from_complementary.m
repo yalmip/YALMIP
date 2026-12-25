@@ -6,18 +6,20 @@ if ~isempty(complementary)
         index = find(p.bilinears(:,1) == complementary(i));
         x = p.bilinears(index,2);
         y = p.bilinears(index,3);
-        if p.lb(x)>1e-4 | p.ub(x) < -1e-4 & p.lb(y)+p.ub(y)~=0
-            if p.lb(y)>1e-4 | p.ub(y)<-1e-4
-                p.feasible = 0;
-            end
-            p.ub(y)=0;
-            p.lb(y)=0;
-        elseif (p.lb(y)>1e-4 | p.ub(y) < -1e-4) & p.lb(x)+p.ub(x)~=0
-            if p.lb(x)>1e-4 | p.ub(x)<-1e-4
-                p.feasible = 0;
-            end
-            p.ub(x)=0;
-            p.lb(x)=0;
+        % If one factor excludes zero, intersect the other with {0}.
+        % Overwriting both bounds could erase a conflicting singleton.
+        if p.lb(x)>0 || p.ub(x)<0
+            fixed = y;
+        elseif p.lb(y)>0 || p.ub(y)<0
+            fixed = x;
+        else
+            continue
+        end
+        p.lb(fixed) = max(p.lb(fixed),0);
+        p.ub(fixed) = min(p.ub(fixed),0);
+        if p.lb(fixed) > p.ub(fixed)
+            p.feasible = 0;
+            return
         end
     end
 end

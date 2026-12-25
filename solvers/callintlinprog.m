@@ -14,10 +14,6 @@ showprogress('Calling INTLINPROG',options.showprogress);
 solvertime = toc(solvertime);
 problem = 0;
 
-if isempty(x)
-    x = zeros(length(model.c),1);
-end
-
 % Check, currently not exhaustive...
 switch exitflag
     case 1
@@ -49,5 +45,9 @@ else
     solveroutput = [];
 end
 
-% Standard interface 
+% Preserve the solver's empty result in the diagnostics. Recovery needs
+% a vector of the original length even when no solution was returned.
+if isempty(x)
+    x = nan(length(model.c),1);
+end
 output = createOutputStructure(x(:),[],[],problem,infostr,solverinput,solveroutput,solvertime);

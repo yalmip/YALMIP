@@ -7,7 +7,8 @@ if isempty(p.lb)
     p.lb = repmat(-inf,length(p.c),1);
 end
 if ~isempty(p.F_struc)
-    [lb,ub,used_rows_eq,used_rows_lp] = find_lp_bounds(p.F_struc,p.K);
+    discrete = [p.integer_variables(:);p.binary_variables(:)];
+    [lb,ub,used_rows_eq,used_rows_lp] = find_lp_bounds(p.F_struc,p.K,[],[],0,discrete);
     if ~isempty([used_rows_eq;used_rows_lp])
         lower_defined = find(~isinf(lb));
         if ~isempty(lower_defined)

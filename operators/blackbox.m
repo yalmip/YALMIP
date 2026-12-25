@@ -71,9 +71,16 @@ if ~isa(varargin{1},'char') && any(strcmp(cellfun(@class,varargin,'UniformOutput
     if numel(output) == 1
         if numel(dataExample)>1
             f = varargin{2};
-            [n,m] = size(dataExample);
-            g = @(x)f(reshape(x,n,m));
-            varargin{2} = g;
+            inputSize = size(dataExample);
+            varargin{2} = @(x)f(reshape(x,inputSize));
+            if ~isempty(operator.derivative)
+                df = operator.derivative;
+                operator.derivative = @(x)reshape(df(reshape(x,inputSize)),[],1);
+            end
+            if ~isempty(operator.bounds)
+                bound = operator.bounds;
+                operator.bounds = @(L,U)bound(reshape(L,inputSize),reshape(U,inputSize));
+            end
         end        
         varargin = {varargin{1:2},operator};
         varargout{1} = yalmip('define',mfilename,varargin{:});

@@ -28,30 +28,54 @@ end
 
 if ~isequal(size(Y),size(W))
     if isequal(fliplr(size(Y)),size(W))
-        W = W';
+        W = W.';
     else
         error('Both arguments must have same size')
-    end
-end
-
-if max(size(Y))>1
-    if ~isequal(Y.basis(:,2:end),speye(prod(Y.dim)))            
-        [Y,keptY] = unique(reshape(Y,[],1));
-        W = extsubsref(W,keptY);
     end
 end
 
 if isnumeric(W)
     % Replace with NaN destroys everything, assume it should be cleared.
     W(isnan(W)) = 0;
+elseif ~isa(W,'sdpvar')
+    error('Third arguments must be numeric')
+elseif ~isreal(Y.basis)
+    % A complex variable has separate real and imaginary variable IDs.
+    W = [real(reshape(W,[],1));imag(reshape(W,[],1))];
+    Y = [real(reshape(Y,[],1));imag(reshape(Y,[],1))];
+end
+
+if numel(Y)>1 && ~isequal(Y.basis(:,2:end),speye(numel(Y)))
+    % A repeated target (e.g. the off-diagonal of a symmetric matrix)
+    % must have the same replacement at every occurrence.
+    [base,kept,group] = unique(Y.basis,'rows');
+    if numel(kept)<numel(Y)
+        if isnumeric(W)
+            values = W(:);
+        else
+            values = W.basis;
+        end
+        if ~isequal(values,values(kept(group),:))
+            error('YALMIP:replace:InconsistentAssignment','Inconsistent assignment')
+        end
+        Y.basis = base;
+        Y.dim = [numel(kept) 1];
+        W = extsubsref(W,kept);
+    end
+end
+
+if isnumeric(W)
     b = W(:)-Y.basis(:,1);
     A = Y.basis(:,2:end);
+    if ~isreal(Y.basis)
+        % Complex expressions are represented by real decision variables.
+        A = [real(A);imag(A)];
+        b = [real(b);imag(b)];
+    end
     feas_var = A\b;
     if norm(A*feas_var-b)>sqrt(eps)
         error('Inconsistent assignment')
     end
-elseif ~isa(W,'sdpvar')
-    error('Third arguments must be numeric')
 end
 
 % Replace operator outputs and ordinary variables simultaneously. Walking
@@ -65,7 +89,7 @@ if expand
                 Y = recover(Y.lmi_variables);
                 W = full(feas_var);
             end
-            Z = replace(X,[Y(:);recover(ids)],[W(:);values],0);
+            Z = replace(X,[reshape(Y,[],1);recover(ids)],[reshape(W,[],1);values],0);
             return
         end
     end
@@ -119,6 +143,13 @@ else
 
     local_monoms_left = monomtable(x_lmi_variables,:);
     local_monoms_left(:,y_lmi_variables) = 0;
+    if any(variabletype(y_lmi_variables))
+        % A direct monomial substitution selects its entire basis column.
+        % It takes precedence over substitutions of individual factors.
+        [direct,where] = ismember(x_lmi_variables,y_lmi_variables);
+        gain(direct) = values(where(direct));
+        local_monoms_left(direct,:) = 0;
+    end
     used_left = find(any(local_monoms_left,1));
     base = recovermonoms(local_monoms_left(:,used_left),recover(used_left));
     base = base.*gain(:);
@@ -161,7 +192,8 @@ for i = find(active & ~ismember(used,targets))
     for j = 1:numel(args)
         if isa(args{j},'sdpvar')
             vars = depends(args{j});
-            if any(ismember(vars,targets)) || any(ismember(vars,extended))
+            if any(ismember(vars,targets)) || any(ismember(vars,extended)) || ...
+                    any(ismember(getvariables(args{j}),targets))
                 arg = replace(args{j},Y,W);
                 changed = changed || ~isequal(args{j},arg,1);
                 args{j} = arg;

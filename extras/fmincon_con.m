@@ -437,25 +437,15 @@ end
 dg = -newF;
 
 function newdxx = computeMonomialVariableJacobian(model,x)
-n = length(model.c);
-linearindicies = model.linearindicies;
-
-news = model.fastdiff.news;
-allDerivemt = model.fastdiff.allDerivemt;
-c = model.fastdiff.c;
-
-if model.fastdiff.univariateDifferentiates
-    zzz = c.*(x(model.fastdiff.univariateDiffMonom).^model.fastdiff.univariateDiffPower);
-else
-    %  X = repmat(x(:)',length(c),1);
-    O = ones(length(c),length(x));
-    nz = find(allDerivemt);
-    %  O(nz) = X(nz).^allDerivemt(nz);
-    O(nz) = x(ceil(nz/length(c))).^allDerivemt(nz);
-    zzz = c.*prod(O,2);
+% Evaluate only nonzero powers. Each group is one partial derivative.
+pattern = model.fastdiff;
+x = x(:);
+products = x(pattern.factor).^pattern.exponent;
+if ~isempty(pattern.entry)
+    products = accumarray(pattern.entry,products,[numel(pattern.c) 1],@prod,1);
 end
-newdxx = model.fastdiff.newdxx;
-newdxx(model.fastdiff.linear_in_newdxx) = zzz;
+newdxx = pattern.newdxx;
+newdxx(pattern.linear_in_newdxx) = pattern.c.*products;
 
 function r = matchGradientRows(X,Y)
 C = distanceMatrix(X,Y);

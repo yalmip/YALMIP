@@ -7,6 +7,9 @@ function varargout = nnz(varargin)
 % in YALMIP. NNZ(X) creates a new so called derived variable that can be
 % treated as any other variable in YALMIP. When OPTIMIZE is issued,
 % logic constraints are added to the problem to model the NNZ operator.
+% For a general continuous expression the exact model separates zero
+% from nonzero entries by 1e-3. Entries affine in a single binary
+% variable can be counted exactly at any scale.
 
 switch class(varargin{1})
 

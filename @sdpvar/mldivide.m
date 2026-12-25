@@ -20,24 +20,8 @@ end
 
 % Treat all coefficient matrices as multiple right-hand sides so that
 % backslash chooses and reuses a single factorization, even for tall X.
-p = size(Y.basis,2);
-h = size(X,2);
-if issparse(Y.basis) && nnz(Y.basis) < m*p && nnz(Y.basis) > 0
-    % A matrix of independent variables has only one active column per
-    % coefficient matrix. Avoid forming or solving all the empty columns.
-    [i,j,v] = find(Y.basis);
-    [row,col] = ind2sub([n m],i);
-    first = [true;diff(j)~=0 | diff(col)~=0];
-    active = find(first);
-    Z = solveColumns(X,sparse(row,cumsum(first),v,n,numel(active)));
-    [r,k,v] = find(Z);
-    a = active(k(:));
-    y.basis = sparse(r(:)+(col(a)-1)*h,j(a),v(:),h*m,p);
-else
-    Z = solveColumns(X,reshape(Y.basis,n,m*p));
-    y.basis = reshape(Z,h*m,p);
-end
-y.dim(1) = h;
+y.basis = applyBasisColumns(Y.basis,n,m,@(B)solveColumns(X,B));
+y.dim(1) = size(X,2);
 
 function Z = solveColumns(A,B)
 % Dense backslash can expand every sparse RHS to a full column. For a

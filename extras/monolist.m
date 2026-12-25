@@ -10,17 +10,18 @@ function new_x = monolist(x,dmax,dmin)
 %
 %  Input
 %     x      : Vector with SDPVAR variables
-%     dmax   : Integers > 0
+%     dmax   : Maximum degree
+%     dmin   : Minimum degree (default 0)
 %
 %  See also POLYNOMIAL, DEGREE
 
 % Flatten
-x = reshape(x,1,length(x));
+x = reshape(x,1,numel(x));
 x_orig = x;
 
 if nargin == 3
-    if length(dmin)>1 || any(dmin > dmax) || ~isequal(dmin,fix(dmin))
-        error('dmin has to be an integer scalar larger than dmax');
+    if ~isscalar(dmin) || any(dmin > dmax(:)) || ~isequal(dmin,fix(dmin))
+        error('dmin has to be an integer scalar no larger than dmax');
     end
 elseif nargin == 2
     dmin = 0;
@@ -31,10 +32,11 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
     % Powers in monomials
     powers = monpowers(length(x),dmax);
    
-    powers = powers(find(sum(powers,2)>=dmin),:);
+    keep = sum(powers,2)>=dmin;
+    powers = powers(keep,:);
     
     % Use fast method for x^alpha
-    if isequal(getbase(x),[zeros(length(x),1) eye(length(x))])
+    if isequal(getbase(x),[sparse(length(x),1) speye(length(x))])
         new_x = recovermonoms(powers,x);
         return
     end
@@ -49,6 +51,9 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
         V=x.'*[1 x];
         ind=funkyindicies(length(x));
         new_x = [1 V(ind(:)).'].';
+        if dmin > 0
+            new_x = new_x(keep);
+        end
         return
     elseif (length(x)==4 & dmax==6)
         
@@ -117,6 +122,9 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
         v=monolist(x,3);
         V=v(2:end)*v.';
         new_x = [1;V(ind(:))];
+        if dmin > 0
+            new_x = new_x(keep);
+        end
         return
     elseif dmax==4 & (1<=length(x)) & length(x)<=4 %& length(x)>1
         v=monolist(x,2);
@@ -135,18 +143,17 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
         switch length(x)
             case 1
                 new_x = [1; V([1 2 4 6]')];
-                return
             case 2
                 new_x = [1;V([1 2 3 4 5 8 9 10 15 18 19 20 25 30]')];
-                return;
             case 3
                 new_x=[1;V([1 2 3 4 5 6 7 8 9 13 14 15 24 16 17 26 18 27 36 40 41 42 51 60 43 44 53 62 45 54 63 72 81 90]')];
-                return
             case 4
                 new_x=[1;V([    1     2     3     4     5     6     7     8     9    10    11    12    13    14    19    20    21    35    22    23    37    24    38    52    25    26    40    27    41    55    28    42 56    70    75    76    77    91   105    78    79    93   107    80    94   108   122   136  150    81    82    96   110    83    97   111   125   139   153    84    98   112   126   140  154   168   182   196   210]')];
-                return
-            otherwise
         end
+        if dmin > 0
+            new_x = new_x(keep);
+        end
+        return
     end
 
 
@@ -177,7 +184,11 @@ if (length(dmax)==1 | all(dmax(1)==dmax)) & islinear(x) & ~isa(x,'ncvar')
 
 else
 
-    dmax = dmax(:)*ones(1,length(x_orig));
+    if isscalar(dmax)
+        dmax = repmat(dmax,1,numel(x_orig));
+    else
+        dmax = dmax(:).';
+    end
 
     x = [1 x];
 
@@ -201,20 +212,11 @@ else
         end
         dmax = dmax(setdiff(1:length(dmax),remv));
     end
+    if dmin > 0
+        new_x = new_x(degree(new_x,[],1)>=dmin);
+    end
 end
 new_x = reshape(new_x(:),length(new_x),1);
-if dmin > 0
-    for i = 1:length(new_x)
-        if sum(powers(i,:)) < dmin
-            keep(i) = 0;
-        else
-            keep(i) = 1;
-        end
-    end
-    if any(keep==0)
-        new_x = new_x(find(keep));
-    end
-end
 
 function ind = funkyindicies(n)
 

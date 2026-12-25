@@ -39,18 +39,21 @@ elseif model.SimpleNonlinearObjective
     requested = model.c | any(model.Q,2);
     [i,j,k] = find((model.deppattern(find(requested),:)));
     requested(j) = 1;
-    df = [];
+    df = zeros(length(model.linearindicies),1);
     n = length(model.c);
     linearindicies = model.linearindicies;
-    mtNonlinear = model.monomtable(model.nonlinearindicies,linearindicies);
-    xevaled = zeros(1,n);
-    xevaled(linearindicies) = x;
+    % Constraint-only callbacks have no exponents in these columns.
+    % Differentiate only the monomials present in the objective.
+    terms = model.nonlinearindicies(model.c(model.nonlinearindicies)~=0);
+    mtNonlinear = model.monomtable(terms,linearindicies);
     [the_linearindex,the_nonlinearindex,the_powers] = find(mtNonlinear');
-    if isequal(the_nonlinearindex(:)',1:size(mtNonlinear,1))
-        trivialUnivariateCase = 1;
-    else
-        trivialUnivariateCase = 0;
-    end
+    % With a single variable FIND returns rows. Keep one entry per
+    % factor in a column so multiplication cannot expand to a matrix.
+    the_linearindex = the_linearindex(:);
+    the_nonlinearindex = the_nonlinearindex(:);
+    the_powers = the_powers(:);
+    trivialUnivariateCase = isequal(the_nonlinearindex,(1:numel(terms))');
+    x = x(:);
     xpower_all = x(the_linearindex).^the_powers;
     can_nan_occur = any(model.variabletype > 3);
     for i = 1:length(linearindicies)
@@ -63,7 +66,7 @@ elseif model.SimpleNonlinearObjective
             if trivialUnivariateCase
                 product = xpower.*(oldpower);
             else
-                product = accumarray(the_nonlinearindex,xpower,[],@prod).*(oldpower);
+                product = accumarray(the_nonlinearindex,xpower,[numel(terms) 1],@prod).*oldpower;
             end
             xevaledNonLinear = product(:)';                    
             if can_nan_occur
@@ -71,11 +74,8 @@ elseif model.SimpleNonlinearObjective
             end                      
             dx = zeros(1,n);
             dx(linearindicies(i)) = 1;
-            dx(model.nonlinearindicies) = xevaledNonLinear;
-            c_x = model.c'*dx';            
-            df = [df;c_x];
-        else
-            df = [df;zeros(1,length(n))];
+            dx(terms) = xevaledNonLinear;
+            df(i) = model.c'*dx';
         end
     end
     df = real(df + 2*model.Q(model.linearindicies,model.linearindicies)*x);

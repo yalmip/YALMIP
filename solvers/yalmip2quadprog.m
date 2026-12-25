@@ -25,7 +25,8 @@ otherwise
 end
     
 % QUAPROG does not like lb==ub in (LINUX/6.1)
-equality_in_bound = find((abs(lb-ub)<1e-12) & ~isinf(lb));
+% A narrow interval can still have a large effect in a scaled row.
+equality_in_bound = find(lb == ub & isfinite(lb));
 n = length(c);
 m = length(equality_in_bound);
 if ~isempty(equality_in_bound)

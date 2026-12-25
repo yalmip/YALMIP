@@ -9,7 +9,15 @@ switch class(varargin{1})
 
     case 'double'
         x = varargin{1};
-        varargout{1} = 1./(1+exp(-x));
+        if isreal(x)
+            t = exp(-abs(x));
+            y = 1./(1+t);
+            negative = x<0;
+            y(negative) = t(negative)./(1+t(negative));
+            varargout{1} = y;
+        else
+            varargout{1} = 1./(1+exp(-x));
+        end
 
     case 'sdpvar'
         varargout{1} = InstantiateElementWise(mfilename,varargin{:});
@@ -17,8 +25,8 @@ switch class(varargin{1})
     case 'char'
         
         operator = CreateBasicOperator('increasing','positive','callback');        
-        operator.derivative = @(x)logistic(x).*(1-logistic(x));
-        operator.inverse    = @(x)(log(x)-log(1-x));
+        operator.derivative = @derivative;
+        operator.inverse    = @(x)(log(x)-log1p(-x));
         operator.inflection = [-inf 1 0 -1];
         operator.range = [0 1];
 
@@ -29,3 +37,8 @@ switch class(varargin{1})
     otherwise
         error([upper(mfilename) ' called with weird argument']);
 end
+
+function g = derivative(x)
+% The positive tail still has a nonzero slope when logistic(x) rounds to 1.
+t = exp(-abs(x));
+g = t./(1+t).^2;

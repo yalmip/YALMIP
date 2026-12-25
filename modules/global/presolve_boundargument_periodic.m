@@ -13,6 +13,11 @@ if ~isempty(model.evalMap)
             Q(k) = inf;
         end
     end    
+    % A callback output cannot be shifted independently of its inputs.
+    % For example, sin(exp(x)) need not have exp(x) in the first period.
+    if isfield(model,'evalVariables')
+        Q(model.evalVariables) = inf;
+    end
     % A shift by a period such as 2*pi need not preserve integrality or
     % the isolated zero of a semicontinuous variable.
     if isfield(model,'integer_variables')
@@ -21,11 +26,14 @@ if ~isempty(model.evalMap)
     if isfield(model,'binary_variables')
         Q(model.binary_variables) = inf;
     end
+    if isfield(model,'implied_integers')
+        Q(model.implied_integers) = inf;
+    end
     if isfield(model,'semicont_variables')
         Q(model.semicont_variables) = inf;
     end
     for k = find(isfinite(Q))
-        if nnz(model.monomtable(:,k))~=1 || ...
+        if model.monomtable(k,k)~=1 || nnz(model.monomtable(:,k))~=1 || ...
                 (~isempty(model.F_struc) && nnz(model.F_struc(:,k+1))) || ...
                 model.c(k)~=0 || nnz(model.Q(k,:)) || nnz(model.Q(:,k))
             continue
