@@ -6,7 +6,7 @@ function X=sos2(X,weights,dim)
 % Input
 %  p   : SDPVAR object
 %  w   : Adjacency weights (optional)
-%  dim : Operatate along dim for matrix argument. Default 1
+%  dim : Operate down each column (1, default) or across each row (2)
 %
 % Output
 %  F : CONSTRAINT object
@@ -21,13 +21,12 @@ if nargin < 2
     weights = [];
 end
 
-% Easy fix for column case
+if ~isscalar(dim) || ~(dim==1 || dim==2)
+    error('DIM should be 1 or 2');
+end
 if dim == 2
     X = sos2(X',weights);
     return
-end
-if dim > 2
-    error('DIM should be 1 or 2');    
 end
 
 if length(size(X))>2
@@ -37,10 +36,10 @@ end
 % Matrix case by recursive calls
 if min(size(X))>1
     Y = [];
-    for i = 1:size(X,1)
+    for i = 1:size(X,2)
         T.type = '()';
-        T.subs{1} = i;
-        T.subs{2} = ':';       
+        T.subs{1} = ':';
+        T.subs{2} = i;
         Y = [Y;sos2(subsref(X,T),weights)];
     end
     X = Y;

@@ -6,8 +6,9 @@ if isequal(X,1)
     return;
 end
 
-if isequal(Y,1);
+if isequal(Y,1)
     y = X;
+    return
 end
 
 if (isa(X,'sdpvar') & isa(Y,'sdpvar'))
@@ -24,53 +25,33 @@ if (isa(X,'sdpvar') & isa(Y,'sdpvar'))
     return
 end
 
+% Form all coefficient products at once, including the constant column.
+sx = size(X);
+sy = size(Y);
 if isa(X,'sdpvar')
-    lmi_variables = getvariables(X);
-    nv = length(lmi_variables);
-    y  = X;
-    sparse_Y = sparse(Y);
-    % This one used also for checking size
-    temp = kron(getbasematrix(X,0),sparse_Y);
-    if size(Y,2)==1
-        % Special case
-        % [kron([N1(:) N2(:)],vec(M))]=[vec(kron(N1,M)) vec(kron(N2,M))]
-        y.basis = kron(X.basis,sparse_Y);
-    else
-        y.basis=temp(:);
-        X_base = X.basis;
-        for i = 1:nv
-           % temp = kron(getbasematrix(X,lmi_variables(i)),sparse_Y);            
-            temp = kron(reshape(X_base(:,i+1),X.dim),sparse_Y);
-            y.basis(:,i+1) = temp(:);
-        end;
-    end
+    y = X;
+    B = kron(X.basis,sparse(Y(:)));
+else
+    y = Y;
+    B = kron(sparse(X(:)),Y.basis);
 end
 
-if isa(Y,'sdpvar')
-    lmi_variables = getvariables(Y);
-    nv = length(lmi_variables);
-    y  = Y;
-    sparse_X = sparse(X);
-    % This one used also for checking size
-    temp = kron(sparse_X,getbasematrix(Y,0));
-    if size(X,1)==1
-        % In this special case
-        %[kron(vec(M),[N1(:) N2(:)])]==[vec(kron(M,N1)) vec(kron(M,N2))]        
-        y.basis = kron(sparse_X(:),Y.basis);
+% Rows of B vary in order (rowY,colY,rowX,colX). Vectorizing the
+% Kronecker product interchanges the middle two dimensions.
+if sy(2)>1 && sx(1)>1
+    if nnz(B)<size(B,1)/4
+        % Avoid allocating a permutation the size of a sparse result.
+        [i,j,v] = find(B);
+        [ry,cy,rx,cx] = ind2sub([sy sx],i);
+        rows = sub2ind([sy(1) sx(1) sy(2) sx(2)],ry,rx,cy,cx);
+        B = sparse(rows,j,v,size(B,1),size(B,2));
     else
-        y.basis = temp(:);
-        y.basis = spalloc(length(temp(:)),nv+1,0);
-        y.basis(:,1) = temp(:);
-        Y_base = Y.basis;
-        for i = 1:nv
-            % temp = kron(sparse_X,getbasematrix(Y,lmi_variables(i)));
-            temp = kron(sparse_X,reshape(Y_base(:,i+1),Y.dim));
-            y.basis(:,i+1) = temp(:);
-        end
+        rows = permute(reshape(1:size(B,1),[sy sx]),[1 3 2 4]);
+        B = B(rows(:),:);
     end
 end
-y.dim(1) = size(temp,1);
-y.dim(2) = size(temp,2);
+y.basis = B;
+y.dim = sx.*sy;
 y = clean(y);
 % Reset info about conic terms
 if isa(y,'sdpvar')

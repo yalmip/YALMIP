@@ -62,23 +62,7 @@ if ~isempty(model.lb)
     end
 end
 
-% These are needed to avoid recomputation due to ipopts double call to get
-% f and df, and g and dg
-global latest_x_f
-global latest_x_g
-global latest_df
-global latest_f
-global latest_G
-global latest_g
-global latest_xevaled
-global latest_x_xevaled
 global sdpLayer
-latest_G = [];
-latest_g = [];
-latest_x_f = [];
-latest_x_g = [];
-latest_xevaled = [];
-latest_x_xevaled = [];
 sdpLayer.nullVectors = cell(length(model.K.s),1);
 sdpLayer.eigenVectors = cell(length(model.K.s),1);
 sdpLayer.oldGradient = cell(length(model.K.s),1);

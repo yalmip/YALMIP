@@ -9,17 +9,10 @@ if size(p.bilinears,1)==0
     end
 end
 
-if p.options.bmibnb.lowrank==0
-    nonlinear = find(~(sum(p.monomtable~=0,2)==1 & sum(p.monomtable,2)==1));
-    vars      =  find(sum(abs(full(p.monomtable(nonlinear,:))),1));
-    if ~isempty(p.evalVariables)
-        temp = [];
-        for i = 1:length(p.evalMap)
-            temp = [temp p.evalMap{i}.variableIndex];
-        end
-        vars = union(vars,temp);
-    end
-else
+% A bipartite split covers only bilinear terms. Callbacks and higher
+% powers can depend on variables outside either side of the partition.
+if p.options.bmibnb.lowrank && ~isempty(p.bilinears) && ...
+        isempty(p.evalVariables) && ~any(p.variabletype>2)
     % Try to find a bi-partite structure
     pool1 = p.bilinears(1,2);
     pool2 = p.bilinears(1,3);
@@ -28,9 +21,10 @@ else
         v1 = p.bilinears(i,2);
         v2 = p.bilinears(i,3);
         if v1==v2
-            % We are fucked
+            % A square precludes a disjoint partition.
             pool1 = [pool1 v1];
             pool2 = [pool2 v2];
+            break
         else
             if ismember(v1,pool1)
                 pool2 = [pool2 v2];
@@ -55,8 +49,13 @@ else
         else
             vars = pool2;
         end
-    else
-        nonlinear = find(~(sum(p.monomtable~=0,2)==1 & sum(p.monomtable,2)==1));
-        vars =  find(sum(abs(full(p.monomtable(nonlinear,:))),1));
+        return
     end
+end
+
+nonlinear = ~(sum(p.monomtable~=0,2)==1 & sum(p.monomtable,2)==1);
+vars = find(any(p.monomtable(nonlinear,:),1));
+if ~isempty(p.evalVariables)
+    args = cellfun(@(map) reshape(map.variableIndex,1,[]),p.evalMap,'UniformOutput',false);
+    vars = union(vars,[args{:}]);
 end

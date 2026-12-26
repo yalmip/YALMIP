@@ -176,6 +176,21 @@ s = optimize([F,z==0],[],ops);
 verifyEqual(testCase,s.problem,1,s.info);
 end
 
+function testXorParity(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+bits = dec2bin(0:7,3)-'0';
+b = binvar(8,3,'full');
+z = xor(b(:,1),b(:,2),b(:,3));
+expected = mod(sum(bits,2),2);
+assign(b,bits);
+verifyEqual(testCase,value(z),expected);
+verifyEqual(testCase,value(xor(b(8,:))),1);
+% Force the opposite parity wherever the formulation would allow it.
+s = optimize(b==bits,(2*expected-1)'*z,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(z),expected,'AbsTol',1e-8);
+end
+
 function testExcludeEntries(testCase)
 ops = sdpsettings('solver','intlinprog','verbose',0);
 b = binvar(1);

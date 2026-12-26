@@ -15,6 +15,9 @@ if ~isempty(vars) && all(ismember(vars,yalmip('tempbinvariables')))
     end
 end
 
+% Scaling a discrete row by a positive constant preserves its support.
+% Keep the continuous threshold only for rows without a known unit gap.
+[x,discrete] = normalizeDiscreteRows(x);
 switch direction
     case 0
         [nx,mx] = size(x);
@@ -42,11 +45,14 @@ switch direction
         du = reshape(du,nx*mx,1);
         dd = reshape(dd,nx*mx,1);
         [M,m] = derivebounds(x);
-        fixedzeros = find(M==m & m==0);       
-        positive = find(m>0);
-        negative = find(M<0);
-        left = setdiff(1:nx*mx,[fixedzeros;positive;negative]);
-        
+        known = nnz(m>0 | M<0);
+        left = find(m<=0 & M>=0 & (m~=0 | M~=0));
+        if isempty(left)
+            F = (z == known);
+            return
+        end
+        gap = 1e-3*ones(length(left),1);
+        gap(discrete(left)) = 1;
         m = m(left);
         M = M(left);
         x = x(left);
@@ -54,26 +60,8 @@ switch direction
         dd = dd(left);
         du(M<=0) = 0;
         dd(m>=0) = 0;
-        F = [];
-        eps=1e-3;
-        F = F + (sum([du dd],2) <= 1);
-        F = F + (z == length(negative)+length(positive) + ((sum(du) + sum(dd))));
-        F = F + (x >= eps+(m-eps).*(1-du));
-        F = F + (x <= eps+(M-eps).*du);
-        F = F + (x <=-eps+(M+eps).*(1-dd));
-        F = F + (x >= -eps+(m+eps).*dd);
-        F = F + (m.*(du+dd) <= x <= M.*(dd+du));
-        F = F + (0 <= z <=nx*mx);
-        
-        %F = F + (x > 0+(m-0).*(1-du));
-        % F = F + (x < -0+(0+M).*(1-dd));
-        %F = F + (0 <= z <=nx*mx);
-        
-      %  F = (m.*(du+dd) <= x <= M.*(du+dd)) + (sum([du dd],2) <= 1);
-      %  F = F + (z == ((sum(du) + sum(dd))));
-      %  F = F + (x > 1e-5+(-1+m).*(1-du));
-      %  F = F + (x < -1e-5+(1+M).*(1-dd));
-      %  F = F + (0 <= z <=nx*mx);
-    otherwise
+        % Each entry is zero, in [gap,M] or in [m,-gap].
+        F = [du+dd <= 1, z == known+sum(du+dd), ...
+            gap.*du+m.*dd <= x <= M.*du-gap.*dd];
 end
 

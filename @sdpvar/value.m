@@ -92,14 +92,19 @@ if nargin == 1
     values(clear_these) = nan;    
 end
 
-% Evaluate the extended operators
+% Evaluate operators once, whether they appear directly or as monomial
+% factors. Both forms must use the same output mapping and numeric rules.
 if ~isempty(allextended)
-    extended_variables = find(ismembcYALMIP(X.lmi_variables,allextended));
+    used = lmi_variables;
+    if ~isempty(nonlinears)
+        used = union(used,find(any(mt(nonlinears,:),1)));
+    end
+    extended_variables = find(ismembcYALMIP(used,allextended));
     if ~isempty(extended_variables)
         for i = 1:length(extended_variables)
-            extvar = lmi_variables(extended_variables(i));
+            extvar = used(extended_variables(i));
             if isnan(values(extvar))
-                extstruct = allStruct(find(X.lmi_variables(extended_variables(i)) == allextended));
+                extstruct = allStruct(allextended == extvar);
 
                 for k = 1:length(extstruct.arg)
                     if isa(extstruct.arg{k},'sdpvar')
@@ -134,24 +139,8 @@ if ~isempty(allextended)
                         % semivar variable...
                         val = values(getvariables(extstruct.var));
 
-                    case 'geomean' % Not 100% MATLAB consistent (Hermitian case differ)
-                        val = extstruct.arg{1};
-                        if ~any(any(isnan(val)))
-                            [n,m] = size(val);
-                            if n == m
-                                if isessentiallyhermitian(val)
-                                    val = max(0,real(det(val)))^(1/n);
-                                else
-                                    val =  prod(val).^(1./(size(val,1)));
-                                end
-                            elseif min(n,m)>1
-                                val = prod(val).^(1./(size(val,1)));
-                            else
-                                val = prod(val).^(1./(length(val)));
-                            end
-                        else
-                            val = nan;
-                        end
+                    case 'geomean'
+                        val = evaluateGeomean(extstruct.arg{1});
 
                     case 'pwf'
                         % Has to be placed here due to the case when
@@ -170,27 +159,8 @@ if ~isempty(allextended)
                             i = i + 1;
                         end
                 
-                    case 'or'
-                        temp = [extstruct.arg{1:end-1}];
-                        if any(isnan(temp))
-                            val = NaN;
-                        else
-                            val = any(temp);
-                        end
-                    case 'and'
-                        temp = [extstruct.arg{1:end-1}];
-                        if any(isnan(temp))
-                            val = NaN;
-                        else
-                            val = all(temp);
-                        end
-                    case 'xor'
-                        temp = [extstruct.arg{1:end-1}];
-                        if any(isnan(temp))
-                            val = NaN;
-                        else
-                            val = nnz([extstruct.arg{1:end-1}]) == 1;
-                        end
+                    case {'or','and','xor'}
+                        val = evaluateLogic(extstruct.fcn,extstruct.arg(1:end-1));
                     case 'abs'
                         try
                             % ABS has predefined binary appended to
@@ -221,57 +191,6 @@ if ~isempty(nonlinears)
         monom_i = mt_t(:,lmi_variables(i));
         used_in_monom = find(monom_i);
         
-        if ~isempty(allextended)
-            extended_variables = find(ismembcYALMIP(used_in_monom,allextended));
-            if ~isempty(extended_variables)
-                for ii = 1:length(extended_variables)
-                    extvar = used_in_monom(extended_variables(ii));
-                    % There is one map entry per output variable. Each
-                    % entry's computes field may list several outputs.
-                    extstruct = allStruct(allextended == extvar);
-                    for k = 1:length(extstruct.arg)
-                        if isa(extstruct.arg{k},'sdpvar')
-                            extstruct.arg{k} = value(extstruct.arg{k});
-                        end
-                    end
-                    
-                    switch extstruct.fcn
-
-                        case 'abs'
-                            val = feval(extstruct.fcn,extstruct.arg{1:end-2});
-                        
-                        case 'sort'
-                            w = sort(extstruct.arg{1});
-                            val = w(extstruct.arg{2});
-
-                        case 'semivar'
-                            val = values(getvariables(extstruct.var));
-
-                        case 'geomean' % Not 100% MATLAB consistent (Hermitian case differ)
-                            val = extstruct.arg{1};
-                            if ~any(any(isnan(val)))
-                                [n,m] = size(val);
-                                if n == m
-                                    if issymmetric(val)
-                                        val = max(0,real(det(val)))^(1/n);
-                                    else
-                                        val = geomean(val);
-                                    end
-                                else
-                                    val = geomean(val);
-                                end
-                            else
-                                val = nan;
-                            end
-
-                        otherwise
-                            val = feval(extstruct.fcn,extstruct.arg{1:end-1});
-
-                    end
-                    values(extstruct.computes) = full(val);
-                end
-            end
-        end
         % This code is a bit shaky due to the 0^0 bug in linux 6.5
         %the_product = prod(values(used_in_monom).^monom_i(used_in_monom));
         the_product = 1;

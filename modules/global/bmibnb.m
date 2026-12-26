@@ -20,7 +20,7 @@ function output = bmibnb(p)
 % bmibnb.target         - Exit if upper bound<=target [double (-inf)]
 % bmibnb.lowertarget    - Exit if lower bound>=target [double ( inf)]
 %
-% bmibnb.branchmethod   - Branch strategy ['maxvol' | 'best' ('best')]
+% bmibnb.branchmethod   - Node selection ['maxvol' | 'best-estimate' | 'best' ('best')]
 % bmibnb.branchrule     - Branch position ['omega' | 'bisect' ('omega')]
 %
 % bmibnb.lpreduce       - Improve variable bounds using LP (-1 BMIBNB decides, 0 means no reduction, 1 means all variables)

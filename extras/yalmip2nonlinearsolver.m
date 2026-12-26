@@ -1,9 +1,5 @@
 function model = yalmip2nonlinearsolver(model)
 
-global newmodel
-
-newmodel = 1;
-
 model.dense = 0;
 if ~(model.equalitypresolved || model.presolved)
     model = propagate_bounds_from_equalities(model);
@@ -261,25 +257,19 @@ for i = 1:length(model.evalMap)
     end
 end
 
-% Some precomputation of computational scheme for Jacobian
-allA = [model.Anonlineq;model.Anonlinineq];
-if anyCones(model.K)
-    allA = [allA;model.F_struc(startofSOCPCone(model.K):end,2:end)];
-end
-requested = any(allA',2);
-[i,j] = find((model.deppattern(find(requested),:)));
-requested(j) = 1;
-if ~isempty(model.evalMap)
-    % Recursive stuff is only possible if we have evaluation-based
-    % operators
-    model.Crecursivederivativeprecompute = precomputeDerivative(model,requested);
+% setup_fmincon_params has already identified the constraint dependencies.
+if ~isempty(model.evalMap) && ~model.linearconstraints
+    model.Crecursivederivativeprecompute = precomputeDerivative(model,model.fastdiff.requested);
 end
 
-% Some precomputation of computational scheme for gradient
-requested = model.c | any(model.Q,2);
-[i,j,k] = find((model.deppattern(find(requested),:)));
-requested(j) = 1;
-model.frecursivederivativeprecompute = precomputeDerivative(model,requested);
+% Linear, quadratic and polynomial gradients have dedicated code paths.
+if ~model.SimpleNonlinearObjective
+    requested = model.c | any(model.Q,2);
+    [~,j] = find(model.deppattern(requested,:));
+    requested(j) = 1;
+    model.objectiveRequested = requested;
+    model.frecursivederivativeprecompute = precomputeDerivative(model,requested);
+end
 
 model.binary_variables  = find(ismember(linearindicies,model.binary_variables));
 model.integer_variables  = find(ismember(linearindicies,model.integer_variables));

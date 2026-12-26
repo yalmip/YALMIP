@@ -1,19 +1,11 @@
 function [f,df,xevaledout,dx] = fmincon_fun(x,model)
 
-global latest_xevaled
-global latest_x_xevaled
-
 % Apply the precomputed evaluation scheme (if necessary)
-xevaled = zeros(1,length(model.c));
-xevaled(model.linearindicies) = x;
-if ~model.SimpleLinearObjective
-    if isequal(x,latest_x_xevaled)
-        xevaled = latest_xevaled;
-    else       
-        xevaled = apply_recursive_evaluation(model,xevaled);
-        latest_xevaled = xevaled;
-        latest_x_xevaled = x;
-    end
+if model.SimpleLinearObjective
+    xevaled = zeros(1,length(model.c));
+    xevaled(model.linearindicies) = x;
+else
+    xevaled = model.callbackCache.evaluate(x,model);
 end
 xevaledout=xevaled;
 
@@ -70,10 +62,7 @@ elseif model.SimpleNonlinearObjective
     df = accumarray(pattern.variable,pattern.weight.*real(partial),[numel(x) 1]);
     df = full(df + model.c(idx) + 2*model.Q(idx,idx)*x);
 elseif nargout > 1
-    requested = model.c | any(model.Q,2);
-    [i,j,k] = find((model.deppattern(find(requested),:)));
-    requested(j) = 1;
-    dx = apply_recursive_differentiation(model,xevaled,requested,model.frecursivederivativeprecompute); 
+    dx = apply_recursive_differentiation(model,xevaled,model.objectiveRequested,model.frecursivederivativeprecompute);
     df = model.c'*dx+2*xevaled'*model.Q*dx;
     df = full(df);
 else

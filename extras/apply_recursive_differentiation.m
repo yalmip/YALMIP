@@ -1,13 +1,5 @@
 function dX = apply_recursive_differentiation(model,x,requested,recursivederivativeprecompute)
 
-global newmodel
-persistent dX0
-persistent index
-persistent mtT
-persistent monomTablePattern
-persistent ss
-persistent lastrequested
-
 % Compute all evaluation-based derivatives df(x)
 dxi = [];
 dxj = [];
@@ -33,26 +25,30 @@ for i = 1:length(model.evaluation_scheme)
     end
 end
 
-% Apply chain-rule. This code is horrible
-
-if newmodel || ~isequal(requested,lastrequested);
-    % Some precalc save over iterations
-    ss = any(model.deppattern(requested,model.linearindicies),1);
-    monomTablePattern = logical(model.monomtable);
-    mtT = model.monomtable';
+% The objective and constraints may request different derivative rows.
+% The variable ordering and sparsity pattern belong to this model.
+pattern = model.callbackCache.derivative;
+if isempty(pattern) || ~isequal(requested,pattern.requested)
+    pattern = struct;
+    pattern.requested = requested;
+    pattern.active = any(model.deppattern(requested,model.linearindicies),1);
+    pattern.monomials = logical(model.monomtable);
+    pattern.mtT = model.monomtable';
     [~,dxj] = ismember(dxj,model.linearindicies);
     dxi1 = [dxi model.linearindicies];
     dxj1 = [dxj 1:length(model.linearindicies)];
     dxs1 = [dxs(:)' ones(length(model.linearindicies),1)'];
     dX = sparse(dxi1,dxj1,dxs1,length(model.c),length(model.linearindicies));    
-    dX0 = dX;
-    index = sub2ind([length(model.c),length(model.linearindicies)],dxi,dxj);   
-    newmodel = 0;
-    lastrequested = requested;
+    pattern.dX0 = dX;
+    pattern.index = sub2ind(size(dX),dxi,dxj);
+    model.callbackCache.derivative = pattern;
 else
-    dX = dX0;
-    dX(index) = dxs;
+    dX = pattern.dX0;
+    dX(pattern.index) = dxs;
 end
+ss = pattern.active;
+monomTablePattern = pattern.monomials;
+mtT = pattern.mtT;
 
 for i = 1:length(model.evaluation_scheme)
 	group = model.evaluation_scheme{i}.group;

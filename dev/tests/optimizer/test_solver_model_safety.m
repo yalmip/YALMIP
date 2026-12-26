@@ -4,7 +4,6 @@ end
 
 function testMixedObjectiveOrder(testCase)
 ops = sdpsettings('solver','+fmincon','verbose',0);
-global latest_xevaled latest_x_xevaled
 for first = [true false]
     x = sdpvar(1);
     y = sdpvar(1);
@@ -17,8 +16,6 @@ for first = [true false]
     end
     [~,~,~,p] = export(F,f,ops);
     m = yalmip2nonlinearsolver(p);
-    latest_xevaled = [];
-    latest_x_xevaled = [];
     [v,g] = fmincon_fun([.5;.5],m);
     verifyEqual(testCase,v,3/16,'AbsTol',1e-12);
     verifyEqual(testCase,g(:),[.75;.5],'AbsTol',1e-12);
@@ -26,15 +23,12 @@ end
 end
 
 function testUnivariateObjectivePowers(testCase)
-global latest_xevaled latest_x_xevaled
 x = sdpvar(1);
 f = x^3+x^4;
 ops = sdpsettings('solver','+fmincon','verbose',0);
 for F = {[0<=x<=2], [0<=x<=2,sin(x)<=.6]}
     [~,~,~,p] = export(F{1},f,ops);
     m = yalmip2nonlinearsolver(p);
-    latest_xevaled = [];
-    latest_x_xevaled = [];
     [v,g] = fmincon_fun(.5,m);
     verifyEqual(testCase,v,3/16,'AbsTol',1e-12);
     verifyEqual(testCase,g,1.25,'AbsTol',1e-12);
@@ -42,28 +36,23 @@ end
 end
 
 function testMixedCallbackProduct(testCase)
-global latest_xevaled latest_x_xevaled
 sdpvar x y
 ops = sdpsettings('solver','+fmincon','verbose',0);
 [~,~,~,p] = export([0<=x<=2,0<=y<=2],x^3+y*sin(x),ops);
 m = yalmip2nonlinearsolver(p);
-latest_xevaled = [];
-latest_x_xevaled = [];
 [v,g] = fmincon_fun([.5;2],m);
 verifyEqual(testCase,v,1/8+2*sin(.5),'AbsTol',1e-12);
 verifyEqual(testCase,g(:),[.75+2*cos(.5);sin(.5)],'AbsTol',1e-12);
 end
 
 function testPolynomialGradientAtZeros(testCase)
-global latest_xevaled latest_x_xevaled
 sdpvar x y z
 f = 2*x*y*z + x^2*y^2 - 3*z^3 + x + 7;
 ops = sdpsettings('solver','+fmincon','verbose',0);
 for F = {[-3<=[x;y;z]<=3],[-3<=[x;y;z]<=3,sin(z)<=1]}
     [~,~,~,p] = export(F{1},f,ops);
     m = yalmip2nonlinearsolver(p);
-    latest_xevaled = [];
-    latest_x_xevaled = [];
+    verifyFalse(testCase,isfield(m,'frecursivederivativeprecompute'));
     for v = [0 2 3;1 0 -2;2 -1 0;0 0 0;1 2 -3]'
         a = v(1);
         b = v(2);
@@ -84,6 +73,53 @@ for k = [3 4]
     [val,g] = fmincon_fun(2,m);
     verifyEqual(testCase,[val g],[2^k k*2^(k-1)]);
 end
+end
+
+function testInterleavedCallbacks(testCase)
+sdpvar x y
+ops = sdpsettings('solver','+fmincon','verbose',0);
+box = [-2<=x<=2,-2<=y<=2];
+f = sin(x)+y;
+h = exp(y)+x;
+[~,~,~,p] = export([box,f<=3],f,ops);
+[~,~,~,q] = export([box,h<=3],h,ops);
+m = yalmip2nonlinearsolver(p);
+n = yalmip2nonlinearsolver(q);
+% Identical points and different arguments must not share values.
+% Even at different points the Jacobian sparsity can differ.
+for y0 = [1 2 1]
+    [fm,gm] = fmincon_fun([1;1],m);
+    [fn,gn] = fmincon_fun([1;y0],n);
+    verifyEqual(testCase,[fm;gm(:)],[sin(1)+1;cos(1);1],'AbsTol',1e-12);
+    verifyEqual(testCase,[fn;gn(:)],[exp(y0)+1;1;exp(y0)],'AbsTol',1e-12);
+    [cm,~,dm] = fmincon_con([1;1],m);
+    [cn,~,dn] = fmincon_con([1;y0],n);
+    verifyEqual(testCase,full([cm;dm(:)]),[sin(1)-2;cos(1);1],'AbsTol',1e-12);
+    verifyEqual(testCase,full([cn;dn(:)]),[exp(y0)-2;1;exp(y0)],'AbsTol',1e-12);
+end
+end
+
+function testSolverCallbackCaches(testCase)
+sdpvar x
+ops = sdpsettings('solver','+fmincon','verbose',0);
+[~,~,~,p] = export([-2<=x<=2,sin(x)+x<=1],sin(x),ops);
+[~,~,~,q] = export([-2<=x<=2,exp(x)+x<=1],exp(x),ops);
+m = yalmip2nonlinearsolver(p);
+n = yalmip2nonlinearsolver(q);
+% Solver callbacks can request the derivative before the value.
+verifyEqual(testCase,full(ipopt_callback_dg(1,n)),1+exp(1),'AbsTol',1e-12);
+ipopt_callback_f(1,m);
+ipopt_callback_g(1,m);
+verifyEqual(testCase,ipopt_callback_df(1,n),exp(1),'AbsTol',1e-12);
+verifyEqual(testCase,full(ipopt_callback_dg(1,n)),1+exp(1),'AbsTol',1e-12);
+verifyEqual(testCase,full(ipopt_callback_dg(1,m)),1+cos(1),'AbsTol',1e-12);
+knitro_callback_f(.5,m);
+knitro_callback_g(.5,m);
+[v,g] = knitro_callback_f(.5,n);
+[c,~,dc] = knitro_callback_g(.5,n);
+verifyEqual(testCase,full([v g c dc]),[exp(.5) exp(.5) exp(.5)-.5 exp(.5)+1],'AbsTol',1e-12);
+penlab_callback_f(.2,m);
+verifyEqual(testCase,penlab_callback_df(.2,n),exp(.2),'AbsTol',1e-12);
 end
 
 function testSparsePolynomialJacobian(testCase)

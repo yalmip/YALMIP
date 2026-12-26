@@ -73,7 +73,11 @@ if isnumeric(W)
         b = [real(b);imag(b)];
     end
     feas_var = A\b;
-    if norm(A*feas_var-b)>sqrt(eps)
+    % A repeated Hermitian entry can incur roundoff when solving for its
+    % real and imaginary parts. Allow for that at each entry's own scale.
+    residual = A*feas_var-b;
+    residual(abs(residual)<=16*eps*abs(b)) = 0;
+    if norm(residual)>sqrt(eps)
         error('Inconsistent assignment')
     end
 end
@@ -202,12 +206,9 @@ for i = find(active & ~ismember(used,targets))
     end
     if changed
         if strcmp(op.fcn,'geomean') && isnumeric(args{1})
-            % For a Hermitian matrix YALMIP uses the determinant root.
-            if size(args{1},1)==size(args{1},2)
-                out = max(0,real(det(args{1})))^(1/size(args{1},1));
-            else
-                out = prod(args{1})^(1/numel(args{1}));
-            end
+            out = evaluateGeomean(args{1});
+        elseif any(strcmp(op.fcn,{'or','and','xor'})) && all(cellfun(@(arg) isnumeric(arg) || islogical(arg),args))
+            out = evaluateLogic(op.fcn,args);
         elseif all(cellfun(@(arg) isnumeric(arg) || ischar(arg),args))
             out = feval(op.fcn,args{:});
         elseif numel(op.computes)>1

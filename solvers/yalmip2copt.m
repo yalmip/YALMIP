@@ -87,21 +87,35 @@ if ~isempty(K.s) && any(K.s)
     return
 end
 
-if ~isempty(ub)
-    LB = lb;
-    UB = ub;
-    if ~isempty(binary_variables)
-        LB(binary_variables) = round(LB(binary_variables));
-        UB(binary_variables) = round(UB(binary_variables));
-    end
-    if ~isempty(integer_variables)
-        LB(integer_variables) = round(LB(integer_variables));
-        UB(integer_variables) = round(UB(integer_variables));
-    end
-else
+LB = lb;
+UB = ub;
+if isempty(LB)
     LB = -inf(n, 1);
+end
+if isempty(UB)
     UB = +inf(n, 1);
 end
+if ~isempty(semicont_variables)
+    % Only singleton inequalities define the optional interval. Equalities
+    % and cone rows remain mandatory, including when a variable is zero.
+    domains = interfacedata;
+    domains.feasible = 1;
+    domains.KCut.l = [];
+    domains.lb = LB;
+    domains.ub = UB;
+    domains = update_semicont_bounds(domains);
+    semicont_variables = domains.semicont_variables;
+    % Keep original rows and their duals if every interval includes zero.
+    if ~isempty(semicont_variables)
+        F_struc = domains.F_struc;
+        K = domains.K;
+        nlindim = K.f + K.l;
+        LB = domains.lb;
+        UB = domains.ub;
+    end
+end
+LB(binary_variables) = max(LB(binary_variables),0);
+UB(binary_variables) = min(UB(binary_variables),1);
 
 if size(F_struc, 1) > 0
     A   = -F_struc(:, 2:end);
@@ -117,11 +131,9 @@ if K.f > 0
     LHS(1:K.f) = RHS(1:K.f);
 end
 
-VARTYPE = char(ones(length(c), 1) * 67);
-if isempty(semicont_variables)
-    VARTYPE(integer_variables) = 'I';
-    VARTYPE(binary_variables)  = 'B';
-end
+VARTYPE = repmat('C',n,1);
+VARTYPE(integer_variables) = 'I';
+VARTYPE(binary_variables)  = 'B';
 
 model.objcon = full(interfacedata.f);
 if isempty(A)
@@ -212,10 +224,52 @@ if ~isempty(K.sos.type)
     end
 end
 
+if ~isempty(semicont_variables)
+    model = appendSemiVariables(model,semicont_variables,domains.semibounds);
+end
+
 model.params = interfacedata.options.copt;
 if interfacedata.options.verbose == 0
     model.params.Logging = 0;
 else
     model.params.LogFile = 'copt.log';
+end
+
+function model = appendSemiVariables(model,j,bounds)
+% One off switch d per interval. Enforce L*(1-d) <= x <= U*(1-d).
+% For a missing endpoint an SOS1 pair forces x=0 when d=1.
+n = numel(model.obj);
+m = numel(j);
+L = bounds.lb(:);
+U = bounds.ub(:);
+lo = isfinite(L);
+hi = isfinite(U);
+X = sparse(1:m,j,1,m,n);
+model.A = [model.A sparse(size(model.A,1),m);
+           X(lo,:) sparse(1:nnz(lo),find(lo),L(lo),nnz(lo),m);
+           X(hi,:) sparse(1:nnz(hi),find(hi),U(hi),nnz(hi),m)];
+model.lhs = [model.lhs;L(lo);-inf(nnz(hi),1)];
+model.rhs = [model.rhs;inf(nnz(lo),1);U(hi)];
+model.obj = [model.obj;zeros(m,1)];
+model.vtype = [model.vtype;repmat('B',m,1)];
+model.lb = [model.lb;zeros(m,1)];
+model.ub = [model.ub;ones(m,1)];
+if isfield(model,'Q')
+    model.Q(n+m,n+m) = 0;
+end
+if isfield(model,'start')
+    d = double(model.start(j)==0);
+    d(isnan(model.start(j))) = NaN;
+    model.start = [model.start;d(:)];
+end
+for k = find(~lo | ~hi)'
+    pair.type = 1;
+    pair.vars = [j(k) n+k];
+    pair.weights = [1 2];
+    if isfield(model,'sos')
+        model.sos(end+1) = pair;
+    else
+        model.sos = pair;
+    end
 end
 

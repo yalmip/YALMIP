@@ -6,9 +6,11 @@ n = length(x);
 dp = binvar(1,n);
 dn = binvar(1,n); % Negative
 d = dp + dn;
+[x,discrete] = normalizeDiscreteRows(x);
 [M,m] = derivebounds(x);
-tol = 1e-5;
-Model = [x >= tol*dp + m(:)'.*dn, x <= M(:)'.*dp - tol*dn];
+tol = 1e-5*ones(1,n);
+tol(discrete) = 1;
+Model = [x >= tol.*dp + m(:)'.*dn, x <= M(:)'.*dp - tol.*dn];
 
 % seen(i) is one from the first nonzero onward. The appended constant
 % guarantees a nonzero even for an all-zero input.

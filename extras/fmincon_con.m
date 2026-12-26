@@ -1,7 +1,5 @@
 function [g,geq,dg,dgeq,xevaled] = fmincon_con(x,model,xevaled)
 
-global latest_xevaled
-global latest_x_xevaled
 global sdpLayer
 
 % Early bail for linear problems
@@ -18,15 +16,7 @@ end
 
 % Compute all nonlinear variables
 if nargin<3
-    if isequal(x,latest_x_xevaled)
-        xevaled = latest_xevaled;
-    else
-        xevaled = zeros(1,length(model.c));
-        xevaled(model.linearindicies) = x;
-        xevaled = apply_recursive_evaluation(model,xevaled);
-        latest_x_xevaled = x;
-        latest_xevaled = xevaled;
-    end
+    xevaled = model.callbackCache.evaluate(x,model);
 end
 
 % All simple scalar inequalities

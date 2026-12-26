@@ -121,6 +121,11 @@ lower   = NaN;
 terminalLower = inf;
 gap     = inf;
 stack   = [];
+estimate = [];
+if strcmp(options.bmibnb.branchmethod,'best-estimate')
+    estimate = zeros(1,numel(p.c));
+    observations = zeros(size(estimate));
+end
 solved_nodes = 0;
 numGlobalSolutions = 0;
 balanceIndicator = 1;
@@ -415,6 +420,14 @@ while go_on
                 end
                 
                 x = output.Primal;
+                % Estimate a child's bound gain from previous splits on
+                % the same variable. Only use successful relaxations.
+                if ~isempty(estimate) && output.problem==0 && ~isempty(p.spliton) && isfinite(cost-p.lower)
+                    v = p.spliton;
+                    observations(v) = observations(v)+1;
+                    gain = max(0,cost-p.lower);
+                    estimate(v) = estimate(v) + (gain-estimate(v))/observations(v);
+                end
                 
                 % UPDATE THE LOWER BOUND
                 if isnan(lower)
@@ -621,7 +634,7 @@ while go_on
     % ************************************************
     %  Pick and create a suitable node
     % ************************************************
-    [p,stack] = selectbranch(p,options,stack,x_min,upper);
+    [p,stack] = selectbranch(p,options,stack,estimate);
     p = propagate_forbidden_region(p);
     
     if isempty(p)
@@ -723,24 +736,24 @@ else
     stack(1)=p;
 end
 
-function [p,stack] = pull(stack,method,x_min,upper,branch_variables);
+function [p,stack] = pull(stack,method,branch_variables,estimate)
 if ~isempty(stack)
     switch method
         case 'maxvol'
+            vol = zeros(1,numel(stack));
             for i = 1:length(stack)
                 vol(i) = sum(stack(i).ub(branch_variables)-stack(i).lb(branch_variables));
             end
-            [i,j] = max(vol);
-            p=stack(j);
-            stack = stack([1:1:j-1 j+1:1:end]);
-            
-        case 'best'
-            [i,j]=min([stack.lower]);
-            p=stack(j);
-            stack = stack([1:1:j-1 j+1:1:end]);
-            
+            [~,j] = max(vol);
+        case 'best-estimate'
+            % Estimates affect traversal only. Pruning and global gaps
+            % always use the actual lower bounds stored on the stack.
+            [~,j] = min([stack.lower] + estimate([stack.spliton]));
         otherwise
+            [~,j] = min([stack.lower]);
     end
+    p = stack(j);
+    stack = stack([1:j-1 j+1:end]);
 else
     p =[];
 end
@@ -974,18 +987,8 @@ if isnan(bounds(2)) %FIX
     bounds(2) = (p.lb(spliton)+p.ub(spliton))/2;
 end
 
-function [p,stack] = selectbranch(p,options,stack,x_min,upper,cost_improvements)
-switch options.bmibnb.branchmethod
-    case 'maxvol'
-        [node,stack] = pull(stack,'maxvol',x_min,upper,p.branch_variables);
-    case 'best'
-        [node,stack] = pull(stack,'best',x_min,upper);
-    case 'best-estimate'
-        [node,stack] = pull(stack,'best-estimate',x_min,upper,[],cost_improvements);
-        
-    otherwise
-        [node,stack] = pull(stack,'best',x_min,upper);
-end
+function [p,stack] = selectbranch(p,options,stack,estimate)
+[node,stack] = pull(stack,options.bmibnb.branchmethod,p.branch_variables,estimate);
 % Copy node data to p
 if isempty(node)
     p = [];

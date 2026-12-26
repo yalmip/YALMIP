@@ -1,149 +1,132 @@
-function output = callglpk(interfacedata)
-
-% Retrieve needed data
+function output = callglpk(interfacedata,interface)
+if nargin<2
+    interface = 'glpkmex';
+end
 options = interfacedata.options;
-F_struc = interfacedata.F_struc;
-c       = interfacedata.c;
-K       = interfacedata.K;
-integer_variables = interfacedata.integer_variables;
-binary_variables = interfacedata.binary_variables;
-ub      = interfacedata.ub;
-lb      = interfacedata.lb;
-interfacedata.gettime = 0;
-n = length(c);
-
-if ~isempty(ub)
-    LB = lb;
-    UB = ub;
-    LB(binary_variables)  = round(LB(binary_variables));
-    UB(binary_variables)  = round(UB(binary_variables));
-    LB(integer_variables) = round(LB(integer_variables));
-    UB(integer_variables) = round(UB(integer_variables));
-
-    if all(isinf(LB))
-        LB=repmat(-1e6,n,1);    % just for sure
-    end
-    if all(isinf(UB))
-        UB=repmat(1e6,n,1);    % just for sure
-    end
-else
-    LB=repmat(-1e6,n,1);    % just for sure
-    UB=repmat(1e6,n,1);
-end
-
-% GLPK does not like lb==ub
-equality_in_bound = find((abs(LB-UB)<1e-12) & ~isinf(LB));
-m = length(equality_in_bound);
-if ~isempty(equality_in_bound)
-    F_struc = [-LB(equality_in_bound) sparse(1:m,equality_in_bound,ones(m,1),m,n);F_struc];
-    UB(equality_in_bound) = UB(equality_in_bound) + 1;
-    LB(equality_in_bound) = LB(equality_in_bound) - 1;
-    K.f = K.f + m;
-end
-
-if options.showprogress;showprogress('Calling GLPK',options.showprogress);end
-
-% GLPK notation for sure...
-SENSE = 1;     % Minimize
-C = full(c);   % Must be full
-B = full(F_struc(:,1));         % Must be full
-A =-F_struc(:,2:end);
-if length(B)==0;
-    A = C';
-    B = 1e6;
-    K.l = 1;
-end
-% Optimized code, make a lot of difference when you make this call 10000
-% times in a branch and bound setting...
-CTYPE = [char(ones(K.f,1)*83); char(ones(K.l,1)*85)];
-VARTYPE = char(ones(n,1)*67);
-VARTYPE(integer_variables) = 'I'; 
-VARTYPE(binary_variables)  = 'I';  % Should not happen except from bmibnb
-
-if options.savedebug
-    save glpkmexdebug
+[model,addedRows] = yalmip2glpkmex(interfacedata);
+if options.showprogress
+    showprogress('Calling GLPK',options.showprogress);
 end
 options.glpk.msglev = options.verbose;
 if options.glpk.msglev==1
     options.glpk.msglev = 2;
 end
+if options.savedebug
+    save glpkmexdebug model options interface
+end
 
-% Call mex-interface
 solvertime = tic;
-[x,FMIN,STATUS,LAMBDA_EXTRA] = glpkmex(SENSE,C,A,B,CTYPE,LB,UB,VARTYPE,options.glpk,options.glpk.lpsolver,options.glpk.save);
+switch interface
+    case 'glpkmex'
+        [x,f,status,extra] = glpkmex(model.SENSE,model.C,model.A,model.B,model.CTYPE,...
+            model.LB,model.UB,model.VARTYPE,options.glpk,model.PARAM,model.SAVE);
+    case 'glpkcc'
+        [x,f,status,extra] = glpkcc(model.C,model.A,model.B,model.LB,model.UB,...
+            model.CTYPE,model.VARTYPE,model.SENSE,options.glpk);
+    case 'glpk'
+        [x,f,status,extra] = glpk(model.C,model.A,model.B,model.LB,model.UB,...
+            model.CTYPE,model.VARTYPE,model.SENSE);
+        if status==11 && all(model.VARTYPE=='C')
+            % The LP presolver only established dual infeasibility.
+            % Run simplex without it to distinguish primal infeasibility
+            % from unboundedness without imposing artificial bounds.
+            [x,f,status,extra] = glpk(model.C,model.A,model.B,model.LB,model.UB,...
+                model.CTYPE,model.VARTYPE,model.SENSE,struct('presol',0));
+        end
+end
 solvertime = toc(solvertime);
-problem = 0;
 
-if options.saveduals
-    if isstruct(LAMBDA_EXTRA)
-        LAMBDA = LAMBDA_EXTRA.lambda;
-        EXTRA = LAMBDA_EXTRA;
-    else
-        LAMBDA = LAMBDA_EXTRA;
-        EXTRA = 'Not saved in old GLPKMEX version, update...';
+% MIP solutions can omit duals entirely.
+lambda = [];
+if isstruct(extra)
+    if isfield(extra,'lambda')
+        lambda = extra.lambda;
     end
-    D_struc = -LAMBDA(m+1:end,:);
 else
-    D_struc = [];
+    lambda = extra;
+end
+D_struc = [];
+if options.saveduals && ~isempty(lambda)
+    D_struc = -lambda(addedRows+1:end,:);
 end
 
-% Hack
-if isempty([ub;lb]) & (any(LB==x & C>0) | any(UB==x & C<0))
-    STATUS = 214;
+switch interface
+    case 'glpkmex'
+        switch status
+            case {5,171,180,151,200}
+                problem = 0;
+            case {4,110,182,173,183,0,213,204,209}
+                problem = 1;
+            case {6,214}
+                problem = 2;
+            case 207
+                problem = 3;
+            case {210,211,212}
+                problem = 4;
+            case 170
+                problem = 11;
+            otherwise
+                problem = -1;
+        end
+    case 'glpkcc'
+        switch status
+            case 5
+                problem = 0;
+            case {3,4,110,213}
+                problem = 1;
+            case {6,214}
+                problem = 2;
+            case 207
+                problem = 3;
+            case {210,211,212}
+                problem = 4;
+            case {1,170}
+                problem = 11;
+            otherwise
+                problem = -1;
+        end
+    case 'glpk'
+        % Octave reports the error code and solution status separately.
+        switch status
+            case 0
+                problem = 0;
+                if isstruct(extra) && isfield(extra,'status')
+                    switch extra.status
+                        case 5
+                            problem = 0;
+                        case 4
+                            problem = 1;
+                        case 6
+                            problem = 2;
+                        case 2
+                            problem = 3;
+                        otherwise
+                            problem = -1;
+                    end
+                end
+            case 10
+                problem = 1;
+            case 11
+                problem = 12;
+            case {8,9}
+                problem = 3;
+            otherwise
+                problem = -1;
+        end
 end
 
-% Check, currently not exhaustive...
-switch STATUS
-    case {5,171,180,151,200}
-        problem = 0;
-    case {4,110,182,173,183,0,213,204,209}
-        problem = 1;
-    case 214
-        problem = 2;
-    case 207
-        problem = 3;
-    case {210,211,212}
-        problem = 4;
-    case 170
-        problem = 11;
-    otherwise
-        problem = -1;
-end
-
-% Save all data sent to solver?
+solverinput = [];
 if options.savesolverinput
-	solverinput.A = A;
-	solverinput.C = C;
-	solverinput.B = B;
-	solverinput.CTYPE = CTYPE;
-	solverinput.LB = LB;
-	solverinput.UB = UB;
+    solverinput = model;
     solverinput.param = options.glpk;
     solverinput.lpsolver = options.glpk.lpsolver;
-else
-	solverinput = [];
 end
-
-% Save all data from the solver?
+solveroutput = [];
 if options.savesolveroutput
-
-    % Stupid redo, but this saves some time in bnb calls
-    if isstruct(LAMBDA_EXTRA)
-        LAMBDA = LAMBDA_EXTRA.lambda;
-        EXTRA = LAMBDA_EXTRA;
-    else
-        LAMBDA = LAMBDA_EXTRA;
-        EXTRA = 'Not saved in old GLPKMEX version, update...';
-    end
-    
-	solveroutput.x = x;
-    solveroutput.FMIN = FMIN;
-    solveroutput.STATUS = STATUS;
-    solveroutput.LAMBDA=LAMBDA;
-    solveroutput.EXTRA = EXTRA; 
-else
-	solveroutput = [];
+    solveroutput.x = x;
+    solveroutput.FMIN = f;
+    solveroutput.STATUS = status;
+    solveroutput.LAMBDA = lambda;
+    solveroutput.EXTRA = extra;
 end
-
-% Standard interface 
-output = createOutputStructure(x,D_struc,[],problem,yalmiperror(problem,interfacedata.solver.tag),solverinput,solveroutput,solvertime);
+output = createOutputStructure(x,D_struc,[],problem,interfacedata.solver.tag,solverinput,solveroutput,solvertime);

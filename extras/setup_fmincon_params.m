@@ -1,10 +1,6 @@
 function model = setup_fmincon_params(model)
 
-% The evaluation cache is keyed only by x. A new model can have the
-% same starting point and a completely different set of monomials.
-global latest_xevaled latest_x_xevaled
-latest_xevaled = [];
-latest_x_xevaled = [];
+model.callbackCache = yalmipCallbackCache;
 
 monomtable = model.monomtable;
 nonlinearindicies = model.nonlinearindicies;

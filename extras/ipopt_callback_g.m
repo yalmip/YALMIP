@@ -1,8 +1,5 @@
 function g = ipopt_callback_g(x,model)
 
-global latest_x_g
-global latest_G
-global latest_g
 x = x(:);
 
 % Compute the nonlinear terms in the constraints and Jacobians for later   
@@ -27,5 +24,5 @@ if ~isempty(model.Aeq)
 end
 
 % Save the Jacobian, and information about for which x it was computed
-latest_G = sparse(G);
-latest_x_g = x;
+model.callbackCache.jacobian = sparse(G);
+model.callbackCache.jacobianPoint = x;

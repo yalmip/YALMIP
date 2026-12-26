@@ -63,11 +63,7 @@ end
 % solver. 
 % model = compressLifted(model);
 
-global latest_xevaled
-global latest_x_xevaled
 global sdpLayer
-latest_xevaled = [];
-latest_x_xevaled = [];
 sdpLayer.oldGradient = cell(length(model.K.s),1);
 sdpLayer.reordering  = cell(length(model.K.s),1);
 sdpLayer.nullVectors = cell(length(model.K.s),1);
