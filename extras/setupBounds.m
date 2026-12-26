@@ -1,7 +1,7 @@
-function LU = setupBounds(F,options,extendedvariables)
+function LU = setupBounds(F,options,extendedvariables,used)
 nv = yalmip('nvars');
-L = repmat(-inf,nv,1);
-U = repmat(inf,nv,1);
+L = -inf(nv,1);
+U = inf(nv,1);
 yalmip('setbounds',1:nv,L,U);
 % This is a hack to avoid bound propagation when this function is
 % called from optimizer.m
@@ -17,7 +17,14 @@ end
 % algorithm
 % This should be generalized, operator.derivebounds
 extstruct = yalmip('extstruct');
-for i = 1:length(extstruct)
+active = 1:numel(extstruct);
+if numel(extstruct)>1 && numel(extendedvariables)==numel(extstruct)
+    if nargin<4
+        used = depends(F);
+    end
+    active = activeOperators(extstruct,extendedvariables,used,nv);
+end
+for i = active
     switch extstruct(i).fcn
         case 'milpsubsref'
             LU = extract_bounds_from_milpsubsref_operator(LU,extstruct,extendedvariables,i);
@@ -57,11 +64,10 @@ end
 bilin = find(variabletype == 1);
 if ~isempty(bilin)
     monomtable = mainmonomtable(bilin,:);
-    [i,j] = find(monomtable');
+    [i,~] = find(monomtable');
     i = reshape(i,2,[]);
     x = i(1,:)';
     y = i(2,:)';
-    z = bilin(:);
     lb = LU(:,1);
     ub = LU(:,2);
     corners = [lb(x).*lb(y) ub(x).*lb(y) lb(x).*ub(y) ub(x).*ub(y)];
@@ -77,9 +83,7 @@ end
 quadratic = find(variabletype == 2);
 if ~isempty(quadratic)
     monomtable = mainmonomtable(quadratic,:);    
-    [i,j] = find(monomtable');   
-    x = i;    
-    z = quadratic(:);
+    [x,~] = find(monomtable');
     lb = LU(:,1);
     ub = LU(:,2);
     corners = [lb(x).*lb(x) ub(x).*lb(x) lb(x).*ub(x) ub(x).*ub(x)];
@@ -96,3 +100,44 @@ if ~isempty(b)
     LU(b,2) = min(1,LU(b,2));
 end
 yalmip('setbounds',1:nv,LU(:,1),LU(:,2));
+
+function active = activeOperators(operators,ids,used,nv)
+% Only traverse the part of the registry reachable from this model. The
+% global dependency matrix can be dense for elementwise vector operators.
+seen = false(1,nv);
+seen(used) = true;
+pending = find(seen(ids));
+% Traversal itself costs a pass over every active operator and its inputs.
+% Prefer one direct pass when there are fewer operators to skip than visit.
+if 2*numel(pending)>=numel(ids)
+    active = 1:numel(operators);
+    return
+end
+while ~isempty(pending)
+    inputs = cell(1,numel(pending));
+    for k = 1:numel(pending)
+        op = operators(pending(k));
+        args = op.arg(1:end-1);
+        if strcmp(op.fcn,'milpsubsref')
+            args = [args(1) reshape(args{2}.subs,1,[])];
+        end
+        for j = 1:numel(args)
+            a = args{j};
+            if isa(a,'ndsdpvar')
+                a = reshape(a,[],1);
+            end
+            if isa(a,'sdpvar') || isa(a,'lmi') || isa(a,'constraint')
+                inputs{k} = [inputs{k} depends(a)];
+            end
+        end
+    end
+    inputs = [inputs{:}];
+    inputs = inputs(~seen(inputs));
+    if isempty(inputs)
+        break
+    end
+    seen(inputs) = true;
+    pending = find(ismember(ids,inputs));
+end
+% Process dependencies before their consumers, in registration order.
+active = find(seen(ids));

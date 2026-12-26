@@ -10,6 +10,13 @@ elseif isempty(varargin)
     z = [];
     return
 end
+% Convert constants before concatenating a numeric suffix. Otherwise
+% mixed classes can round values or bypass the row maps below.
+for k = 1:numel(varargin)
+    if isnumeric(varargin{k}) || islogical(varargin{k})
+        varargin{k} = double(varargin{k});
+    end
+end
 x = varargin{1};
 if numel(varargin)>2
     y = cat(along,varargin{2:end});

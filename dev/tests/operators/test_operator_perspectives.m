@@ -84,6 +84,25 @@ sol = optimize(-2<=x<=-1,pexp(0,x),ops);
 testCase.assertEqual(sol.problem,0,sol.info);
 testCase.verifyEqual(value(pexp(0,x)),0);
 
+function test_zero_scale_and_close_arguments(testCase)
+sdpvar x
+ops = sdpsettings('solver','fmincon','verbose',0);
+f = plog(0,x);
+sol = optimize(1<=x<=2,x+f,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(f),0);
+testCase.verifyEqual(value(x),1,'AbsTol',1e-4);
+sol = optimize(-2<=x<=-1,f,ops);
+testCase.verifyEqual(sol.problem,1);
+for scale = [1e9 1e12 1e15 1e16]
+    for delta = [-eps(scale) eps(scale)]
+        testCase.verifyEqual(plog(scale,scale+delta),scale*log1p(delta/scale),'RelTol',1e-14);
+    end
+end
+[~,op] = pexp('callback',[],sdpvar(2,1));
+testCase.verifyEqual(op.derivative([1e-310;-1]),[0;0]);
+testCase.verifyGreaterThan(op.derivative([1;-746])'*[1;0],0);
+
 function test_envelopes_keep_graph_points(testCase)
 sdpvar x y z
 for f = {@plog,@logsumexp}

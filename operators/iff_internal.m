@@ -37,6 +37,10 @@ elseif (isa(X,'sdpvar') & isa(Y,'lmi'))
         case 'multiple'
             Y1 = Y(find(is(Y,'equality')));
             Y2 = Y(find(is(Y,'elementwise')));
+            if length(Y1)+length(Y2)~=length(Y)
+                error('YALMIP:iff:UnsupportedConstraint', ...
+                    'IFF supports only linear equalities and inequalities in a constraint list.');
+            end
             % Glue using intermediate variables holding truth of each set
             % of constraints. X is true iff both di are true and v.v.
             % Hence, we make a recursive call with two new models

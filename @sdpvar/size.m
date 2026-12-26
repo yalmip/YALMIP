@@ -1,23 +1,25 @@
-function varargout=size(varargin)
+function varargout = size(X,d)
 %SIZE (overloaded)
 
-if nargin == 1        
-  bsize  = varargin{1}.dim;
-  switch (nargout)
-  case 0
-    varargout{1} = bsize;
-  case 1
-    varargout{1} = bsize;
-  case 2
-    varargout{1} = bsize(1);
-    varargout{2} = bsize(2);
-  otherwise
-    error('>2 outputs in size?');
-  end
-else
-    if varargin{2} > length(varargin{1}.dim)
+if nargin==1
+    if nargout<=1
+        varargout{1} = X.dim;
+    elseif nargout==2
+        varargout{1} = X.dim(1);
+        varargout{2} = X.dim(2);
+    else
+        varargout = num2cell([X.dim ones(1,nargout-2)]);
+    end
+elseif isscalar(d) && isnumeric(d) && isreal(d) && d>=1 && isfinite(d) && d==fix(d)
+    if d>2
         varargout{1} = 1;
     else
-        varargout{1} = varargin{1}.dim(varargin{2});	
-	end
+        varargout{1} = X.dim(d);
+    end
+else
+    validateattributes(d,{'numeric'},{'vector','real','finite','integer','positive'});
+    dims = ones(1,numel(d));
+    inside = d<=2;
+    dims(inside) = X.dim(d(inside));
+    varargout{1} = dims;
 end

@@ -192,63 +192,26 @@ switch class(varargin{1})
                     varargout{2} = [];
                     varargout{3} = [];
                 else
-                    if p==1
-                        X     = reshape(X,length(X),1);
-                        absX  = sdpvar(length(X),1);
-                        d     = binvar(length(X),1);
-                        [M,m] = derivebounds(X);
-                        
-                        if all(abs(sign(m)-sign(M))<=1)
-                            
-                            % Silly convex case. Some coding to care of the
-                            % case sign(0)=0...
-                            d = ones(length(X),1);
-                            d(m<0)=-1;
-                            F = (t - sum(absX) == 0) + (absX == d.*X);
+                    X = reshape(X,[],1);
+                    if isequal(p,1) || numel(X)==1
+                        [M,m] = signBranchBounds(X,'norm');
+                        % Known signs contribute directly, even when the
+                        % other end of the interval is unbounded.
+                        known = double(m>=0)-double(M<=0);
+                        fixedSum = known'*X;
+                        k = find(m<0 & M>0);
+                        if isempty(k)
+                            F = (t == fixedSum);
                         else
-                            
-                            F = ([]);
-                            
-                            
-                            % Some fixes to remove trivial constraints
-                            % which caused problems in a user m
-                            positive = find(m >= 0);
-                            negative = find(M <= 0);
-                            fixed = find(m==M);
-                            if ~isempty(fixed)
-                                positive = setdiff(positive,fixed);
-                                negative = setdiff(negative,fixed);
-                            end
-                            if ~isempty(positive)
-                                d = subsasgn(d,struct('type','()','subs',{{positive}}),1);
-                            end
-                            if ~isempty(negative)
-                                d = subsasgn(d,struct('type','()','subs',{{negative}}),0);
-                            end
-                            if ~isempty(fixed)
-                                notfixed = setdiff(1:length(m),fixed);
-                                addsum = sum(abs(m(fixed)));
-                                m = m(notfixed);
-                                M = M(notfixed);
-                                X = extsubsref(X,notfixed);
-                                absX = extsubsref(absX,notfixed);
-                                d = extsubsref(d,notfixed);
-                            else
-                                addsum = 0;
-                            end
-                            
-                            maxABSX = max([abs(m) abs(M)],[],2);
-                            % d==0  ---> X<0 and absX = -X
-                            F = F + (X <= M.*d)     + (0 <= absX+X <= 2*maxABSX.*d);
-                            % d==1  ---> X>0 and absX = X
-                            F = F + (X >= m.*(1-d)) + (0 <= absX-X <= 2*maxABSX.*(1-d));
-                            
-                            F = F + (t - sum(absX)-addsum == 0);
+                            x = extsubsref(X,k);
+                            a = sdpvar(length(k),1);
+                            d = binvar(length(k),1);
+                            F = [t==fixedSum+sum(a), ...
+                                0<=a+x<=2*M(k).*d, 0<=a-x<=-2*m(k).*(1-d)];
                         end
-                        
-                    else                        
-                        X = reshape(X,[],1);
-                        F = max_integer_model([X;-X],t);
+                    else
+                        [M,m] = signBranchBounds(X,'norminf');
+                        F = max_integer_model([X;-X],t,[M;-m],[m;-M]);
                     end
                     varargout{1} = F;
                     varargout{2} = struct('convexity','convex','monotonicity','milp','definiteness','positive','model','integer');

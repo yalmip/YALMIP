@@ -14,9 +14,9 @@ switch class(varargin{1})
             case {'graph','exact','integer'}
 
                 t = varargin{2};
-                X = varargin{3};
+                [X,discrete] = normalizeDiscreteRows(varargin{3});
                 
-                [M,m] = affineScalarBounds(X);
+                [M,m] = signBranchBounds(X,'sign');
                 if m>0
                     F = (t==1);
                 elseif M<0
@@ -24,23 +24,9 @@ switch class(varargin{1})
                 elseif m==0 && M==0
                     F = (t==0);
                 else
-                    if ~isfinite(m) || ~isfinite(M)
-                        warning('YALMIP:sign:UnboundedArgument', ...
-                            'Supply explicit bounds on the SIGN argument to avoid artificial limits.')
-                        % Estimates can limit the size of a branch, but
-                        % cannot establish its sign for a shifted argument.
-                        [upper,lower] = derivebounds(X);
-                        limit = max(abs([upper lower]));
-                        if ~isfinite(m)
-                            m = -limit;
-                        end
-                        if ~isfinite(M)
-                            M = limit;
-                        end
-                    end
                     % Select [m,-gap], {0} or [gap,M]. Both selectors
                     % are zero precisely on the zero branch.
-                    gap = double(isIntegerAffineArgument(X,true));
+                    gap = double(discrete);
                     negative = 0;
                     positive = 0;
                     if m<0
@@ -55,7 +41,7 @@ switch class(varargin{1})
 
                 varargout{1} = F;
                 varargout{2} = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');
-                varargout{3} = X;
+                varargout{3} = varargin{3};
 
             otherwise
                 error('SDPVAR/SIGN called with CHAR argument?');

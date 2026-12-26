@@ -141,6 +141,14 @@ verifyEqual(testCase,full(J),diag(sin(v)+v.*cos(v)),'AbsTol',1e-12);
 m = yalmip2nonlinearsolver(p);
 [~,g] = fmincon_fun(v,m);
 verifyEqual(testCase,g(:),-sin(v.*sin(v)).*(sin(v)+v.*cos(v)),'AbsTol',1e-12);
+% Batched derivatives must keep the association between each input
+% and its output, also on the second layer and at zero.
+[~,~,~,p] = export(-2<=x<=2,sum(tanh(tanh(x))),ops);
+m = yalmip2nonlinearsolver(p);
+verifyEqual(testCase,numel(m.evaluation_scheme{2}.variables),1);
+[y,g] = fmincon_fun(v,m);
+verifyEqual(testCase,y,sum(tanh(tanh(v))),'AbsTol',1e-12);
+verifyEqual(testCase,g(:),(1-tanh(tanh(v)).^2).*(1-tanh(v).^2),'AbsTol',1e-12);
 end
 
 function testSparsePolynomialJacobian(testCase)

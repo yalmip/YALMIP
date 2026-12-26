@@ -1,34 +1,28 @@
 function output = callscs(model)
-originalModel = model; 
-% *********************************************
-% Bounded variables converted to constraints
-% N.B. Only happens when caller is BNB
-% *********************************************
+nOriginal = length(model.c);
+originalK = model.K;
 if ~isempty(model.ub)
     [model.F_struc,model.K] = addStructureBounds(model.F_struc,model.K,model.ub,model.lb);
 end
+addedBounds = model.K.l-originalK.l;
 
-% Write nonlinear functions using exponential cone operators, if possible
-[model,output] = normalizeExponentialCone(model);
+[model,output,auxiliaryRows] = normalizeExponentialCone(model);
 if output.problem
     return
 end
 
-scsmodel = yalmip2scs(model);
-
-if model.options.scs.eliminateequalities
-    tempmodel.F_struc = [scsmodel.data.b -scsmodel.data.A];
-    tempmodel.c = scsmodel.data.c;
-    tempmodel.K = scsmodel.cones;
-    [tempmodel,xsol,H] =  removeequalitiesinmodel(tempmodel);
-    scsmodel.data.b = full(tempmodel.F_struc(:,1));
-    scsmodel.data.A = -tempmodel.F_struc(:,2:end);
-    scsmodel.data.c = full(tempmodel.c);
-    scsmodel.cones = tempmodel.K;
-else
-    H = 1;
-    xsol = 0;
+% Eliminate in the original row order, before packing the SDP blocks.
+reduced = model;
+H = 1;
+xsol = 0;
+if model.options.scs.eliminateequalities && model.K.f
+    [reduced,xsol,H,infeasible] = removeequalitiesinmodel(model);
+    if infeasible
+        output = createOutputStructure(nan(nOriginal,1),[],[],1,model.solver.tag,[],[],0);
+        return
+    end
 end
+scsmodel = yalmip2scs(reduced);
 
 if model.options.savedebug
     save scsdebug scsmodel
@@ -36,7 +30,6 @@ end
 
 if model.options.showprogress;showprogress(['Calling ' model.solver.tag],model.options.showprogress);end
 t = tic;
-problem = 0;  
 switch  model.solver.tag
     case 'scs-direct'
          [x_s,y_s,s,info] = scs_direct(scsmodel.data,scsmodel.cones,scsmodel.param);
@@ -49,26 +42,26 @@ switch  model.solver.tag
 end
 solvertime = toc(t);
 
-% Internal format. Only recover the original variables
-Primal = H*x_s+xsol;
-Primal = Primal(1:length(originalModel.c));
-if ~isempty(model.evalMap)
-    % No support for duals when exponential cones yet
-    Dual = [];
+if isempty(x_s)
+    Primal = nan(length(model.c),1);
 else
+    Primal = full(H*x_s+xsol);
+end
+Dual = [];
+if ~isempty(y_s) && (~isfield(model.options,'saveduals') || model.options.saveduals)
     % Map to full format from tril
     Dual = y_s(1:scsmodel.cones.z+scsmodel.cones.l+sum(scsmodel.cones.q));
     if scsmodel.cones.ep
         % SCS places exponential cones after the packed SDP blocks.
         Dual = [Dual;y_s(end-3*scsmodel.cones.ep+1:end)];
     end
-    if isfield(scsmodel.cones, 's') && ~isempty(scsmodel.cones.s) && any(scsmodel.cones.s)        
+    if isfield(scsmodel.cones, 's') && ~isempty(scsmodel.cones.s) && any(scsmodel.cones.s)
         top = 1 + scsmodel.cones.z + scsmodel.cones.l + sum(scsmodel.cones.q);
         for i = 1:length(scsmodel.cones.s)
             n = scsmodel.cones.s(i);
             sdpdual = y_s(top:top + n*(n+1)/2-1,:);
             Z = zeros(n);
-            Z(find(tril(ones(n)))) = sdpdual;
+            Z(tril(true(n))) = sdpdual;
             Z = (Z + Z')/2;
             ind = find(speye(n));
             Z(ind) = Z(ind)/sqrt(2);
@@ -76,7 +69,16 @@ else
             top = top  + n*(n+1)/2;
         end
     end
+    if reduced.K.f~=model.K.f
+        % Return one multiplier per original equality, including duplicates.
+        Dual = recoverEqualityDuals(model.F_struc,model.K,model.c,[],Primal,Dual);
+    end
+    if ~isempty(Dual)
+        Dual(auxiliaryRows) = [];
+        Dual(originalK.f+(1:addedBounds)) = [];
+    end
 end
+Primal = Primal(1:nOriginal);
 
 if nnz(scsmodel.data.c)==0 && isequal(info.status,'Unbounded/Inaccurate')
     info.status = 'Infeasible';
@@ -88,7 +90,7 @@ switch info.status
     case 'Infeasible'
         problem = 1;
      case 'Unbounded'
-        problem = 2;    
+        problem = 2;
     otherwise
         problem = 9;
 end
@@ -110,51 +112,30 @@ else
     solveroutput = [];
 end
 
-% Standard interface 
+% Standard interface
 output = createOutputStructure(Primal,Dual,[],problem,model.solver.tag,solverinput,solveroutput,solvertime);
 
-function [model,x0,H] = removeequalitiesinmodel(model)
+function [model,x0,H,infeasible] = removeequalitiesinmodel(model)
 
-if any(model.K.z)
-    % Extract the inequalities
-    A_equ = model.F_struc(1:model.K.z,2:end);
-    b_equ = -model.F_struc(1:model.K.z,1);
-    
-    if 1
-        % Find a basis for the column space of A_equ
-        [L,U,P] = lu(A_equ');
-        r = colspaces(L');
-        AA = L';
-        H1 = AA(:,r);
-        H2 = AA(:,setdiff(1:size(AA,2),r));
-        try
-            x0 = P'*linsolve(full(L'),linsolve(full(U'),full(b_equ),struct('LT',1==1)),struct('UT',1==1));
-        catch
-            x0 = A_equ\b_equ;
-        end
-        % FIX : use L and U stupid!
-        H = P'*[-H1\H2;eye(size(H2,2))];
-        
-    else
-        H = null(full(A_equ));
-        x0 = A_equ\b_equ;
-    end
-    
-    model.c = H'*model.c;
-    model.F_struc(:,1) = model.F_struc(:,1) + model.F_struc(:,2:end)*x0;
-    model.F_struc = [model.F_struc(:,1) model.F_struc(:,2:end)*H];
-    model.F_struc(1:model.K.z,:)=[];
-    model.K.z = 0;
-else
-    H = speye(length(model.c));
-    x0 = zeros(length(model.c),1);
+% Factor the scaled equations using the same rank checks as the compiler.
+[x0,H,A,b] = solveequalities(model.F_struc,model.K,false);
+residual = abs(A*x0-b);
+scale = max(max(abs(A),[],2),abs(b));
+roundoff = 32*eps*(abs(A)*abs(x0)+abs(b));
+infeasible = any(residual>1e-8*min(1,scale)+roundoff);
+if infeasible
+    return
 end
 
-
-function  [indx]=colspaces(A)
-indx = [];
-for i = 1:size(A,2)
-    s = max(find(A(:,i)));
-    indx = [indx s];
+% SCS requires at least one row and one column. Keep the original model
+% if the equations fix every variable or constitute the whole problem.
+if isempty(H) || size(model.F_struc,1)==model.K.f || any(~isfinite(residual))
+    H = 1;
+    x0 = 0;
+    return
 end
-indx = unique(indx);
+
+F = model.F_struc(model.K.f+1:end,:);
+model.F_struc = sparse([F*[1;x0] F(:,2:end)*H]);
+model.c = full(H'*model.c);
+model.K.f = 0;

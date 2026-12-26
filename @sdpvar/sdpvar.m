@@ -64,26 +64,6 @@ if isstruct(varargin{1})
     return
 end
 
-% Quick cell-based only for real full/symmetric matrices, so just
-% iteratively call sdpvar to generate all cells
-if length(varargin{1}) > 1 && nargin <= 4 && nargin > 2
-    %if (nargin == 4 && isequal('complex',varargin{4})) || (nargin >= 3 && (isequal('toeplitz',varargin{3}) || isequal('hankel',varargin{3})))
-    if  (nargin >= 3 && (isequal('toeplitz',varargin{3}) || isequal('hankel',varargin{3})))    
-        n = varargin{1};
-        m = varargin{2};
-        structure = varargin{3};
-        if nargin == 3
-            field = 'real';
-        else
-            field = varargin{4};
-        end
-        for i = 1:length(varargin{1})
-            sys{i} = sdpvar(n(i),m(i),structure,field);
-        end
-        return
-    end
-end
-
 % To speed up dualization, we keep track of primal SDP cones
 % [0 0] :  Nothing known (cleared in some operator, or none-cone to start with)
 % [1 0] :  Primal cone
@@ -172,6 +152,10 @@ switch nargin
         end
         n = varargin{1};
         m = varargin{1};
+        if numel(n)>1 && any(n(:)==0)
+            sys = sdpvar(n,n,'symmetric');
+            return
+        end
         if sum(n.*m)==0
             sys = zeros(n,m);
             return
@@ -188,8 +172,21 @@ switch nargin
     case 2
         n = varargin{1};
         m = varargin{2};
-        if length(n)~=length(m)
-            error('The dimensions must have the same lengths')
+        if numel(n)~=numel(m)
+            error('YALMIP:sdpvar:BlockDimensions','The dimensions must have the same lengths')
+        end
+        if numel(n)>1
+            % Pair corresponding blocks even for opposite vector orientations.
+            n = n(:).';
+            m = m(:).';
+            if any(n==0 | m==0)
+                if all(n==m)
+                    sys = sdpvar(n,m,'symmetric');
+                else
+                    sys = sdpvar(n,m,'full');
+                end
+                return
+            end
         end
         if sum(n.*m)==0
             sys = zeros(n,m);
@@ -207,7 +204,13 @@ switch nargin
     case {3,4}
         n = varargin{1};
         m = varargin{2};
-        if sum(n.*m)==0
+        if numel(n)~=numel(m)
+            error('YALMIP:sdpvar:BlockDimensions','The dimensions must have the same lengths')
+        end
+        if numel(n)>1
+            n = n(:).';
+            m = m(:).';
+        elseif sum(n.*m)==0
             sys = zeros(n,m);
             return
         end
@@ -251,6 +254,22 @@ switch nargin
         if isempty(index_type)
             error(['Matrix type "' varargin{3} '" not supported'])
         else
+            if numel(n)>1
+                % Check every block before allocating any variables.
+                if index_type~=4 && any(n~=m)
+                    error('YALMIP:sdpvar:NonSquareBlock','Every block of this matrix type must be square.')
+                end
+                % These bases are built one block at a time. In particular,
+                % a scalar skew block is a numeric zero among symbolic blocks.
+                if ismember(index_type,[1 2 5 8]) || any(n==0 | m==0) || ...
+                        (index_type==6 && (index_cmrl==2 || any(n==1)))
+                    sys = cell(1,numel(n));
+                    for k = 1:numel(n)
+                        sys{k} = sdpvar(n(k),m(k),varargin{3:end});
+                    end
+                    return
+                end
+            end
             switch index_type+100*(index_cmrl-1)
                 case 1
                     if n~=m
@@ -374,6 +393,13 @@ switch nargin
                         nvar = sum(n.*(n+1)/2+(n.*(n+1)/2-n));
                         conicinfo = [sqrt(-1) 0];
                     end
+
+                case 108
+                    if n~=m
+                        error('Diagonal matrix must be square')
+                    end
+                    sys = diag(sdpvar(n,1,'full','complex'));
+                    return
 
                 otherwise
                     error('Bug! Report!');
@@ -593,7 +619,7 @@ for blk = 1:length(n)
 
         case 'skew complex'
             if n==1
-                sys = sdpvar(1,1)*sqrt(-1);
+                sys = 0;
                 return
             else
                 basis = spalloc(n^2,1+nvar,2);

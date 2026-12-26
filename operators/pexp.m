@@ -103,7 +103,13 @@ if x(1)==0 && x(2)<=0
     end
 else
     z = x(2)/x(1);
-    dp = [(1-z)*exp(z);exp(z)];
+    if z==-inf
+        dp = [0;0];
+    elseif z<log(realmin)
+        dp = [scaledExponential(1-z,z);exp(z)];
+    else
+        dp = [(1-z)*exp(z);exp(z)];
+    end
 end
 
 function [Ax,Ay,b,K] = convexhull(xL,xU)

@@ -24,6 +24,33 @@ locations = [L .2 1.2 U];
 values = [1 2 3 4];
 end
 
+function testStationaryBounds(testCase)
+x = sdpvar(1);
+ops = sdpsettings('solver','bmibnb','verbose',0);
+for sign = [1 -1]
+    shape = 'convex';
+    if sign<0
+        shape = 'concave';
+    end
+    f = blackbox(x,@(x)sign*(x-.4).^2,shape,'stationary',@(L,U)[.4 0]);
+    [~,~,diagnostics,p] = export(0<=x<=1,f,ops);
+    assertEmpty(testCase,diagnostics);
+    p.lb(1) = 0;
+    p.ub(1) = 1;
+    [~,L,U] = update_one_eval_bound(p,1);
+    verifyEqual(testCase,[L U],sort(sign*[0 .36]),'AbsTol',1e-14);
+    p.evalMap{1}.properties.stationary = @(L,U)max(L,min(U,.4));
+    p.lb(1) = .5;
+    [~,L,U] = update_one_eval_bound(p,1);
+    verifyEqual(testCase,[L U],sort(sign*[.01 .36]),'AbsTol',1e-14);
+    p.evalMap{1}.properties.stationary = @(L,U)[];
+    p.lb(1) = 0;
+    [~,L,U] = update_one_eval_bound(p,1);
+    verifyLessThanOrEqual(testCase,L,0);
+    verifyGreaterThanOrEqual(testCase,U,0);
+end
+end
+
 function testUnboundedPartition(testCase)
 p.evalMap = {};
 p.possibleSol = [];

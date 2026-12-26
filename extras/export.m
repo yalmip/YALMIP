@@ -216,16 +216,15 @@ switch lower(solver.tag)
     case 'gurobi-nonlinear'
         model = yalmip2gurobinonlinear(interfacedata);
 
-    case {'mosek','mosek-socp','mosek-lp/qp','mosek-geometric','mosek-sdp','mosek-lp/qp-integer'}
-        try
-            if any(interfacedata.K.s)
-                model.prob = yalmip2SDPmosek(interfacedata);
-            else
-                model.prob = yalmip2mosek(interfacedata);
-            end
-        catch
-            model.prob = [];
+    case {'mosek','mosek-socp','mosek-lp/qp','mosek-geometric','mosek-sdp','mosek-lp/qp-integer',...
+            'mosek-cone','mosek-cone-integer'}
+        [prob,status] = yalmip2mosek(interfacedata);
+        if status.problem
+            diagnostic = status;
+            recoverdata = [];
+            return
         end
+        model.prob = prob;
         model.param = interfacedata.options.mosek;
 
     case 'linprog'

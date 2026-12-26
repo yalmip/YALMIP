@@ -49,7 +49,7 @@ switch class(varargin{1})
                 t = varargin{2};
                 X = varargin{3};
                 d = varargin{4};
-                [M,m]=derivebounds(X);
+                [M,m] = signBranchBounds(X,'abs');
                 if m>=0
                     F = (t == X);
                 elseif M<=0

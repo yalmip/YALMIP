@@ -102,8 +102,8 @@ if (ceil(d)-d>0) | (d<0)
         base = getbase(x);
         if isequal(base,sparse([0 1])) % Simple unit scalar
             y = recover(monomialPowerIndices(x.lmi_variables,d));
-        elseif  (size(base,2) == 2) & base(1)==0 & base(2) > 0
-            % Something like a*t^-d
+        elseif size(base,2)==2 && base(1)==0 && isreal(base(2)) && base(2)>0
+            % Only a positive real scale preserves the principal branch.
             y = base(2)^d*recover(getvariables(x))^d;
         else
             % Bummer, something more complex, add an internal equality constraint 

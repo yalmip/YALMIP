@@ -11,6 +11,9 @@ function varargout = blackbox(varargin)
 % For continuous inputs supply 'bounds', @(L,U)[lower upper] or suitable
 % shape properties. Sampling alone cannot certify global bounds.
 % For vector outputs the bound callback can return one row per output.
+% For a scalar input, 'stationary' accepts a location, a [location value]
+% pair, or a function of (lower,upper) returning either form. To return
+% multiple points use a function with two outputs [locations,values].
 %
 % 'convex','concave','positive','negative','increasing','decreasing'
 %

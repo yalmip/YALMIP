@@ -55,12 +55,14 @@ switch settype(Y)
         % recursive call if we have a mixture
         Y1 = Y(find(is(Y,'equality')));
         Y2 = Y(find(is(Y,'elementwise')));
-        Y3 = Y(find(is(Y,'socp')));
-        Y4 = Y(find(is(Y,'sdp')));
+        Y3 = Y(find(is(Y,'sdp')));
+        if length(Y1)+length(Y2)+length(Y3)~=length(Y)
+            error('YALMIP:implies:UnsupportedConstraint', ...
+                'IMPLIES can enforce only linear equalities, inequalities and semidefinite constraints.');
+        end
         F = [binary_implies_constraint(X,Y1),
             binary_implies_constraint(X,Y2),
-            binary_implies_constraint(X,Y3),
-            binary_implies_constraint(X,Y4)];
+            binary_implies_constraint(X,Y3)];
         
     case 'elementwise' % X --> (Y(:)>=0)
         Y = sdpvar(Y);
@@ -104,8 +106,9 @@ switch settype(X)
     case 'multiple'
         X1 = X(find(is(X,'equality')));
         X2 = X(find(is(X,'elementwise')));
-        if length(X1)+length(X2) < length(X)
-            disp('Binary variables can only be activated by linear (in)equalities in IMPLIES');
+        if length(X1)+length(X2)~=length(X)
+            error('YALMIP:implies:UnsupportedConstraint', ...
+                'Only linear equalities and inequalities can activate IMPLIES.');
         end
         d1 = binvar(length(Y),1);
         d2 = binvar(length(Y),1);

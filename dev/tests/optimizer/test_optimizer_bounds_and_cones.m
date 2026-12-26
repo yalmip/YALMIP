@@ -50,6 +50,28 @@ m = yalmip2nonlinearsolver(m);
 verifyEqual(testCase,m.x0,[4;-2.5;4]);
 end
 
+function testNestedBoundDependencies(testCase)
+sdpvar x t
+unused = abs(sdpvar(12,1));
+inner = abs(x);
+outer = max(inner,2);
+F = [-3<=x<=1,t>=outer];
+ops = testCase.TestData.options;
+ids = yalmip('extvariables');
+LU = setupBounds(F,ops,ids);
+verifyEqual(testCase,LU(getvariables(inner),:),[0 3]);
+verifyEqual(testCase,LU(getvariables(outer),:),[2 3]);
+verifyEqual(testCase,LU(getvariables(unused),:),repmat([-inf inf],12,1));
+% The same dependency can occur only in the objective, inside a
+% monomial, or inside a subscript struct.
+q = sdpvar(3,1);
+indexed = q(inner+1);
+LU = setupBounds([-3<=x<=1,t==indexed],ops,yalmip('extvariables'));
+verifyEqual(testCase,LU(getvariables(inner),:),[0 3]);
+LU = setupBounds(-3<=x<=1,ops,yalmip('extvariables'),depends(outer^2));
+verifyEqual(testCase,LU(getvariables(outer),:),[2 3]);
+end
+
 function testExpBatchAndDomain(testCase)
 X = sdpvar(3,2,'full');
 F = expcone(X);

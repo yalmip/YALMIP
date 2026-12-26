@@ -64,34 +64,25 @@ else
         if isnan(L)            
             L = p.evalMap{i}.properties.range(1);                        
         end
-    elseif isequal(p.evalMap{i}.properties.convexity,'convex') && ~isempty(p.evalMap{i}.properties.stationary)
-        stationary_x = p.evalMap{i}.properties.stationary(1);
-        arg = p.evalMap{i}.arg;
-        arg{1} = xL;
-        val_left = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-        arg{1} = xU;
-        val_right = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-        if xL >= stationary_x || xU <= stationary_x
-            L = min(val_left,val_right);
-        else
-            arg{1} = stationary_x;
-            L = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
+    elseif isscalar(xL) && ~isempty(p.evalMap{i}.properties.stationary) && ...
+            (isequal(p.evalMap{i}.properties.convexity,'convex') || ...
+             isequal(p.evalMap{i}.properties.convexity,'concave'))
+        props = p.evalMap{i}.properties;
+        points = bmibnb_stationary_points(props.stationary,xL,xU);
+        inside = points(points>xL & points<xU);
+        args = p.evalMap{i}.arg;
+        vals = arrayfun(@(x)feval(p.evalMap{i}.fcn,x,args{2:end-1}), ...
+            [xL xU inside(:)']);
+        if isreal(vals) && ~any(isnan(vals))
+            % An empty callback result gives no extremum certificate.
+            % The endpoints still bound one side by convexity.
+            if ~isempty(points) || xL==xU || isequal(props.convexity,'concave')
+                L = min(vals);
+            end
+            if ~isempty(points) || xL==xU || isequal(props.convexity,'convex')
+                U = max(vals);
+            end
         end
-        U = max(val_left,val_right);
-    elseif isequal(p.evalMap{i}.properties.convexity,'concave') && ~isempty(p.evalMap{i}.properties.stationary)
-        stationary_x = p.evalMap{i}.properties.stationary(1);
-        arg = p.evalMap{i}.arg;
-        arg{1} = xL;
-        val_left = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-        arg{1} = xU;
-        val_right = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-        if xL >= stationary_x || xU <= stationary_x
-            U = max(val_left,val_right);
-        else
-            arg{1} = stationary_x;
-            U = real(feval(p.evalMap{i}.fcn,arg{1:end-1}));
-        end
-        L = min(val_left,val_right);
     elseif isscalar(xL) && isfinite(xL) && isfinite(xU) && ...
             (xL==xU || (xU-xL<=100 && ...
             ((isfield(p,'integer_variables') && ismember(arg,p.integer_variables)) || ...

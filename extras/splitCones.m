@@ -45,6 +45,7 @@ if sum(model.K.q) > 0
                 end
             end
         end
+        top = top + model.K.q(i);
     end
 end
 if ~failure
@@ -81,6 +82,7 @@ if sum(model.K.s) > 0
                 end
             end
         end
+        top = top + model.K.s(i)^2;
     end
 end
 if ~failure
@@ -134,6 +136,9 @@ else
 end
 
 function model = appendLPBlock(model,newF)
+if isempty(newF)
+    return
+end
 model.F_struc = [model.F_struc(1:model.K.f+model.K.l,:);
     newF;
     model.F_struc(model.K.f+model.K.l+1:end,:)];

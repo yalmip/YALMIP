@@ -36,7 +36,16 @@ switch class(varargin{1})
         
 
     case 'char'
-              
+        % With a fixed zero scale the closed perspective is identically
+        % zero on y>=0. Its partial derivative in the scale direction
+        % is infinite for y>0, so avoid introducing that direction.
+        scale = varargin{3}(1);
+        if isnumeric(scale) && scale==0
+            varargout{1} = [varargin{3}(2)>=0,varargin{2}==0];
+            varargout{2} = CreateBasicOperator('exact');
+            varargout{3} = varargin{3};
+            return
+        end
         operator = CreateBasicOperator('concave','callback');
         operator.range = [-inf inf];
         operator.domain = [0 inf];
@@ -53,6 +62,12 @@ switch class(varargin{1})
 end
 
 function y = logratio(x)
+% Subtraction is exact for nearby positive numbers. Form the relative
+% difference before division so that the ratio cannot round to one.
+if x(1)>0 && isfinite(x(1)) && abs(x(2)-x(1))<=x(1)/2
+    y = log1p((x(2)-x(1))/x(1));
+    return
+end
 z = x(2)/x(1);
 if isfinite(z) && z>=realmin
     y = log(z);

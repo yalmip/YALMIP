@@ -18,44 +18,43 @@ end
 % Scaling a discrete row by a positive constant preserves its support.
 % Keep the continuous threshold only for rows without a known unit gap.
 [x,discrete] = normalizeDiscreteRows(x);
+[nx,mx] = size(x);
+symmetric = issymmetric(x);
+x = reshape(x,nx*mx,1);
+[M,m] = signBranchBounds(x,'nnz');
+known = nnz(m>0 | M<0);
+left = find(m<=0 & M>=0 & (m~=0 | M~=0));
+if isempty(left)
+    F = (z == known);
+    return
+end
+m = m(left);
+M = M(left);
+x = x(left);
 switch direction
     case 0
-        [nx,mx] = size(x);
-        if issymmetric(x)
+        if symmetric
             d = binvar(nx,nx);  % d == 1 means x(i,j) can be non-zero
         else
             d = binvar(nx,mx,'full');
         end
-        x = reshape(x,nx*mx,1);
         d = reshape(d,nx*mx,1);
-        [M,m] = derivebounds(x);
-        F = (m.*d <= x <= M.*d) + (z == sum(sum(d)));
+        d = d(left);
+        F = (m.*d <= x <= M.*d) + (z == known+sum(d));
         F = F + (0 <=z <= nx*mx);
 
     case 1
-        [nx,mx] = size(x);
-        if issymmetric(x)
+        if symmetric
             du = binvar(nx,nx);  % du == 1 means x(i,j) > 0
             dd = binvar(nx,nx);  % dd == 1 means x(i,j) < 0
         else
             du = binvar(nx,mx,'full');
             dd = binvar(nx,mx,'full');
         end
-        x = reshape(x,nx*mx,1);
         du = reshape(du,nx*mx,1);
         dd = reshape(dd,nx*mx,1);
-        [M,m] = derivebounds(x);
-        known = nnz(m>0 | M<0);
-        left = find(m<=0 & M>=0 & (m~=0 | M~=0));
-        if isempty(left)
-            F = (z == known);
-            return
-        end
         gap = 1e-3*ones(length(left),1);
         gap(discrete(left)) = 1;
-        m = m(left);
-        M = M(left);
-        x = x(left);
         du = du(left);
         dd = dd(left);
         du(M<=0) = 0;

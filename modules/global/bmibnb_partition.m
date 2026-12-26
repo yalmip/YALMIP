@@ -37,16 +37,7 @@ for i = 1:length(p.evalMap)
     end
     stationary = p.evalMap{i}.properties.stationary;
     if ~isempty(stationary) && isequal(spliton,p.evalMap{i}.variableIndex)
-        if isa(stationary,'function_handle')
-            xS = stationary(L,U);
-            if nargout(stationary)<=1 && ~isempty(xS)
-                % Single-output callbacks supply a location/value pair.
-                xS = xS(1);
-            end
-        else
-            % Static data is a location, optionally followed by f(x).
-            xS = stationary(1);
-        end
+        xS = bmibnb_stationary_points(stationary,L,U);
         xS = xS(xS>L & xS<U);
         if ~isempty(xS)
             [~,loc] = min(abs(L/2+U/2-xS));

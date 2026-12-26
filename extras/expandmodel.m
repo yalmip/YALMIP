@@ -42,7 +42,9 @@ boundsAlreadySet = 0;
 if ~isempty(F)
     meta = find(is(F,'meta'));
     if ~isempty(meta)
-        LUbounds=setupBounds(F+extractglobalboundsmeta(F),options,extendedvariables);        
+        boundConstraints = F+extractglobalboundsmeta(F);
+        LUbounds = setupBounds(boundConstraints,options,extendedvariables, ...
+            [depends(boundConstraints) depends(h)]);
         boundsAlreadySet = 1;
         F = expandmeta(F);
     end
@@ -127,13 +129,6 @@ if ~isempty(F)
 end
 
 if ~isempty(F)
-    % Extract all simple bounds from the model, and update the internal bounds
-    % in YALMIP. This is done in order to get tighter big-M models
-    
-    if boundsAlreadySet == 0;
-        LUbounds = setupBounds(F,options,extendedvariables);
-    end
-    
     % Expand equalities first, since these might generate nonconvex models,
     % thus making it unnecessaryu to generate epigraphs etc
     equalities = is(F,'equality');
@@ -157,6 +152,10 @@ end
 
 % Index to variables modeling operators
 extended = find(ismembcYALMIP(variables,extendedvariables));
+if ~isempty(F) && ~boundsAlreadySet
+    % Reuse the objective and constraint dependencies for bound propagation.
+    LUbounds = setupBounds(F,options,extendedvariables,variables);
+end
 
 if nargin < 3
     options = sdpsettings;
