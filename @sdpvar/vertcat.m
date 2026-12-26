@@ -71,6 +71,7 @@ for j = 1:nblocks
         j2 = dummy(j2);
     else
         [i2,j2,s2] = find(varargin{j}(:));
+        s2 = double(s2);
     end
     if ~isempty(j2)
     col = 1+floor((i2-1)/n(j));

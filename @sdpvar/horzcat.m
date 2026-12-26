@@ -9,6 +9,14 @@ if prenargin<2
 end
 
 if nargin>20
+    % A numeric-only half goes through MATLAB's concatenation, which
+    % can round its floating-point entries to a neighboring integer type.
+    other = ~cellfun('isclass',varargin,'sdpvar') & ~cellfun('isclass',varargin,'double');
+    for k = find(other)
+        if isnumeric(varargin{k}) || islogical(varargin{k})
+            varargin{k} = double(varargin{k});
+        end
+    end
     y = horzcat(horzcat(varargin{1:fix(nargin/2)}),horzcat(varargin{fix((nargin/2))+1:end}));
     return
 end
@@ -103,6 +111,7 @@ for j = 1:nblocks
         add_shift = size(varargin{j}.basis,1);
     else
         [i2,j2,s2] = find(varargin{j}(:));
+        s2 = double(s2);
         add_shift = size(varargin{j}(:),1);
     end
         basis_i = [basis_i;i2(:)+shft];

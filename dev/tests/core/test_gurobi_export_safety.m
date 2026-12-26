@@ -95,3 +95,20 @@ for model = {m,yalmip2gurobinonlinear(p)}
     end
 end
 end
+
+function testConeWithBilinearEqualities(testCase)
+% Removing three monomials and adding three cone columns leaves the
+% solver vector the same size, but the columns have different meanings.
+sdpvar x y z
+F = [cone([x;y],2*z),x*y==1,x*z==1,y*z==1];
+[m,~,d] = export(F,z,sdpsettings('solver','gurobi','verbose',0));
+assertEmpty(testCase,d);
+v = [1;1;1;2;1;1];
+verifyEqual(testCase,full(m.A*v),m.rhs);
+q = m.quadcon;
+assertEqual(testCase,numel(q),4);
+verifyEqual(testCase,arrayfun(@(row) nnz(row.Qc),q),[3 2 2 2]);
+for i = 2:4
+    verifyEqual(testCase,v'*q(i).Qc*v+q(i).q'*v,full(q(i).rhs));
+end
+end

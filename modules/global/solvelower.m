@@ -50,7 +50,7 @@ end
 if p.solver.lowersolver.constraint.inequalities.secondordercone.linear && p.options.bmibnb.cut.quadratic
     p_cut = addQuadraticCuts(p_cut);
 end
-if p.options.bmibnb.cut.exponential
+if p.options.bmibnb.cut.exponential && p.solver.lowersolver.exponentialcone
     p_cut = addExponentialCuts(p_cut);
 end
 if p.options.bmibnb.cut.sincos
@@ -120,6 +120,7 @@ else
         cost = output.Primal'*p.Q*output.Primal + p.c'*output.Primal + p.f;
     else
         
+        p_cut = pruneUnsupportedCuts(p_cut);
         if nnz(fixed)==0
             
             if ~isempty(p_cut.bilinears) && 0
@@ -208,7 +209,6 @@ else
             p_cut.evaluation_scheme = [];
             
             tstart = tic;     
-            p_cut = pruneUnsupportedCuts(p_cut);
             % FIXME - SDP in mosek does not support QP-term
             % so we add a layer in-between to fake this via socp
             % maybe clean up 
@@ -335,9 +335,10 @@ if any(p.K.s) & ~p.solver.lowersolver.constraint.inequalities.semidefinite.linea
     error('FIXME')
 end
 
-if any(p.K.e) & ~p.solver.lowersolver.exponentialcone
-    % Remove EXPCONE cuts
-    p.F_struc(end-p.K.e*3+1:1:end,:) = [];    
+if any(p.K.e) && ~p.solver.lowersolver.exponentialcone
+    % Exponential cones precede the power and semidefinite blocks.
+    top = startofEXPCone(p.K);
+    p.F_struc(top:top+3*p.K.e-1,:) = [];
     p.K.e = 0;
 end
 

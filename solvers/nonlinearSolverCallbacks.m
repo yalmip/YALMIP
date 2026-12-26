@@ -56,6 +56,20 @@ box = repmat([-inf inf],numel(model.c),1);
 if ~isempty(model.lb) && ~isempty(model.ub)
     box(model.linearindicies,:) = [model.lb(:) model.ub(:)];
 end
+% The trace needs a constant shift for logsumexp, including when its
+% arguments are intermediate expressions. Keep estimated ranges separate
+% from exact variable bounds used to simplify fixed-zero perspectives.
+needed = false(1,numel(model.c));
+for k = 1:numel(model.evalMap)
+    map = model.evalMap{k};
+    if strcmp(map.fcn,'logsumexp')
+        needed(map.variableIndex) = true;
+    end
+end
+if any(needed)
+    needed = needed | any(model.deppattern(needed,:),1);
+end
+ranges = box;
 for k = 1:numel(model.linearindicies)
     terms{model.linearindicies(k)} = sprintf('x(%d)',k);
 end
@@ -71,18 +85,57 @@ for level = 1:numel(model.evaluation_scheme)
                 factors{t} = ['(' factors{t} ')^(' literal(p(t)) ')'];
             end
             terms{i} = ['(' strjoin(factors,'*') ')'];
+            if needed(i) && all(all(isfinite(ranges(j,:))))
+                bounds = powerbound(ranges(j,1),ranges(j,2),p);
+                if isreal(bounds) && bounds(1)<=bounds(2)
+                    ranges(i,:) = bounds;
+                end
+            end
         else
             map = model.evalMap{k};
-            inputs = terms(map.variableIndex);
-            if isscalar(map.computes)
-                terms{map.computes} = operatorExpression(map,inputs,box(map.variableIndex,:));
-            else
-                for t = 1:numel(map.computes)
-                    terms{map.computes(t)} = operatorExpression(map,inputs(t),box(map.variableIndex(t),:));
+            for t = 1:numel(map.computes)
+                out = map.computes(t);
+                idx = map.variableIndex;
+                if ~isscalar(map.computes)
+                    idx = idx(t);
+                end
+                if strcmp(map.fcn,'logsumexp')
+                    args = ranges(idx,:);
+                else
+                    args = box(idx,:);
+                end
+                terms{out} = operatorExpression(map,terms(idx),args);
+                if needed(out)
+                    ranges(out,:) = operatorRange(map,ranges(idx,:));
                 end
             end
         end
     end
+end
+end
+
+function range = operatorRange(map,args)
+range = [-inf inf];
+if ~all(isfinite(args(:))) || ~isfield(map,'properties')
+    return
+end
+try
+    if ~isempty(map.properties.bounds)
+        [lo,hi] = map.properties.bounds(args(:,1),args(:,2),map.arg{2:end-1});
+    elseif size(args,1)==1 && any(strcmp(map.properties.monotonicity,{'increasing','decreasing'}))
+        if strcmp(map.properties.monotonicity,'decreasing')
+            args = fliplr(args);
+        end
+        lo = feval(map.fcn,args(1),map.arg{2:end-1});
+        hi = feval(map.fcn,args(2),map.arg{2:end-1});
+    else
+        return
+    end
+    if isscalar(lo) && isscalar(hi) && isreal(lo) && isreal(hi) && lo<=hi
+        range = [lo hi];
+    end
+catch
+    % A custom operator can lack an interval implementation.
 end
 end
 

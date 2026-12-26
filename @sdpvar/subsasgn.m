@@ -40,7 +40,7 @@ try
                     X0 = subsasgn(full(X),I,full(reshape(Y.basis(:,1),n_y,m_y)));
                     dim = size(X0);
                     y.basis = reshape(X0,prod(dim),1);
-                    X = full(X)*0;
+                    X = zeros(size(X));
                     for i = 1:length(y_lmi_variables)
                         X0 = subsasgn(X,I,full(reshape(Y.basis(:,i+1),n_y,m_y)));
                         y.basis(:,i+1) = reshape(X0,prod(dim),1);
@@ -135,7 +135,6 @@ try
                 subX2 = subsasgn(reshape(zeros(nx*mx,1),nx,mx),I,yz);
                 subX2 = subX2(:);
                 [ix,jx,sx] = find(subX2);
-                yz = 0*reshape(Y.basis(:,1),ny,my);                               
                 lmi_variables = zeros(1,length(x_lmi_variables));
                 
                 A = reshape(1:nx*mx,nx,mx);
@@ -162,7 +161,8 @@ try
                 basis(:,1) = z.basis(:,1);
                 nz = size(subX,1);
                 mz = size(subX,2);
-                template = full(0*reshape(X.basis(:,1),nx,mx));
+                % Infinite constants must not enter the coefficient columns.
+                template = zeros(nx,mx);
                 in_yin_z = 2*in_y + in_z;
                 if all(in_yin_z<3)
                     case1 = find(in_yin_z==1);
@@ -195,7 +195,7 @@ try
                             Z1 = z.basis(:,z_ind);
                             Z4 = Y.basis(:,y_ind);
                             Z3 = reshape(Z4,ny,my);
-                            Z2 = sparse(subsasgn(0*reshape(full(X.basis(:,1)),nx,mx),I,Z3));
+                            Z2 = sparse(subsasgn(template,I,Z3));
                             temp = reshape(Z1,nz,mz)+Z2;                            
                             basis(:,i+1) = temp(:);
                             z_ind = z_ind+1;

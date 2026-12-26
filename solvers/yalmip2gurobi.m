@@ -88,12 +88,10 @@ if ~isempty(semicont_variables)
 end
 
 n_original = length(c);
-variabletype_original = interfacedata.variabletype;
 if any(K.q)
+    % The types still index the original monomials used by the quadratic
+    % rows. The new cone variables live in the compact solver model only.
     [F_struc,K,c,Q,UB,LB,x0] = append_normalized_socp(F_struc,K,c,Q,UB,LB,x0);
-    if length(c) > interfacedata.variabletype
-         interfacedata.variabletype(length(c)) = 0;
-    end
 end
 
 if size(F_struc,1)>0
@@ -194,7 +192,7 @@ if ~isempty(nonconvexdata)
         end
     end
     model.quadcon = appendGurobiQuadratics(model.quadcon,nonconvexdata, ...
-        monomials,map(monomials,:),find(variabletype_original==0),m);
+        monomials,map(monomials,:),retained_indices,m);
 end
 
 if interfacedata.options.verbose == 0

@@ -50,6 +50,23 @@ for f = {@tan,@tanh,@atan,@log}
 end
 end
 
+function testNonlinearLogsumexpArguments(testCase)
+x = sdpvar(2,1);
+for solver = {'baron','scip-nl'}
+    obj = callbacks(testCase,solver{1},31<=x<=33,logsumexp(x.^2));
+    for v = [32 31 33;31 31 33]
+        verifyEqual(testCase,obj(v),logsumexp(v.^2),'AbsTol',1e-12);
+    end
+    obj = callbacks(testCase,solver{1},-11<=x<=-10,logsumexp(x.^3));
+    verifyEqual(testCase,obj([-11;-10]),-1000,'AbsTol',1e-12);
+    % A batch of exponential callbacks feeds the nonlinear constraint.
+    F = [6.8<=x<=7.1,logsumexp(exp(x))<=1100];
+    [~,con,~,cu] = callbacks(testCase,solver{1},F,sum(x));
+    verifyEqual(testCase,con([7;7]),exp(7)+log(2),'AbsTol',1e-12);
+    verifyEqual(testCase,cu,1100);
+end
+end
+
 function testNonlinearRows(testCase)
 z = sdpvar(2,1);
 f = @(v) logsumexp(v.^2)+v(1);

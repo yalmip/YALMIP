@@ -99,8 +99,13 @@ elseif isequal(subs.type,'{}')
             error('The number of cell elements in input does not match OPTIMIZER declaration');
         end
         
-        % Realify...
+        % MATLAB concatenation can cast the whole sample to an integer
+        % or single, rounding other blocks and even turning missing NaNs
+        % into zeros. Convert once per input before packing the samples.
         for i = 1:length(subs.subs)
+            if ~isa(subs.subs{i},'double') && (isnumeric(subs.subs{i}) || islogical(subs.subs{i}))
+                subs.subs{i} = double(subs.subs{i});
+            end
             if self.complexInput(i)
                 subs.subs{i} = [real(subs.subs{i});imag(subs.subs{i})];
             end

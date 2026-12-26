@@ -9,8 +9,16 @@ switch class(varargin{1})
         if isreal(varargin{1})
             varargout{1} = yalmip('define',mfilename,varargin{1});
             if isIntegerAffineArgument(varargin{1},false)
-                CurrInt = yalmip('quantvariables');
-                yalmip('setintvariables',[CurrInt getvariables(varargout{1})]);
+                % ABS can reuse outputs, including just part of a vector.
+                % Keep its binary selectors out of the integer registry.
+                current = yalmip('intvariables');
+                ids = getvariables(varargout{1});
+                if ~isempty(current) && any(ids<=max(current))
+                    ids(ismember(ids,current)) = [];
+                end
+                if ~isempty(ids)
+                    yalmip('setintvariables',[current ids]);
+                end
             end
         else
             % For complex args, abs(X) is defined [norm(X(i,j),2)] in MATLAB

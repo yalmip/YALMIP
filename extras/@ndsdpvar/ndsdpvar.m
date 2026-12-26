@@ -42,6 +42,11 @@ if nargin > d+1
     field = varargin{d+2};
 end
 
+% No slice needs variables when any page dimension is empty.
+if any(n(3:end)==0)
+    X = zeros(n);
+    return
+end
 v0 = yalmip('nvars');
 X = sdpvar(n(1),n(2),type,field);
 if isnumeric(X)

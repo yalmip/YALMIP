@@ -105,9 +105,9 @@ if model.K.c(1) > 0
     model.extendedFeatures.ccIndexList2 = [];
     for i = 1:length(model.K.c)
         n = model.K.c(i);
-        for j = 0:n-1
-            j1 = find(C(top+i+j,:))-1;j1 = find(model.linearindicies == j1);
-            j2 = find(C(top+i+n+j,:))-1;j2 = find(model.linearindicies == j2);
+        for j = 1:n
+            j1 = find(C(top+j,:))-1;j1 = find(model.linearindicies == j1);
+            j2 = find(C(top+n+j,:))-1;j2 = find(model.linearindicies == j2);
             model.lb(j1) = max(model.lb(j1),0);
             model.lb(j2) = max(model.lb(j2),0);
             model.extendedFeatures.ccIndexList1 = [model.extendedFeatures.ccIndexList1  j1];

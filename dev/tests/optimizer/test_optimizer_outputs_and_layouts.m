@@ -59,6 +59,26 @@ verifyEqual(testCase,s,[0 -10]);
 verifyEqual(testCase,v,[3 nan]);
 end
 
+function testMixedNumericInputs(testCase)
+sdpvar a b x
+P = optimizer(x>=a+b,x,lpOptions(),{a,b},x);
+[v,s] = P{uint8([2 4 5]),[1.25 -1.5 nan]};
+verifyEqual(testCase,s,[0 0 -10]);
+verifyEqual(testCase,v,[3.25 2.5 nan],'AbsTol',1e-8);
+verifyEqual(testCase,P{.25,int16(-2)},-1.75,'AbsTol',1e-8);
+verifyEqual(testCase,P{true,sparse(.5)},1.5,'AbsTol',1e-8);
+% An integer block must preserve the marker for an omitted input.
+Q = P{uint8(2),[]};
+assertClass(testCase,Q,'optimizer');
+verifyEqual(testCase,Q{1.25},3.25,'AbsTol',1e-8);
+Q = P{[],int8(-2)};
+assertClass(testCase,Q,'optimizer');
+verifyEqual(testCase,Q{.25},-1.75,'AbsTol',1e-8);
+% A single-precision input must not round a double in another block.
+P = optimizer(a+b>=0,a+b,lpOptions(),{a,b},[a;b]);
+verifyEqual(testCase,P{single(1),1+2^-30},[1;1+2^-30]);
+end
+
 function testDistinctAliasesCannotMerge(testCase)
 sdpvar a b x
 P = optimizer(x==a+b,x,lpOptions(),[a;b;a],x);
