@@ -38,3 +38,46 @@ g = blackbox(y,@(z)z.^2);
 verifyEqual(testCase,value(jacobian(x+g,x)),1);
 verifyError(testCase,@()jacobian(g,y),'YALMIP:jacobian:UnsupportedOperator');
 end
+
+function testIndependentOperators(testCase)
+sdpvar x y
+assign([x;y],[0;-3]);
+verifyEqual(testCase,full(jacobian(x+abs(y),x)),1);
+f = [sin(x)+abs(y);x*abs(y);x+sin(abs(y))];
+verifyEqual(testCase,full(value(jacobian(f,x))),[1;3;1]);
+verifyError(testCase,@()jacobian(x+abs(y),y),'YALMIP:jacobian:UnsupportedOperator');
+z = exp(y);
+verifyError(testCase,@()jacobian(abs(sin(z)),z),'YALMIP:jacobian:UnsupportedOperator');
+end
+
+function testInvalidVariables(testCase)
+sdpvar x y
+for v = {2*x,-x,x+1,x^2,[x;2*y]}
+    verifyError(testCase,@()jacobian(x^2,v{1}),'YALMIP:InvalidJacobianVariables');
+end
+end
+
+function testVectorizedChainRule(testCase)
+x = sdpvar(4,1);
+v = (1:4)';
+A = [1 0 0 0;1 0 1 0;0 0 0 2];
+B = [1 2 0;0 0 -1];
+f = B*sin(A*x)+x(1:2);
+order = [3 1 3 2 4];
+J = jacobian(f,x(order));
+assign(x,v);
+expected = B*diag(cos(A*v))*A + eye(2,4);
+verifyEqual(testCase,full(value(J)),expected(:,order),'AbsTol',1e-12);
+end
+
+function testSmoothSymbolicDerivatives(testCase)
+sdpvar x y
+assign([x;y],[3;4]);
+verifyEqual(testCase,full(value(jacobian(atan2(x,y),[x;y]))),[4 -3]/25,'AbsTol',1e-12);
+d = jacobian(logistic(x),x,2);
+for t = [-1 0 1]
+    assign(x,t);
+    p = logistic(t);
+    verifyEqual(testCase,value(d),p*(1-p)*(1-2*p),'AbsTol',1e-12);
+end
+end

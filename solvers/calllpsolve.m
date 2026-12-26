@@ -22,15 +22,16 @@ else
         UB = ones(n,1)*inf;;
     else
         %LP_SOLVE FAILS IF BOUNDS NOT EXPLICIT
-        [LB,UB,used_rows] = find_lp_bounds(F_struc,K);
+        [LB,UB,~,used_rows] = find_lp_bounds(F_struc,K);
         LB(isinf(LB)) = -1e12;
         UB(isinf(UB)) = 1e12;
         F_struc(K.f+used_rows,:)=[];
         K.l = K.l - length(used_rows);
-        LB(binary_variables) = max(LB(binary_variables),0);
-        UB(binary_variables) = min(UB(binary_variables),0);
     end
 end
+% Both interfaces pass binaries to lp_solve as bounded integers.
+LB(binary_variables) = max(LB(binary_variables),0);
+UB(binary_variables) = min(UB(binary_variables),1);
 
 if options.showprogress;showprogress('Calling LPSOLVE',options.showprogress);end
 
@@ -66,19 +67,7 @@ if ~isempty(semicont_variables)
     semicont_variables = setdiff(semicont_variables,redundant);
 end
 
-% LPSOLVE assumes semi-continuous variables only can take negative values so
-% we negate semi-continuous violating this
-NegativeSemiVar = [];
-if ~isempty(semicont_variables)
-    NegativeSemiVar = find(UB(semicont_variables) < 0);
-    if ~isempty(NegativeSemiVar)
-        temp = UB(semicont_variables(NegativeSemiVar));
-        UB(semicont_variables(NegativeSemiVar)) = -LB(semicont_variables(NegativeSemiVar));
-        LB(semicont_variables(NegativeSemiVar)) = -temp;
-        A(:,semicont_variables(NegativeSemiVar)) = -A(:,semicont_variables(NegativeSemiVar));
-        f(semicont_variables(NegativeSemiVar)) = -f(semicont_variables(NegativeSemiVar));
-    end
-end
+[NegativeSemiVar,~,f,A,LB,UB] = negateNegativeSemiContVariables([],f,A,LB,UB,semicont_variables);
 if options.savedebug
     save lpsolvedebug f A b e UB LB xint 
 end
@@ -115,13 +104,9 @@ catch
 end
 
 
-% LPSOLVE assumes semi-continuous variables only can take negative values so
-% we negate semi-continuous violating this
- if length(x) == length(c)
-     if ~isempty(NegativeSemiVar)
-        x(NegativeSemiVar) = -x(NegativeSemiVar);
-     end
- end
+if length(x) == length(c) && ~isempty(NegativeSemiVar)
+    x(NegativeSemiVar) = -x(NegativeSemiVar);
+end
 
 if options.saveduals & isempty(integer_variables)
     D_struc = duals;

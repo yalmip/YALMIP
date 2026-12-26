@@ -2,7 +2,8 @@ function varargout=round(varargin)
 %ROUND (overloaded)
 % ROUND(X,N) rounds to N decimal places. Negative N rounds to the
 % left of the decimal point. At a half step either adjacent value can
-% satisfy the closed MILP bounds for a continuous argument.
+% satisfy the closed MILP bounds for a continuous argument. For scaled
+% integer inputs that can change sign, supply finite bounds to resolve ties.
 
 switch class(varargin{1})
     
@@ -31,43 +32,47 @@ switch class(varargin{1})
                 t = varargin{2};
                 X = varargin{3};
                 n = varargin{4};
-                integral = isIntegerAffineArgument(X,true);
-                [M,m] = affineScalarBounds(X);
-                if integral && n>=0
+                scale = 10^max(n,0);
+                step = 10^max(-n,0);
+                [a,d,discrete] = discreteScalarRatio(scale*X,step);
+                [M,m] = affineScalarBounds(a);
+                if discrete && d==1
                     F = (t==X);
                 elseif m==M
-                    F = (t==round(m,n));
+                    F = (t==round(m/d)*step/scale);
                 else
                     if n==0
-                        F = [X-0.5 <= t <= X+0.5, integer(t)];
-                    elseif n>0
-                        scale = 10^n;
-                        q = intvar(1);
-                        F = [scale*t==q, -0.5 <= scale*X-q <= 0.5];
+                        q = t;
+                        F = integer(q);
                     else
-                        step = 10^(-n);
                         q = intvar(1);
-                        F = (t==step*q);
-                        if integral && (m>=0 || M<=0 || (isfinite(m) && isfinite(M)))
-                            % At an exact half step round away from zero.
-                            if m>=0
-                                positive = 1;
-                            elseif M<=0
-                                positive = 0;
-                            else
-                                positive = binvar(1);
-                                F = [F,m*(1-positive)<=X<=M*positive];
-                            end
-                            F = [F,-step/2+1-positive <= X-t <= step/2-positive];
+                        F = (scale*t==step*q);
+                    end
+                    halfSteps = discrete && mod(d,2)==0;
+                    if halfSteps && (m>=0 || M<=0 || (isfinite(m) && isfinite(M)))
+                        % Only even denominators admit half steps. Round
+                        % ties away from zero on either side of the origin.
+                        if m>=0
+                            positive = 1;
+                        elseif M<=0
+                            positive = 0;
                         else
-                            F = [F,-step/2 <= X-t <= step/2];
+                            positive = binvar(1);
+                            F = [F,m*(1-positive)<=a<=M*positive];
                         end
+                        F = [F,-d/2+1-positive <= a-d*q <= d/2-positive];
+                    else
+                        if halfSteps
+                            warning('YALMIP:round:UnboundedTies', ...
+                                'Supply finite bounds on the argument of ROUND to enforce ties away from zero.')
+                        end
+                        F = [F,-d/2 <= a-d*q <= d/2];
                     end
                     if isfinite(m)
-                        F = [F,round(m,n) <= t];
+                        F = [F,round(m/d) <= q];
                     end
                     if isfinite(M)
-                        F = [F,t <= round(M,n)];
+                        F = [F,q <= round(M/d)];
                     end
                 end
                                  

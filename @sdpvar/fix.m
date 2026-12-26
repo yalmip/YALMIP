@@ -31,12 +31,13 @@ switch class(varargin{1})
                 t = varargin{2};
                 X = varargin{3};
                 
-                if isIntegerAffineArgument(X,true)
+                [a,d,discrete] = discreteScalarRatio(X,1);
+                if discrete && d==1
                     F = (t == X);
                 else
                     % For continuous arguments use the closure at a jump.
                     % Offsetting both endpoints excludes every integer.
-                    F = [integer(t),truncatedQuotientBounds(X,t,1,1)];
+                    F = [integer(t),truncatedQuotientBounds(a,t,d,d-discrete)];
                 end
                 
                 varargout{1} = F;

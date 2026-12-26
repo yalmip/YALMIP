@@ -2,10 +2,8 @@ function model = yalmip2gurobinonlinear(interfacedata)
 
 % Experimental support for nonlinear stuff
 % Simplifies by keeping every monomial (so lots of zeros in final model)
-F_struc = interfacedata.F_struc;
 Q       = interfacedata.Q;
 c       = interfacedata.c;
-K       = interfacedata.K;
 integer_variables = interfacedata.integer_variables;
 binary_variables = interfacedata.binary_variables;
 semicont_variables = interfacedata.semicont_variables;
@@ -13,6 +11,9 @@ ub      = interfacedata.ub;
 lb      = interfacedata.lb;
 x0      = interfacedata.x0;
 n = length(c);
+if ~isempty(x0) && numel(x0)~=n
+    x0 = [];
+end
 
 % If nonlinear model, preprocess some terms to increase likelihood of
 % Gurobis limited support to be sufficient
@@ -48,6 +49,14 @@ if ~isempty(high_monoms)
                 if ~isempty(lb);lb(n)=-inf;end
                 if ~isempty(ub);ub(n)=inf;end
                 % Add equality z == y^5
+                if ~isempty(x0)
+                    start = x0(vars(j))^powers(j);
+                    if isreal(start) && isfinite(start)
+                        x0(n-1:n) = start;
+                    else
+                        x0 = [];
+                    end
+                end
                 row = zeros(1,n+1);row(1,1+n) = 1;row(1,n) =-1;
                 interfacedata.F_struc = [row;interfacedata.F_struc];
                 interfacedata.K.f = interfacedata.K.f + 1;
@@ -111,6 +120,9 @@ if ~isempty(interfacedata.evalMap) && any(interfacedata.variabletype)
             % Use as argument
             old = interfacedata.evalMap{i}.variableIndex;
             interfacedata.evalMap{i}.variableIndex = n;
+            if ~isempty(x0)
+                x0(n) = x0(old);
+            end
             interfacedata.c(n) = 0;c = interfacedata.c;
             interfacedata.Q(n,n) = 0;Q = interfacedata.Q;
             if ~isempty(interfacedata.F_struc);interfacedata.F_struc(1,n+1) = 0;end
@@ -150,9 +162,10 @@ if ~isempty(quadraticMonoms)
     if isempty(k_eq) && isempty(k_ineq)
         quadraticconstraints = [];
     end
-    F_struc = interfacedata.F_struc;
-    K = interfacedata.K;
 end
+% The lifting above also adds equalities for purely higher-order models.
+F_struc = interfacedata.F_struc;
+K = interfacedata.K;
 
 % Normally, YALMIP should not bother about bounds. Solvers are more
 % efficient at extracting these from general constraints. However, when

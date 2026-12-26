@@ -6,13 +6,16 @@ x(p_upper.binary_variables) = round(x(p_upper.binary_variables));
 x(p_upper.integer_variables) = round(x(p_upper.integer_variables));
 
 z = apply_recursive_evaluation(p_upper,x(1:n));
+info_text = '';
+if ~isreal(z) || any(~isfinite(z))
+    return
+end
 
 relaxed_residual = constraint_residuals(p_upper,z);
 
 eq_ok = all(relaxed_residual(1:p_upper.K.f)>=-p_upper.options.bmibnb.eqtol);
 iq_ok = all(relaxed_residual(1+p_upper.K.f:end)>=-p_upper.options.bmibnb.pdtol);
 
-info_text = '';
 if eq_ok && iq_ok && outsideForbiddenRegions(p_upper,z)
     this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
     if this_upper < upper

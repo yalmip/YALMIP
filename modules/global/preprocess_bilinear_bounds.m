@@ -62,5 +62,31 @@ if size(p.F_struc,1)==0
     p.F_struc = [];
 end
 if ~isempty(p.bilinears)
+    if p.originallyNonlinearConstraints
+        % A constraint on z=x*y may now be stored only as bounds on z.
+        % Recover factor bounds before constructing the root relaxation.
+        p = boundFactor(p,2,3);
+        p = boundFactor(p,3,2);
+    end
     p = propagate_bounds_from_monomials(p);
+end
+
+function p = boundFactor(p,target,divisor)
+x = p.bilinears(:,target);
+y = p.bilinears(:,divisor);
+z = p.bilinears(:,1);
+% The extrema of z/y occur at corners when y stays on one side of zero.
+use = x~=y & (p.lb(y)>0 | p.ub(y)<0) & isfinite(p.lb(y)) & isfinite(p.ub(y)) ...
+    & (isfinite(p.lb(z)) | isfinite(p.ub(z)));
+for k = find(use)'
+    v = x(k);
+    q = [p.lb(z(k)) p.ub(z(k))]./[p.lb(y(k));p.ub(y(k))];
+    L = min(q(:));
+    U = max(q(:));
+    if isfinite(L)
+        p.lb(v) = max(p.lb(v),L-eps(L));
+    end
+    if isfinite(U)
+        p.ub(v) = min(p.ub(v),U+eps(U));
+    end
 end

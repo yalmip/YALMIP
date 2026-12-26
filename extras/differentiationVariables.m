@@ -1,5 +1,6 @@
-function vars = differentiationVariables(f)
+function vars = differentiationVariables(f,includeOperators)
 % Follow operator arguments to the independent variables, in ID order.
+% An explicit partial can also be taken with respect to an intermediate.
 vars = depends(f);
 extended = yalmip('extvariables');
 if isempty(extended)
@@ -15,5 +16,7 @@ if ~isempty(active)
         active = intersect(setdiff(parents,vars),extended);
         vars = union(vars,parents);
     end
-    vars = setdiff(vars,extended);
+    if nargin<2 || ~includeOperators
+        vars = setdiff(vars,extended);
+    end
 end

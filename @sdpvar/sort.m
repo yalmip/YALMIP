@@ -6,7 +6,7 @@ function varargout=sort(varargin)
 % The variable t will be the sorted version of x.
 %
 % SORT is implemented in the nonlinear operator framework using a big-M
-% model.
+% model for real inputs. Complex sorting supports value evaluation only.
 
 switch class(varargin{1})
 
@@ -32,6 +32,15 @@ switch class(varargin{1})
         if dim>2 || size(x,dim)==1
             varargout{1} = x;
             varargout{2} = ones(size(x));
+            return
+        elseif ~isreal(x)
+            % Negating a complex number preserves its magnitude. Keep
+            % the requested order, including MATLAB's phase tie break.
+            n = numel(x);
+            v = yalmip('definemulti','complex_sort_internal',x,dim,direction,[3*n 1]);
+            y = extsubsref(v,1:n)+1i*extsubsref(v,n+(1:n));
+            varargout{1} = reshape(y,size(x));
+            varargout{2} = reshape(extsubsref(v,2*n+(1:n)),size(x));
             return
         elseif strcmpi(direction,'descend')
             % Ascending order of -x preserves the input order of ties.

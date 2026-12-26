@@ -12,9 +12,9 @@ else
 end
 
 % Evaluating a lifted warm start outside an operator's real domain can
-% produce complex entries. Fall back to the usual seeds and keep this
+% produce complex or infinite entries. Fall back to the usual seeds and keep this
 % start out of the real-valued relaxation solver.
-if p.options.warmstart && ~isreal(p.x0)
+if p.options.warmstart && (~isreal(p.x0) || any(~isfinite(p.x0)))
     p.options.warmstart = 0;
     p.x0 = [];
 end
@@ -25,12 +25,9 @@ end
 if p.options.warmstart
     x = min(p.ub,max(p.lb,p.x0));
     z = evaluate_nonlinear(p,x);
-    residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
-    if relaxed_feasible && validSeed(p,z)
-        % upper_ = p.f+p.c'*z+z'*p.Q*z;
+    if validSeed(p,z,eqtol,-pdtol)
         upper_ = computecost(p.f,p.c,p.Q,z,p);
-        if upper_ <= upper
+        if isfinite(upper_) && upper_ <= upper
             upper = upper_;
             x_min = z;
         end
@@ -53,28 +50,11 @@ else
     z = evaluate_nonlinear(p,x);
     z = propagateAuxilliary(p,z);
     z = sdpextendsolution(p,z);
-    residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=-pdtol);
-    if relaxed_feasible && validSeed(p,z)
-        infs = isinf(z);
-        if ~any(infs)
-            % upper_ = p.f+p.c'*z+z'*p.Q*z;
-            upper_ = computecost(p.f,p.c,p.Q,z,p);
-            if upper_ <= upper
-                upper = upper_;
-                x_min = z;
-            end
-        else
-            % Allow inf solutions if variables aren't used in objective
-            if all(p.c(infs)==0) & nnz(p.Q(infs,:))==0
-                ztemp = z;ztemp(infs)=0;
-                %upper_ = p.f+p.c'*ztemp+ztemp'*p.Q*ztemp;
-                upper_ = computecost(p.f,p.c,p.Q,ztemp,p);
-                if upper_ <= upper
-                    upper = upper_;
-                    x_min = z;
-                end
-            end
+    if validSeed(p,z,eqtol,-pdtol)
+        upper_ = computecost(p.f,p.c,p.Q,z,p);
+        if isfinite(upper_) && upper_ <= upper
+            upper = upper_;
+            x_min = z;
         end
     end
     p.x0 = (p.lb + p.ub)/2;
@@ -107,11 +87,9 @@ else
     z = evaluate_nonlinear(p,x);
     z = propagateAuxilliary(p,z);  
     z = sdpextendsolution(p,z);
-    residual = constraint_residuals(p,z);
-    relaxed_feasible = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=midpointSlack);
-    if relaxed_feasible && validSeed(p,z)
+    if validSeed(p,z,eqtol,midpointSlack)
         tempcost = computecost(p.f,p.c,p.Q,z,p);
-        if tempcost < upper
+        if isfinite(tempcost) && tempcost < upper
             upper = tempcost;
             x_min = z;
         end
@@ -120,18 +98,28 @@ else
 end
 
 
-function ok = validSeed(p,z)
+function ok = validSeed(p,z,eqtol,minSlack)
+% A pole can give an infinite slack and a finite objective. Reject such
+% points before computing any residuals, including cone eigenvalues.
+ok = isreal(z) && all(isfinite(z));
+if ~ok
+    return
+end
 % A fractional starting point may seed the relaxation but cannot bound
 % the integer optimum. Check the actual values used to compute the cost.
 binary = z(p.binary_variables);
 integer = z(p.integer_variables);
-ok = all(binary==0 | binary==1) && all(isfinite(integer) & integer==round(integer));
+ok = all(binary==0 | binary==1) && all(integer==round(integer));
 if ok && isfield(p,'semibounds') && isstruct(p.semibounds) && ~isempty(p.semicont_variables)
     x = z(p.semicont_variables);
     ok = all(x==0 | (x>=p.semibounds.lb & x<=p.semibounds.ub));
 end
 if ok && ~isempty(p.evalMap)
     ok = outsideForbiddenRegions(p,z);
+end
+if ok
+    residual = constraint_residuals(p,z);
+    ok = all(residual(1:p.K.f)>=-eqtol) && all(residual(1+p.K.f:end)>=minSlack);
 end
 
 function z = propagateAuxilliary(p,z)

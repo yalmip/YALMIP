@@ -37,6 +37,31 @@ verifySize(testCase,m.A,[0 1]);
 verifyEqual(testCase,[m.lb m.ub m.obj],[2 3 -1]);
 end
 
+function testPolynomialCallbackLink(testCase)
+sdpvar x y
+ops = sdpsettings('solver','gurobi','verbose',0);
+for F = {[0<=x<=1],[0<=x<=1,0<=y<=2,x+y<=1]}
+    [m,~,d,p] = export(F{1},sin(x^3),ops);
+    assertEmpty(testCase,d);
+    verifyEqual(testCase,size(m.A,2),numel(m.obj));
+    % The cubic and the sine input must agree even without quadratics.
+    eq = m.sense=='=';
+    assertEqual(testCase,nnz(eq),1);
+    v = zeros(size(m.obj));
+    v(m.genconpow.xvar) = .5;
+    v(m.genconpow.yvar) = .5^3;
+    v(m.genconsin.xvar) = .5^3;
+    v(m.genconsin.yvar) = sin(.5^3);
+    verifyEqual(testCase,full(m.A(eq,:)*v),m.rhs(eq));
+    p.x0 = v(1:numel(p.c));
+    warm = yalmip2gurobinonlinear(p);
+    verifyEqual(testCase,warm.start,v);
+    v(m.genconsin.xvar) = -pi/2;
+    v(m.genconsin.yvar) = -1;
+    verifyGreaterThan(testCase,abs(full(m.A(eq,:)*v)-m.rhs(eq)),1);
+end
+end
+
 function testSignedCallbackArgument(testCase)
 s = semivar(1);
 ops = sdpsettings('solver','gurobi','verbose',0);

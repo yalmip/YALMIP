@@ -29,13 +29,8 @@ function [y,loc]=min(varargin)
 % function sdpvar/norm instead
 
 % To simplify code flow, code for different #output/inputs
-if nargout == 2
-    varargin{1} = -varargin{1};
-    if nargin > 1 && ~isempty(varargin{2})
-        varargin{2} = -varargin{2};
-    end
-    [y,loc] = max_with_loc(varargin{:});
-    y = -y;
+if nargout == 2 || (nargin~=2 && ~isreal(varargin{1}))
+    [y,loc] = max_with_loc('ascend',varargin{:});
     return
 end
 

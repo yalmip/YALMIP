@@ -4,9 +4,13 @@ function [p,negated_binary] = detect_negated_binary(p)
 % with bounds -1 to 0. Convert such bad models if easy to do
 negated_binary = [];
 if ~isempty(p.integer_variables) && nnz(p.Q)==0 && isempty(p.nonlinear)
-    negated_binary = find(p.ub(p.integer_variables)==0 & p.lb(p.integer_variables)==-1);
+    negated_binary = p.integer_variables(p.ub(p.integer_variables)==0 & p.lb(p.integer_variables)==-1);
+    if ~isempty(negated_binary) && ~isempty(p.semicont_variables)
+        % A semi-integer's hull includes zero. Its nonzero interval is
+        % stored in the original coordinates and is used during branching.
+        negated_binary = setdiff(negated_binary,p.semicont_variables);
+    end
     if ~isempty(negated_binary)
-        negated_binary = p.integer_variables(negated_binary);
         p.ub(negated_binary) = min(1,-p.lb(negated_binary));
         p.lb(negated_binary) = 0;        
         p.c(negated_binary) = -p.c(negated_binary);

@@ -32,10 +32,11 @@ function varargout = implies(varargin)
 %  the user can supply a third argument to define a dead-zone around
 %  zero, i.e Implies(X<=0,Y) will be replaced with IMPLIES(X<=-tol,Y)
 %  Note, you typically need to tweak this number for your
-%  application/solver. By default, YALMIP uses tol = 0, which means you
-%  easily can get garbage... A positive number means YALMIP is cautious in
-%  terms of activating the condition, while a negative number means YALMIP
-%  will be aggressive  in activating the condition. 
+%  application/solver. The default tolerance is 1e-5. For inequalities,
+%  positive tolerances are cautious and negative tolerances are aggressive.
+%  For an equality X==0 either sign gives a band around zero of radius
+%  abs(tol), with a 1 percent feasibility margin at the edges. Integer-
+%  affine rows with a known discrete gap use it in place of the tolerance.
 %
 %   See also @SDPVAR/AND, @SDPVAR/OR, IFF
 

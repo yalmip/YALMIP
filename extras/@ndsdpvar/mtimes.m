@@ -12,7 +12,8 @@ if ~Xd
     if isa(X,'double')
         if prod(size(X)) == 1
             F = Y;
-            F.basis = F.basis*X;            
+            F.basis = F.basis*X;
+            F.conicinfo = [0 0];
         else
             error('Only scalar multiplication allowed on nD objects');
         end
@@ -23,7 +24,8 @@ if ~Yd
     if isa(Y,'double')
         if prod(size(Y)) == 1
             F = X;
-            F.basis = F.basis*Y;                   
+            F.basis = F.basis*Y;
+            F.conicinfo = [0 0];
         else
             error('Only scalar multiplication allowed on nD objects');
         end

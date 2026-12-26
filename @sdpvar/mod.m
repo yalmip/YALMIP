@@ -51,15 +51,11 @@ switch class(varargin{1})
 
         % t = mod(x,y), i.e. t = x - n*y, n = floor(x/y)
         n = intvar(1,1);
-        width = abs(y);
-        if y==fix(y) && isIntegerAffineArgument(x,true)
-            % For integer data the remainder cannot reach the divisor.
-            width = width-1;
-        end
-        F = [t == x-y*n, 0 <= sign(y)*t <= width];
-        [M,m,unbounded] = derivebounds(x);
+        [a,d,discrete] = discreteScalarRatio(x,abs(y));
+        F = [t == x-y*n, 0 <= sign(y)*a-d*n <= d-discrete];
+        [M,m,unbounded] = derivebounds(a);
         if ~unbounded
-            bounds = floor([m M]/y);
+            bounds = floor(sign(y)*[m M]/d);
             F = [F,min(bounds) <= n <= max(bounds)];
         end
 

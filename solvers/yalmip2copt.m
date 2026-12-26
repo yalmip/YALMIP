@@ -140,7 +140,10 @@ model.lhs   = LHS;
 model.rhs   = RHS;
 
 if ~isempty(x0)
-    model.start = x0;
+    % Scalarizing entropy or logsumexp can introduce new columns.
+    % COPT accepts unspecified starting values for these auxiliaries.
+    model.start = x0(:);
+    model.start(end+1:n,1) = NaN;
 end
 
 norigcol = size(F_struc, 2) - 1;

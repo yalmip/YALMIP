@@ -288,6 +288,23 @@ if ~isinf(upper)
     end
 end
 
+% A feasible box QP is unbounded along a free coordinate whose square
+% has a negative coefficient. Check this before a local solver can
+% return an arbitrarily large iterate as a finite incumbent.
+if isfinite(upper) && ~p.originallyNonlinearConstraints && isempty(p.F_struc) && ...
+        isempty(p.evalMap) && all(p.variabletype<=2) && ~nnz(p.Q) && ~isempty(p.bilinears)
+    z = p.bilinears(:,1);
+    x = p.bilinears(:,2);
+    y = p.bilinears(:,3);
+    ray = x==y & p.c(z)<0 & isinf(p.ub(z)) & (isinf(p.lb(x)) | isinf(p.ub(x)));
+    if any(ray) && ~isempty(setdiff(x(ray),[x(x~=y);y(x~=y)]))
+        timing.total = toc(timing.total);
+        history = struct('lower',-inf,'upper',upper,'solutions',solution_hist);
+        output = bmibnbOutput(p,n_in,x_min,2,0,-inf,history,timing,p.counter);
+        return
+    end
+end
+
 % *************************************************************************
 % If the upper bound solver is capable of solving the original problem,
 % without bilinearizing it first, we might try to get a local solution,

@@ -1,5 +1,11 @@
 function model = setup_fmincon_params(model)
 
+% The evaluation cache is keyed only by x. A new model can have the
+% same starting point and a completely different set of monomials.
+global latest_xevaled latest_x_xevaled
+latest_xevaled = [];
+latest_x_xevaled = [];
+
 monomtable = model.monomtable;
 nonlinearindicies = model.nonlinearindicies;
 linearindicies = model.linearindicies;
@@ -65,6 +71,20 @@ elseif ~isempty(model.evalMap) && ~hasQuadratic
         end
         model.SimpleQuadraticObjective = 1;
     end
+end
+
+if model.SimpleNonlinearObjective && ~model.SimpleLinearObjective && ~model.SimpleQuadraticObjective
+    % Group the factors of each objective monomial consecutively. Storage
+    % is linear in the number of factors, including for large products.
+    terms = nonlinearindicies(model.c(nonlinearindicies)~=0);
+    [variable,term,power] = find(monomtable(terms,linearindicies).');
+    pattern.variable = variable(:);
+    pattern.power = power(:);
+    pattern.term = term(:);
+    pattern.multi = numel(term)>numel(terms);
+    pattern.weight = full(reshape(model.c(terms(term)),[],1)).*power(:);
+    pattern.signomial = any(model.variabletype(terms)>3);
+    model.objectiveDiff = pattern;
 end
 
 model.linearconstraints = isempty(model.Anonlinineq) && isempty(model.Anonlineq) && ~anyCones(model.K);

@@ -157,18 +157,42 @@ elseif strncmpi('quadprog', solver.tag, length('quadprog'))
 end
 
 switch lower(solver.tag)
-    case 'copt'
-        model = yalmip2copt(interfacedata);
+    case {'copt','copt-coptmex','scs','scs-direct','scs-indirect'}
+        % Apply the same preprocessing as the solver interfaces, keeping
+        % the fourth output in its original YALMIP coordinates.
+        conic = interfacedata;
+        isCopt = strncmpi(solver.tag,'copt',4);
+        if ~isempty(conic.ub) && (~isCopt || any(conic.K.s))
+            [conic.F_struc,conic.K] = addStructureBounds(conic.F_struc,conic.K,conic.ub,conic.lb);
+        end
+        [conic,status] = normalizeExponentialCone(conic);
+        if status.problem
+            diagnostic = status;
+            recoverdata = [];
+            return
+        end
+        if isCopt
+            model = yalmip2copt(conic);
+        else
+            model = yalmip2scs(conic);
+        end
 
-    case 'cplex'
+    case 'ecos'
+        [model,status] = yalmip2ecos(interfacedata);
+        if status.problem
+            diagnostic = status;
+            recoverdata = [];
+        end
+
+    case {'cplex','cplex-ibm'}
 
         % Hack to handle CPLEX slow treatment of parameters. Remove all
         % default settings, so optimizer runs fast
         interfacedata.options = prunecplexoptions(interfacedata.options);
         model = yalmip2cplex(interfacedata);
 
-    case 'ecos'
-        model = yalmip2ecos(interfacedata);
+    case {'xpress','xpress-fico'}
+        model = yalmip2xpress(interfacedata);
 
     case 'osqp'
         model = yalmip2osqp(interfacedata);
@@ -217,14 +241,14 @@ switch lower(solver.tag)
     case {'sedumi','sedumi-1.05','sedumi-1.1','sedumi-1.3'}
         model = yalmip2sedumi(interfacedata);
 
-   case {'scs','scs-direct','scs-indirect'}
-        model = yalmip2scs(interfacedata);
-
     case {'powersolver'}
         model = yalmip2powersolver(interfacedata);
 
     case 'csdp'
         model = yalmip2csdp(interfacedata);
+
+    case 'csdp-opti'
+        model = yalmip2opticsdp(interfacedata);
 
     case {'dsdp','dsdp-5'}
         model = yalmip2dsdp(interfacedata);
@@ -262,5 +286,6 @@ switch lower(solver.tag)
         model.options = interfacedata.options.qpip;
 
     otherwise
-        model = [];
+        % Solvers without a dedicated export use the internal model.
+        model = interfacedata;
 end

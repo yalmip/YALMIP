@@ -8,7 +8,11 @@ switch class(varargin{1})
         varargout{1} = all(diff(x) > 0);
 
     case 'sdpvar'
-        varargout{1} = setupMeta(lmi([]), mfilename,varargin{:});
+        if numel(varargin{1})<2
+            varargout{1} = lmi([]);
+        else
+            varargout{1} = setupMeta(lmi([]), mfilename,varargin{:});
+        end
 
     case 'char'
         x = varargin{3};
@@ -16,23 +20,34 @@ switch class(varargin{1})
         x = reshape(x,nx*mx,1);
 
         [M,m] = derivebounds(x);
-        if is(x,'lpcone') & is(x,'integer') & 1+(max(M)-min(m)) == length(x)
+        if is(x,'lpcone') && isIntegerAffineArgument(x,true) && ...
+                1+floor(max(M))-ceil(min(m)) == length(x)
             % Simple permutation of x from given numbers
             n = nx*mx;
             B = binvar(n,n,'full');
-            F = [x == B*(min(m):max(M))', sum(B,1)==1,sum(B,2)==1];            
+            F = [x == B*(ceil(min(m)):floor(max(M)))', sum(B,1)==1,sum(B,2)==1];
         else
-            % Add constraint |x(i)-x(j)| > 1
+            % Scale each discrete difference to an integer row before
+            % enforcing a unit separation. Continuous rows retain the
+            % original one-unit minimum distance.
             pairs = nchoosek(1:nx*mx,2);
-            d = binvar(length(pairs),1);
-            x1 = x(pairs(:,1));
-            x2 = x(pairs(:,2));
-            
-            % d(i) = 0  ==> x1>x2
-            % d(i) = 1  ==> x2>x1
-            
-            F =     (x1 - x2 >= 1-(1+M(pairs(:,2))-m(pairs(:,1))).*d);
-            F = F + (x2 - x1 >= 1-(1+M(pairs(:,1))-m(pairs(:,2))).*(1-d));
+            delta = x(pairs(:,1))-x(pairs(:,2));
+            if isnumeric(delta)
+                % All variables cancelled. A zero difference must still
+                % make the model infeasible.
+                delta = sign(delta);
+                M = ones(size(delta));
+                m = -M;
+            else
+                [delta,~,failed] = normalizeDiscreteRows(delta);
+                if failed
+                    error('YALMIP:alldifferent:UnknownSeparation', ...
+                        'Cannot establish a discrete separation for ALLDIFFERENT.')
+                end
+                [M,m] = derivebounds(delta);
+            end
+            d = binvar(size(pairs,1),1);
+            F = [delta >= 1+(m-1).*d, delta <= -1+(M+1).*(1-d)];
         end
         
         varargout{1} = F;

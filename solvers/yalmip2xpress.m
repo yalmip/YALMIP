@@ -45,21 +45,7 @@ end
 
 % XPRESS assumes semi-continuous variables only can take positive values so
 % we negate semi-continuous violating this
-NegativeSemiVar = [];
-if ~isempty(semicont_variables)
-    NegativeSemiVar = find(lb(semicont_variables) < 0);
-    if ~isempty(NegativeSemiVar)
-        temp = ub(semicont_variables(NegativeSemiVar));
-        ub(semicont_variables(NegativeSemiVar)) = -lb(semicont_variables(NegativeSemiVar));
-        lb(semicont_variables(NegativeSemiVar)) = -temp;
-        if ~isempty(A)
-            A(:,semicont_variables(NegativeSemiVar)) = -A(:,semicont_variables(NegativeSemiVar));
-        end
-        f(semicont_variables(NegativeSemiVar)) = -f(semicont_variables(NegativeSemiVar));
-        H(:,semicont_variables(NegativeSemiVar)) = -H(:,semicont_variables(NegativeSemiVar));
-        H(semicont_variables(NegativeSemiVar),:) = -H(semicont_variables(NegativeSemiVar),:);
-    end
-end
+[NegativeSemiVar,H,f,A,lb,ub] = negateNegativeSemiContVariables(H,f,A,lb,ub,semicont_variables);
 clim = zeros(length(f),1);
 clim(semicont_variables) = lb(semicont_variables);
 

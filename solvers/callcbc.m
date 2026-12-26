@@ -22,9 +22,6 @@ solvertime = toc(solvertime);
 
 % No duals
 D_struc = [];
-if isempty(x)
-    x = zeros(length(c),1);
-end
 
 % Check, currently not exhaustive...
 problem = 0;
@@ -61,5 +58,11 @@ else
     solveroutput = [];
 end
 
+if isempty(x)
+    x = nan(numel(interfacedata.c),1);
+    if problem == 0
+        problem = 9;
+    end
+end
 % Standard interface
 output = createOutputStructure(x(:),[],[],problem,interfacedata.solver.tag,solverinput,solveroutput,solvertime);

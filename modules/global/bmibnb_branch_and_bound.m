@@ -1113,9 +1113,13 @@ function p = addConcavityInfo(p)
 % move over terms from negative quadratic term to linear term
 p.possibleSol = [];
 p.concavityEqualities = [];
-if isempty(p.evalMap) && all(p.variabletype<=2) && nnz(diag(p.nonshiftedQP.Q) < 0) > 0
+% Singleton constraints on products may already have been absorbed into
+% bounds. In that case the endpoints of a factor need not be feasible.
+if ~p.originallyNonlinearConstraints && isempty(p.evalMap) && all(p.variabletype<=2) && nnz(diag(p.nonshiftedQP.Q) < 0) > 0
     
     j = find(diag(p.nonshiftedQP.Q) < 0);
+    % The endpoint identity must have finite coefficients.
+    j = j(isfinite(p.lb(j)+p.ub(j)) & isfinite(p.lb(j).*p.ub(j)));
     if size(p.F_struc,1) > 0
         % Only keep those that are unconstrained (besides being bounded)
         usedInConstraints = find(any(p.F_struc(:,2:end),1));

@@ -81,6 +81,20 @@ for s = [-1 1]
 end
 end
 
+function testScaledIntegerArguments(testCase)
+v = (-3:3)';
+x = sdpvar(numel(v),1);
+u = sdpvar(numel(v),1);
+% The variables are declared integer after constructing the expressions.
+% Neither singleton bounds nor a particular objective may resolve a tie.
+a = [x/2 (2*x+1)/6];
+b = [v/2 (2*v+1)/6];
+z = [floor(a) ceil(a) round(a) fix(a) mod(a,-1) rem(a,1) round(x/20,1)];
+F = [integer(x),-5<=x<=5,x+u==v,x-u==v];
+checkBothDirections(testCase,F,z, ...
+    [floor(b) ceil(b) round(b) fix(b) mod(b,-1) rem(b,1) round(v/20,1)]);
+end
+
 function checkBothDirections(testCase,F,expressions,expected)
 z = sdpvar(size(expected,1),size(expected,2),'full');
 for direction = [-1 1]

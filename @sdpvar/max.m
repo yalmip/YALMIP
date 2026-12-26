@@ -17,8 +17,8 @@ function [y,loc] = max(varargin)
 % See built-in MAX for syntax.
 
 % To simplify code flow, code for different #output/inputs
-if nargout == 2
-    [y,loc] = max_with_loc(varargin{:});
+if nargout == 2 || (nargin~=2 && ~isreal(varargin{1}))
+    [y,loc] = max_with_loc('descend',varargin{:});
     return
 end
         

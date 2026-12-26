@@ -51,16 +51,13 @@ switch class(varargin{1})
 
         % t = rem(x,y), i.e. t = x - n*y, n = fix(x/y)
         % Changing the divisor sign leaves the remainder unchanged.
-        d = abs(y);
-        width = d;
-        if d==fix(d) && isIntegerAffineArgument(x,true)
-            width = d-1;
-        end
+        [a,d,discrete] = discreteScalarRatio(x,abs(y));
+        width = d-discrete;
         if width==0
             F = (t == 0);
         else
             n = intvar(1,1);
-            F = [t == x-d*n,truncatedQuotientBounds(x,n,d,width)];
+            F = [t == x-abs(y)*n,truncatedQuotientBounds(a,n,d,width)];
         end
 
         varargout{1} = F;

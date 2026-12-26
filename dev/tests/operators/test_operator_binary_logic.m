@@ -77,6 +77,18 @@ for v = [0 1]
 end
 end
 
+function testEqualityActivationBand(testCase)
+ops = sdpsettings('solver','intlinprog','verbose',0);
+x = sdpvar(4,1);
+b = binvar(4,1);
+for tol = [-.01 .01]
+    F = [-1<=x<=1,implies(x==0,b,tol),x==[0;-.005;.005;.02]];
+    sol = optimize(F,sum(b),ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(b),[1;1;1;0],'AbsTol',1e-8);
+end
+end
+
 function testBinaryProductComparisons(testCase)
 ops = sdpsettings('solver','intlinprog','verbose',0);
 b = binvar(4,1);

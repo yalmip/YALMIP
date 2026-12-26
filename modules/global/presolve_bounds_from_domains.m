@@ -10,6 +10,28 @@ for i = 1:length(signomials)
     model.lb(fractional) = max(0,model.lb(fractional));
 end
 
+if ~isempty(signomials) && model.K.f
+    % A denominator x cannot vanish. Reduce x*(a+b'*y)=0 to a+b'*y=0
+    % so an arbitrarily small x cannot hide a violation from the local
+    % solver. This imposes no artificial lower bound on |x|.
+    active = any(model.F_struc(:,1+signomials),1) | model.c(signomials)'~=0;
+    denominator = any(model.monomtable(signomials(active),:)<0,1);
+    for i = find(model.F_struc(1:model.K.f,1)==0)'
+        row = model.F_struc(i,2:end);
+        used = find(row);
+        x = used(model.variabletype(used)==0);
+        if ~isscalar(x) || ~denominator(x) || numel(used)<2 || any(model.variabletype(used)>2)
+            continue
+        end
+        products = used(used~=x);
+        factors = model.monomtable(products,:);
+        if all(factors(:,x)>0)
+            factors(:,x) = factors(:,x)-1;
+            model.F_struc(i,:) = [row(x) row(products)*factors];
+        end
+    end
+end
+
 % The evaluation based operators can communicate the domain (although
 % this really should be available via domain constraints anyway)
 % The operator model can however also include range constraints, which we

@@ -32,7 +32,7 @@ for i = 1:length(xint)
 end
 
 if options.lpsolve.scalemode~=0
-    lp_solve('set_scaling', lp, scalemode);
+    lp_solve('set_scaling', lp, options.lpsolve.scalemode);
 end
 
 % for i = 1:length(sos)

@@ -90,7 +90,7 @@ if any(p_cut.ub+1e-8<p_cut.lb)
     cost = inf;
 else
     % We are solving relaxed problem (penbmi might be local solver)
-    p_cut.monomtable = eye(length(p_cut.c));
+    p_cut.monomtable = speye(length(p_cut.c));
     
     % If lower solver can handle convex quadratic, we should exploit
     if p.solver.lowersolver.objective.quadratic.convex && ~isempty(p.shiftedQP)
@@ -200,8 +200,7 @@ else
             p_cut.linearindicies = 1:length(p.c);
             p_cut.nonlinearindicies = [];
             p_cut.variabletype = zeros(1,length(p.c));
-            p_cut.monomtable = speye(length(p.c));
-            p_cut.deppattern = eye(length(p.c));
+            p_cut.deppattern = p_cut.monomtable;
             p_cut.linears = 1:length(p.c);
             p_cut.bilinears = [];
             p_cut.nonlinears = [];

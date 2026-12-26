@@ -1,43 +1,36 @@
-function ecosmodel = yalmip2ecos(model)
+function [ecosmodel,status,K] = yalmip2ecos(model)
 
-% Retrieve needed data
+if ~isempty(model.ub)
+    [model.F_struc,model.K] = addStructureBounds(model.F_struc,model.K,model.ub,model.lb);
+end
+[model,status] = normalizeExponentialCone(model);
+K = model.K;
+if status.problem
+    ecosmodel = [];
+    return
+end
 F_struc = model.F_struc;
-c       = model.c;
-K       = model.K;
-ub      = model.ub;
-lb      = model.lb;
-
-% *********************************************
-% Bounded variables converted to constraints
-% N.B. Only happens when caller is BNB
-% *********************************************
-if ~isempty(ub)
-    [F_struc,K] = addStructureBounds(F_struc,K,ub,lb);
+opts = model.options.ecos;
+opts.verbose = model.options.verbose~=0;
+if ~isempty(model.binary_variables)
+    opts.bool_vars_idx = model.binary_variables;
+end
+if ~isempty(model.integer_variables)
+    opts.int_vars_idx = model.integer_variables;
 end
 
-if any(K.f)
-    b = -full(F_struc(1:K.f,1));
-    A = F_struc(1:K.f,2:end);
-    h = full(F_struc(1+K.f:end,1));        
-    G = -F_struc(1+K.f:end,2:end);
-else
-    A = [];
-    b = [];
-    h = full(F_struc(:,1));
-    G = -F_struc;
-    G(:,1)=[];  
+ecosmodel.opts = opts;
+ecosmodel.c = full(model.c);
+ecosmodel.A = -F_struc(1:K.f,2:end);
+ecosmodel.b = full(F_struc(1:K.f,1));
+ecosmodel.dims.l = K.l;
+ecosmodel.dims.q = K.q(K.q>0);
+rows = K.f+1:size(F_struc,1);
+if K.e
+    % ECOS orders each exponential cone as [x,z,y].
+    ecosmodel.dims.e = K.e;
+    idx = reshape(K.l+sum(K.q)+(1:3*K.e),3,[]);
+    rows(idx) = rows(idx([1 3 2],:));
 end
-
-dims.l = K.l;
-if ~any(K.q)
-    dims.q = [];
-else
-    dims.q = K.q;
-end
-
-ecosmodel.A = A;
-ecosmodel.b = b;
-ecosmodel.G = G;
-ecosmodel.h = h;
-ecosmodel.c = c;
-ecosmodel.dims = dims;
+ecosmodel.G = -F_struc(rows,2:end);
+ecosmodel.h = full(F_struc(rows,1));

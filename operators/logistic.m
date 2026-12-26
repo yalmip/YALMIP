@@ -39,6 +39,11 @@ switch class(varargin{1})
 end
 
 function g = derivative(x)
+if isa(x,'sdpvar')
+    % A smooth symbolic expression permits higher derivatives at zero.
+    g = logistic(x).*logistic(-x);
+    return
+end
 % The positive tail still has a nonzero slope when logistic(x) rounds to 1.
 t = exp(-abs(x));
 g = t./(1+t).^2;

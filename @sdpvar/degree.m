@@ -77,6 +77,13 @@ if ~vector
 end
 
 % Each row of powers corresponds to a column of the coefficient basis.
+if size(powers,2)==1
+    % Group the active monomials by element, including the constant
+    % column when present. A zero element has degree zero.
+    [row,term] = find(p.basis(:,2-constant:end));
+    deg = accumarray(row(:),full(powers(term(:))),[numel(p) 1],reduce,0);
+    return
+end
 B = p.basis(:,2-constant:end).';
 deg = zeros(numel(p),size(powers,2));
 for i = 1:numel(p)

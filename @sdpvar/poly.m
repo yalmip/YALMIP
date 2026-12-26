@@ -29,7 +29,7 @@ for k = n: -1: 1,
   C = toeplitz (ci, [1 zeros(1,n-k)]);
   p = C * p;
 end
-p = p';
+p = p.';
 
 if nargin >= 2,
     p = extsubsref(p,n+1-r);

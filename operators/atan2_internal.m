@@ -22,6 +22,10 @@ end
 
 function df = derivative(x)
 
+if isa(x,'sdpvar')
+    df = [x(2);-x(1)]./(x(1)^2+x(2)^2);
+    return
+end
 % Scale before squaring to avoid overflow and underflow. The callback
 % argument order is [y,x], so the numerator is [x;-y].
 scale = max(abs(x));

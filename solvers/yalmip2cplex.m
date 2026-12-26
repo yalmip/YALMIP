@@ -33,10 +33,13 @@ else
     bineq = [];
 end
 
-% CPLEX assumes semi-continuous variables only can take negative values so
-% we negate semi-continuous violating this
+% The cone quadratics involve only the appended variables. The original
+% coordinates occur in Aineq, the objective, and the warm start.
 if ~isempty(semicont_variables)
-    [NegativeSemiVar,H,f,Aineq,lb,ub,semicont_variables] = negateNegativeSemiContVariables(H,f,Aineq,lb,ub,semicont_variables,[]);
+    [NegativeSemiVar,H,f,Aineq,lb,ub] = negateNegativeSemiContVariables(H,f,Aineq,lb,ub,semicont_variables);
+    if ~isempty(x0)
+        x0(NegativeSemiVar,:) = -x0(NegativeSemiVar,:);
+    end
 else
     NegativeSemiVar = [];
 end

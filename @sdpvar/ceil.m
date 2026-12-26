@@ -31,13 +31,14 @@ switch class(varargin{1})
                 t = varargin{2};
                 X = varargin{3};
                 
-                if isIntegerAffineArgument(X,true)
+                [a,d,discrete] = discreteScalarRatio(X,1);
+                if discrete && d==1
                     F = (t == X);
                 else
-                    F = [X <= t <= X+1, integer(t)];
-                    [M,m,unbounded] = derivebounds(X);
+                    F = [0 <= d*t-a <= d-discrete, integer(t)];
+                    [M,m,unbounded] = derivebounds(a);
                     if ~unbounded
-                        F = [F, ceil(m) <= t <= ceil(M)];
+                        F = [F, ceil(m/d) <= t <= ceil(M/d)];
                     end
                 end
                         

@@ -130,11 +130,13 @@ switch settype(X)
         
     case 'equality'
         [X,discrete] = normalizeDiscreteRows(reshape(sdpvar(X),[],1));
-        % Equality is the intersection of two half-spaces. Apply a
-        % tolerance band only to rows without a proven integer gap.
-        tol = zero_tolerance*double(~discrete);
+        % An equality has a symmetric activation band. Keep the existing
+        % one-percent feasibility margin at either edge. Discrete rows
+        % use their exact unit gap instead.
+        radius = abs(zero_tolerance);
+        tol = radius*double(~discrete);
         d = binvar(length(X),2,'full');
-        F = linearnegativeconstraint_implies_binary([-tol-X;X-tol],d(:),[],[],zero_tolerance/100,[discrete;discrete]);
+        F = linearnegativeconstraint_implies_binary([-tol-X;X-tol],d(:),[],[],radius/100,[discrete;discrete]);
         if length(X)==length(Y)
             F = [F, Y >= d(:,1)+d(:,2)-1];
         elseif length(Y)==1

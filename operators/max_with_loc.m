@@ -1,11 +1,11 @@
-function [y,loc] = max_with_loc(varargin)
+function [y,loc] = max_with_loc(direction,varargin)
 
-% Called from max to handle case when user wants location index
+% MAX and MIN select the first element in the requested order.
 
 X = varargin{1};
-if nargin==1
+if nargin==2
     dim = 1+(size(X,1)==1);
-elseif nargin==3 && isempty(varargin{2})
+elseif nargin==4 && isempty(varargin{2})
     dim = varargin{3};
     validateattributes(dim,{'numeric'},{'scalar','integer','positive'});
 else
@@ -17,9 +17,9 @@ if dim>2 || size(X,dim)==1
     return
 end
 
-% Descending stable sort gives the first occurrence when evaluating
+% A stable sort gives the first occurrence when evaluating
 % assigned data. The integer sort model allows either order at a tie.
-[values,indices] = sort(X,dim,'descend');
+[values,indices] = sort(X,dim,direction);
 if dim==1
     y = values(1,:);
     loc = indices(1,:);
