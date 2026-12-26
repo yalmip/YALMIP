@@ -174,7 +174,9 @@ elseif isequal(subs.type,'{}')
                         temp = temp(:);
                         suppliedData(j) = 0;
                     else
-                        if size(data, 3) > 1
+                        % Fold all pages into the last subscript, even if
+                        % dimension three is one. Sparse data require two.
+                        if ndims(data)>2
                             temp = data(:,left(j):self.diminOrig{j}(2)+left(j)-1,:);
                         else
                             temp = data(:,left(j):self.diminOrig{j}(2)+left(j)-1);

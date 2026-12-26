@@ -5,6 +5,10 @@ tempF = model.F_struc;
 tempK = model.K;
 tempx0 = model.x0;
 model = yalmip2nonlinearsolver(model);
+if model.hasForbidden && any(model.lb>model.ub)
+    output = createOutputStructure(nan(numel(model.c),1),[],[],1,model.solver.tag,[],[],0);
+    return
+end
 
 %% Try to propagate initial values now that nonlinear evaluation logic is
 %% set up. Do this if some of the intials are nan
@@ -93,6 +97,24 @@ else
 end
 solvertime = toc(solvertime);
 
+if flag>0 && ~isempty(model.isolatedEndpoints) && isempty(model.lift)
+    % With only -1 and 1 admissible, even a small constraint tolerance
+    % can give a complex objective. Check the exact point before using it.
+    candidate = xout;
+    k = model.isolatedEndpoints;
+    candidate(k) = sign(candidate(k));
+    tol = optimget(model.options.fmincon,'TolCon',1e-6);
+    if all(abs(candidate-xout)<=tol) && ...
+            (isempty(model.A) || all(model.A*candidate-model.b<=tol)) && ...
+            (isempty(model.Aeq) || all(abs(model.Aeq*candidate-model.beq)<=tol))
+        [ineq,eq] = fmincon_con(candidate,model);
+        if all(ineq<=tol) && all(abs(eq)<=tol)
+            xout = candidate;
+            fmin = fmincon_fun(xout,model);
+        end
+    end
+end
+
 if ~isempty(xout) && ~isempty(model.lift);
     x = zeros(length(model.linearindicies),1);
     x(model.lift.linearIndex) = xout;
@@ -126,6 +148,16 @@ else
                 problem = 5;
             end
         end
+    end
+end
+
+% A nonlinear feasibility tolerance can leave the final iterate inside
+% a forbidden interval. Real-valued trial evaluations are insufficient
+% to certify a real solution there.
+if problem==0 && model.hasForbidden
+    z = model.callbackCache.evaluate(x(model.linearindicies),model);
+    if ~outsideForbiddenRegions(model,z) || any(~isfinite(z(model.evalVariables)))
+        problem = 5;
     end
 end
 

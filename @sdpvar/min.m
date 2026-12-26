@@ -67,6 +67,11 @@ switch nargin
         
         X = varargin{1};
         Y = varargin{2};
+        if (~isa(X,'sdpvar') && ndims(X)>2) || (~isa(Y,'sdpvar') && ndims(Y)>2)
+            [X,Y,dim] = expandNDElements(X,Y);
+            y = reshape(min(X,Y),dim);
+            return
+        end
         [nx,mx] = size(X);
         [ny,my] = size(Y);
         if ~((nx*mx==1) | (ny*my==1))
@@ -97,6 +102,11 @@ switch nargin
         % Each row is an independent minimum. Keep numeric pairs and
         % infinities out of the operator map, as for a scalar reduction.
         pairs = [reshape(X,[],1) reshape(Y,[],1)];
+        if ~isreal(pairs)
+            % Complex reductions keep both components of the selected value.
+            y = reshape(min(pairs,[],2),nx,mx);
+            return
+        end
         B = getbase(pairs);
         if any(~isfinite(B(:,1)))
             elements = cell(nx*mx,1);

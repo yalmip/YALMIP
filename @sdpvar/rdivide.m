@@ -1,17 +1,18 @@
 function y = rdivide(X,Y)
 %RDIVIDE (overloaded)
 
-% Check dimensions
-[nx,mx] = size(X);
-[ny,my] = size(Y);
-if ~((prod(size(X))==1) | (prod(size(Y))==1))
-    if ~((nx==ny & (mx ==my)))
-        error('Matrix dimensions must agree.')
-    end
+sx = size(X);
+sy = size(Y);
+if numel(sx)>2 || numel(sy)>2
+    [X,Y,dim] = expandNDElements(X,Y);
+    y = reshape(X./Y,dim);
+    return
+elseif prod(sx)~=1 && prod(sy)~=1 && any(sx~=sy)
+    error('Matrix dimensions must agree.')
 end
 
 % Quick exit for simple case X/scalar
-if isnumeric(Y) & prod(size(Y))==1
+if isnumeric(Y) && prod(sy)==1
     y = X;
     y.basis = y.basis/Y;
     % Reset info about conic terms
@@ -25,13 +26,11 @@ if isa(X,'sdpvar') & isnumeric(Y)
 end
 
 % normalize scalar./matrix and matrix./scalar
-[nx,mx] = size(X);
-[ny,my] = size(Y);
-if prod(size(X)) == 1 & prod(size(Y))~=1
-    X = repmat(X,ny,my);
+if prod(sx)==1 && prod(sy)~=1
+    X = repmat(X,sy);
 end;
-if prod(size(Y)) == 1 & prod(size(X))~=1
-    Y = repmat(Y,nx,mx);
+if prod(sy)==1 && prod(sx)~=1
+    Y = repmat(Y,sx);
 end
 
 % power is optimized already for simple cases

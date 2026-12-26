@@ -1,4 +1,8 @@
-function F = nnz_internal(z,x,direction)
+function F = nnz_internal(z,x,direction,continuousGap)
+
+if nargin<4
+    continuousGap = 1e-3;
+end
 
 % For c+a*b with b binary, the indicator of a nonzero entry is itself
 % affine in b. Evaluate it at both endpoints before applying any tolerance.
@@ -53,7 +57,7 @@ switch direction
         end
         du = reshape(du,nx*mx,1);
         dd = reshape(dd,nx*mx,1);
-        gap = 1e-3*ones(length(left),1);
+        gap = continuousGap*ones(length(left),1);
         gap(discrete(left)) = 1;
         du = du(left);
         dd = dd(left);

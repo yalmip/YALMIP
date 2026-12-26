@@ -88,6 +88,11 @@ switch nargin
         
         % Ok, done with error checks etc.
         Z = [reshape(X,1,[]);reshape(Y,1,[])];
+        if ~isreal(Z)
+            % Complex reductions keep both components of the selected value.
+            y = reshape(max(Z,[],1),nx,mx);
+            return
+        end
         y = yalmip('define','max_internal',Z);
         reDeclareForBinaryMax(y,Z);
         y = reshape(y,nx,mx);

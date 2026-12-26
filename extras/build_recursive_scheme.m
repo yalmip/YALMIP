@@ -1,115 +1,56 @@
-function model = build_recursive_scheme(model);
-
-model.evaluation_scheme = [];
-model.deppattern = model.monomtable | model.monomtable;
-
-% Figure out arguments in all polynomials & signomials. This info is
-% used on several places, so we might just as well save it
+function model = build_recursive_scheme(model)
+% Schedule monomials and callbacks in dependency order. A monomial row
+% lists its factors, while a callback row starts with its own variable.
+model.evaluation_scheme = {};
 model.monomials = find(model.variabletype);
-model.monomialMap = cell(length(model.monomials),1);
-model.evaluation_scheme = [];
-%M = model.monomtable(model.monomials,:);
-MM= model.monomtable(model.monomials,:)';
-for i = 1:length(model.monomials)
- %   model.monomialMap{i}.variableIndex = find(model.monomtable(model.monomials(i),:));
- %   model.monomialMap{i}.variableIndex = find(M(i,:));
-    model.monomialMap{i}.variableIndex = find(MM(:,i));
+nmon = numel(model.monomials);
+D = model.monomtable~=0;
+factors = D(model.monomials,:).';
+model.monomialMap = cell(nmon,1);
+for i = 1:nmon
+    model.monomialMap{i}.variableIndex = find(factors(:,i));
 end
-
-if ~isempty(model.evalMap)
-
-    remainingEvals  = ones(1,length(model.evalVariables));
-    remainingMonoms = ones(1,length(model.monomials));
-    model = recursive_call(model,remainingEvals,remainingMonoms);
-
-    % Define a dependency structure 
-    % (used to speed up Jacobian computations etc)
-    model.isevalVariable = zeros(1,size(model.monomtable,1));
-    model.isevalVariable(model.evalVariables) = 1;
-    compute_depenedency = 1:size(model.monomtable,1);
-    % remove purely linear variables, dependency is already computed
-    compute_depenedency = setdiff(compute_depenedency,setdiff(find(model.variabletype==0),model.evalVariables));
-    if isequal(model.evaluation_scheme{1}.group,'monom')
-        % This first level of monomials are simply defined by the monomial
-        % table, hence dependency is already computed
-        compute_depenedency = setdiff(compute_depenedency,model.monomials(model.evaluation_scheme{1}.variables));        
-    end
-    for i = compute_depenedency
-        k = depends_on(model,i);
-        model.deppattern(i,k) = 1;
-    end
-else
-    % Only monomials
-    model.evaluation_scheme{1}.group = 'monom';
-    model.evaluation_scheme{1}.variables = 1:nnz(model.variabletype);
-end
-
-function r = depends_on(model,k)
-if model.variabletype(k)
-    vars = find(model.monomtable(k,:));
-    r = vars;
-    for i = 1:length(vars)
-        r = [r depends_on(model,vars(i))];
-    end
-elseif model.isevalVariable(k)%ismember(k,model.evalVariables)
-    j = find(k == model.evalVariables);
-    r = [];
-    for i = 1:length(model.evalMap{j}.variableIndex)
-        argument = model.evalMap{j}.variableIndex(i);        
-        r = [r argument depends_on(model,argument)];
-    end
-else
-    r = k;
-end
-
-function model = recursive_call(model,remainingEvals,remainingMonoms)
-
-if ~any(remainingEvals) & ~any(remainingMonoms)
+if isempty(model.evalMap)
+    model.evaluation_scheme{1} = struct('group','monom','variables',1:nmon);
+    model.deppattern = D;
     return
 end
 
-stillE = find(remainingEvals);
-stillM = find(remainingMonoms);
-    
-% Extract arguments in first layer
-if any(remainingEvals)
-    for i = 1:length(model.evalMap)
-        composite_eval_expression(i) = any(ismembcYALMIP(model.evalMap{i}.variableIndex,model.evalVariables(stillE)));
-        composite_eval_expression(i) = composite_eval_expression(i) | any(ismembcYALMIP(model.evalMap{i}.variableIndex,model.monomials(stillM)));
+n = size(D,1);
+model.isevalVariable = zeros(1,n);
+model.isevalVariable(model.evalVariables) = 1;
+outputs = [model.monomials(:)' model.evalVariables(:)'];
+inputs = cellfun(@(m) reshape(m.variableIndex,1,[]),model.evalMap,'UniformOutput',false);
+rows = repelem(1:numel(inputs),reshape(cellfun(@numel,inputs),1,[]));
+callbacks = sparse(rows,[inputs{:}],1,numel(inputs),n);
+direct = [double(factors.');callbacks];
+pending = true(numel(outputs),1);
+while any(pending)
+    ready = pending & ~any(direct(:,outputs(pending)),2);
+    if ~any(ready)
+        error('YALMIP:RecursiveScheme:Cycle','Cyclic dependency in nonlinear expressions.');
     end
-end
-if any(remainingMonoms)    
-    if issorted(model.evalVariables(stillE))
-        for i = 1:length(model.monomials)
-    %    composite_monom_expression(i) = any(ismember(model.monomialMap{i}.variableIndex,model.monomials(stillM)));
-    %    composite_monom_expression(i) = composite_monom_expression(i) | any(ismember(model.monomialMap{i}.variableIndex,model.evalVariables(stillE)));    
-        composite_monom_expression(i) = any(ismembcYALMIP(model.monomialMap{i}.variableIndex,model.evalVariables(stillE)));
+    % Preserve the evaluation order within a level. The derivative code
+    % uses a separate rule for the first group of monomials.
+    monomials = find(ready(1:nmon))';
+    evals = find(ready(nmon+1:end))';
+    if ~isempty(monomials)
+        model.evaluation_scheme{end+1} = struct('group','monom','variables',monomials);
     end
+    if ~isempty(evals)
+        model.evaluation_scheme{end+1} = struct('group','eval','variables',evals);
+    end
+
+    % Propagate each input's completed dependency row once per level.
+    % Recursive traversal revisits shared subexpressions along every path.
+    out = outputs(ready);
+    edges = direct(ready,:);
+    if all(pending)
+        D(out,:) = D(out,:) | edges;
     else
-    for i = 1:length(model.monomials)
-    %    composite_monom_expression(i) = any(ismember(model.monomialMap{i}.variableIndex,model.monomials(stillM)));
-    %    composite_monom_expression(i) = composite_monom_expression(i) | any(ismember(model.monomialMap{i}.variableIndex,model.evalVariables(stillE)));    
-        composite_monom_expression(i) = any(ismember(model.monomialMap{i}.variableIndex,model.evalVariables(stillE)));
+        D(out,:) = D(out,:) | edges | (edges*D);
     end
-    end
+    pending(ready) = false;
 end
-
-% Bottom layer
-if ~isempty(model.monomials) & any(remainingMonoms)
-    if ~isempty(find(~composite_monom_expression & remainingMonoms))
-        model.evaluation_scheme{end+1}.group = 'monom';
-        model.evaluation_scheme{end}.variables = find(~composite_monom_expression & remainingMonoms);
-    end
-    remainingMonoms = composite_monom_expression & remainingMonoms;
+model.deppattern = D;
 end
-
-% Bottom layer
-if ~isempty(model.evalMap) & any(remainingEvals)
-    if ~isempty(find(~composite_eval_expression & remainingEvals));
-        model.evaluation_scheme{end+1}.group = 'eval';
-        model.evaluation_scheme{end}.variables = find(~composite_eval_expression & remainingEvals);
-    end
-    remainingEvals = composite_eval_expression & remainingEvals;
-end
-
-model = recursive_call(model,remainingEvals,remainingMonoms);

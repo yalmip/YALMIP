@@ -88,6 +88,7 @@ end
 % variable. The solver sees only the independent variables, so preserve
 % such bounds as constraint rows before projecting the box below. Fixed
 % expressions already have an equality above.
+forbidden = [];
 if ~isempty(nonlinearindicies) && ~isempty(lb) && ~isempty(ub)
     j = nonlinearindicies(lb(nonlinearindicies)~=ub(nonlinearindicies));
     L = -inf(length(c),1);
@@ -125,6 +126,10 @@ if ~isempty(nonlinearindicies) && ~isempty(lb) && ~isempty(ub)
     end
     for k = 1:numel(model.evalMap)
         map = model.evalMap{k};
+        % Secondary outputs of a shared callback can omit its properties.
+        if isfield(map,'properties') && isfield(map.properties,'forbidden') && ~isempty(map.properties.forbidden)
+            forbidden(end+1) = k;
+        end
         arg = map.variableIndex;
         out = map.computes;
         if ~isscalar(arg) || ~isscalar(out) || ~isfield(map.properties,'bounds') || ...
@@ -238,6 +243,57 @@ if any(model.variabletype == 4)
     x0(inverse & x0==0 & ub>=1) = 1;
 end
 
+% A box can leave just one of the two real branches. Tighten before
+% passing bounds to the solver and keep its start out of the gap.
+model.hasForbidden = ~isempty(forbidden);
+model.isolatedEndpoints = [];
+for i = forbidden
+    map = model.evalMap{i};
+    gap = map.properties.forbidden;
+    if strcmp(map.fcn,'acoth')
+        % The endpoints are poles, unlike those of asec and acsc.
+        gap = gap + [-eps(gap(1)) eps(gap(2))];
+    elseif any(strcmp(map.fcn,{'asec','acsc'}))
+        % Off the real branches the evaluator takes the real part, which
+        % is constant on either side of zero. Keep trial gradients real.
+        derivative = map.properties.derivative;
+        model.evalMap{i}.properties.derivative = @(x) inverseTrigDerivative(x,derivative);
+    end
+    args = map.variableIndex;
+    if isequal(map.properties.forbidden,[-1 1])
+        % A squared input has the same excluded interval as its base.
+        % Its midpoint at zero would also have a zero constraint gradient.
+        squares = model.variabletype(args)==2;
+        args(squares) = model.QuadraticsList(args(squares),1);
+    end
+    for k = find(ismember(linearindicies,args))
+        if ub(k)<gap(2)
+            ub(k) = min(ub(k),gap(1));
+        elseif lb(k)>gap(1)
+            lb(k) = max(lb(k),gap(2));
+        end
+        if lb(k)>ub(k)
+            continue
+        end
+        if x0(k)>=gap(1) && x0(k)<=gap(2)
+            % For a disconnected box, prefer the nearer branch and
+            % retain both in the model. Start away from singular slopes.
+            if ub(k)<gap(2) || (lb(k)<gap(1) && (ub(k)==gap(2) || x0(k)<mean(gap)))
+                x0(k) = gap(1)-min(1,(gap(1)-lb(k))/2);
+            else
+                x0(k) = gap(2)+min(1,(ub(k)-gap(2))/2);
+            end
+        end
+        if lb(k)>=gap(1) && ub(k)<=gap(2) && any(strcmp(map.fcn,{'asec','acsc'}))
+            % There are no admissible directions at isolated endpoints.
+            model.evalMap{i}.properties.derivative = @(x) 0;
+            if lb(k)<ub(k)
+                model.isolatedEndpoints(end+1) = k;
+            end
+        end
+    end
+end
+
 model.A = A;
 model.b = b;
 model.Aeq = Aeq;
@@ -308,3 +364,10 @@ function g = zeroWeightDerivative(x,derivative,omit)
 x(omit) = 1;
 g = derivative(x);
 g(omit) = 0;
+
+function g = inverseTrigDerivative(x,derivative)
+if abs(x)<1
+    g = 0;
+else
+    g = derivative(x);
+end

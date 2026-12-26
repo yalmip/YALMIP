@@ -52,7 +52,7 @@ if any(p.K.p)
         if any(~isfinite(zi))
             slack = -inf;
         else
-            radius = max(0,zi(1))^a*max(0,zi(2))^(1-a);
+            radius = powerConeRadius(max(0,zi(1)),max(0,zi(2)),a);
             slack = min([zi(1:2);radius-norm(zi(3:end-1))]);
         end
         detailed.p = [detailed.p;slack];
@@ -71,3 +71,25 @@ if any(p.K.s)
 end
 detailed.b = min([p.ub-x;x-p.lb]);
 res = [res;detailed.b];
+
+function r = powerConeRadius(x,y,a)
+% Two independently rounded powers can put an exact boundary point
+% outside the cone. Keep the axes and equal-coordinate identity exact.
+if x==y || a==1
+    r = x;
+elseif a==0
+    r = y;
+elseif x==0 || y==0
+    r = 0;
+elseif a==.5
+    % Take one square root, without overflowing or underflowing x*y.
+    [fx,ex] = log2(full(x));
+    [fy,ey] = log2(full(y));
+    e = ex+ey;
+    r = pow2(sqrt(fx*fy*2^mod(e,2)),floor(e/2));
+else
+    % Form the two powers directly. Taking x/y can lose a boundary
+    % point even when both individual powers are exactly representable.
+    r = x^a*y^(1-a);
+    r = min(max(x,y),max(min(x,y),r));
+end

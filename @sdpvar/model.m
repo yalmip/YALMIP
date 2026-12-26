@@ -85,6 +85,16 @@ if ~isempty(properties)
     if isequal(properties{1}.model,'callback')
         [F_normalizing,normalizer,argument] = NormalizeCallback(method,extstruct.var,extstruct.arg{:},options.warmstart);
         F = F + F_normalizing;
+        % Model both real branches, including for solvers that do not
+        % inspect the operator's forbidden interval during presolve.
+        gap = properties{1}.forbidden;
+        if ~isempty(gap)
+            input = normalizer;
+            if isempty(input)
+                input = argument;
+            end
+            F = [F,(input(:)-gap(1)).*(input(:)-gap(2))>=0];
+        end
         if ~isempty(normalizer)
             if ~isempty(properties{1}.domain)
                 if ~isinf(properties{1}.domain(1))

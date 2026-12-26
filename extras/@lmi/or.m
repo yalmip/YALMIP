@@ -1,9 +1,11 @@
 function varargout = or(varargin)
 %OR (overloaded)
 
-% Models OR using a nonlinear operator definition
 if nargin == 1
     varargout{1} = varargin{1};
+elseif ischar(varargin{1})
+    [varargout{1:nargout}] = constraintDisjunction(varargin{:});
 else
-    varargout{1} = (yalmip('define','lmior',varargin{:}) == 1);
+    % Keep list OR a constraint, backed by a reusable binary indicator.
+    varargout{1} = (constraintDisjunction(varargin{:}) == 1);
 end

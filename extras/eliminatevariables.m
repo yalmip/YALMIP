@@ -86,6 +86,13 @@ end
 removethese = model.removethese;
 keepingthese = model.keepingthese;
 
+if ~isempty(model.K.sos) && ~isempty(model.K.sos.variables)
+    model = substituteSOS(model,monomvalue);
+    if model.infeasible
+        return
+    end
+end
+
 if ~isempty(callbackInputs)
     % A callback of both parameters and decisions still needs one input
     % column per argument in its original order. Keep the corresponding
@@ -361,11 +368,13 @@ if isfield(model,'extended_variables') && ~isempty(model.extended_variables)
     model.extended_variables = find(ismember(keptvariablesIndex,model.extended_variables));
 end
 if ~isempty(model.K.sos)
-    if ~isempty(model.K.sos.variables)
-        for i = 1:length(model.K.sos.variables)
-            temp=ismember(keptvariablesIndex,model.K.sos.variables{i});
-            model.K.sos.variables{i} = find(temp);            
+    for i = 1:numel(model.K.sos.variables)
+        % Map each member in place so the corresponding weights still match.
+        [found,indices] = ismember(model.K.sos.variables{i},keptvariablesIndex);
+        if ~all(found)
+            error('YALMIP:optimizer:UnsupportedSOSMember','An SOS member must be an individual variable.');
         end
+        model.K.sos.variables{i} = indices;
     end
 end
 
@@ -410,6 +419,82 @@ if ~model.solver.objective.signomial && any(model.variabletype == 4)
         model.monomtable(i,:) = 0;
         model.monomtable(i,i) = 1;
     end
+end
+
+function model = substituteSOS(model,values)
+% Project each set onto its surviving members. Fixed zeros still separate
+% their neighbors in the original SOS2 order.
+sos = model.K.sos;
+removed = false(numel(values),1);
+removed(model.removethese) = true;
+forceZero = false(numel(values),1);
+drop = false(size(sos.type));
+for i = 1:numel(sos.variables)
+    members = sos.variables{i}(:);
+    fixed = removed(members);
+    if ~any(fixed)
+        continue
+    end
+    if any(~isfinite(values(members(fixed))))
+        model.infeasible = 1;
+        model.invalidParameters = true;
+        return
+    end
+    weights = sos.weight{i}(:);
+    if sos.type(i)=='2' || sos.type(i)==2
+        [weights,order] = sort(weights);
+        members = members(order);
+        fixed = fixed(order);
+        active = find(fixed & values(members)~=0);
+        if numel(active)>2 || (numel(active)==2 && diff(active)>1)
+            model.infeasible = 1;
+            return
+        end
+        free = find(~fixed);
+        for k = active(:)'
+            forceZero(members(free(abs(free-k)>1))) = true;
+        end
+        % Compressing the free list makes the endpoints of each gap
+        % adjacent. An SOS1 pair rules out exactly that new support.
+        for k = find(diff(free)>1)'
+            pair = free(k:k+1);
+            if ischar(sos.type)
+                sos.type(end+1) = '1';
+            else
+                sos.type(end+1) = 1;
+            end
+            sos.variables{end+1} = members(pair);
+            sos.weight{end+1} = weights(pair);
+            drop(end+1) = false;
+        end
+        drop(i) = numel(free)<=2;
+    else
+        active = nnz(values(members(fixed)));
+        if active>1
+            model.infeasible = 1;
+            return
+        elseif active==1
+            forceZero(members(~fixed)) = true;
+        end
+        drop(i) = nnz(~fixed)<=1;
+    end
+    sos.variables{i} = members(~fixed);
+    sos.weight{i} = weights(~fixed);
+end
+sos.type(drop) = [];
+sos.variables(drop) = [];
+sos.weight(drop) = [];
+model.K.sos = sos;
+
+% Mandatory zero rows survive another partial assignment and are distinct
+% from the optional nonzero bounds of semicontinuous members.
+columns = find(forceZero);
+n = numel(columns);
+if n
+    rows = sparse(1:n,1+columns,1,n,1+numel(values));
+    f = model.K.f;
+    model.F_struc = [model.F_struc(1:f,:);rows;model.F_struc(f+1:end,:)];
+    model.K.f = f+n;
 end
 
 function [model,value,callbackInputs] = evaluateParameters(model,removed,value,parameters)

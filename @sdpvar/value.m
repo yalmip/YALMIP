@@ -109,8 +109,14 @@ if ~isempty(allextended)
                 for k = 1:length(extstruct.arg)
                     if isa(extstruct.arg{k},'sdpvar')
                         [extstruct.arg{k},values] = value(extstruct.arg{k},allextended,allevaluators,allStruct,mt,variabletype,solution,values);                        
-                    elseif  isa(extstruct.arg{k},'constraint')
-                        extstruct.arg{k} = value(extstruct.arg{k});
+                    elseif isa(extstruct.arg{k},'constraint')
+                        if strcmp(extstruct.fcn,'nnz')
+                            [~,extstruct.arg{k}] = value(extstruct.arg{k});
+                        else
+                            extstruct.arg{k} = value(extstruct.arg{k});
+                        end
+                    elseif isa(extstruct.arg{k},'lmi') && any(strcmp(extstruct.fcn,{'or','lmior'}))
+                        extstruct.arg{k} = all(check(extstruct.arg{k})>=0);
                     end
                 end
 
@@ -153,7 +159,7 @@ if ~isempty(allextended)
                             i = i + 1;
                         end
                 
-                    case {'or','and','xor'}
+                    case {'or','lmior','and','xor'}
                         val = evaluateLogic(extstruct.fcn,extstruct.arg(1:end-1));
                     case 'abs'
                         try

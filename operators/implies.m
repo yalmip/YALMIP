@@ -52,10 +52,10 @@ Y = varargin{2};
 
 if isempty(X)
     varargout{1} = [];
-elseif isa(X,'double') && isequal(X,0)
-    varargout{1} = [];
-elseif isa(X,'double') && isequal(X,1)
-    varargout{1} = Y;
+    return
+elseif islogical(X) || (isa(X,'double') && all(X(:)==0 | X(:)==1))
+    varargout{1} = constantAntecedent(X,Y);
+    return
 end
 
 switch class(X)
@@ -72,24 +72,34 @@ switch class(X)
     case 'char'        
         varargout{1} = implies_internal(varargin{3:end});
         
-    case 'logical'
-        if length(X)==1
-            if X
-                varargout{1} = Y;
-            else
-                varargout{1} = [];
-            end
-        else
-            if length(X) == length(Y)
-                i = find(X);
-                if isempty(i)
-                    varargout{1} = [];
-                else
-                    varargout{1} = Y(i);
-                end
-            else
-                error('Size mismatch in input arguments');
-            end
-        end
+end
+
+function F = constantAntecedent(X,Y)
+% A bare binary expression in a constraint list only enforces Y >= 0.
+% Require the selected entries to be true, just as for a symbolic X.
+if isa(Y,'sdpvar')
+    if numel(X)~=1 && numel(X)~=numel(Y)
+        error('YALMIP:implies:SizeMismatch','Size mismatch in input arguments');
+    end
+    if ~any(X(:))
+        F = [];
+    else
+        % Keep constant rows of a mixed pattern in the comparison.
+        F = (Y(:)>=double(X(:)));
+    end
+elseif numel(X)==1
+    if X
+        F = Y;
+    else
+        F = [];
+    end
+elseif numel(X)==length(Y)
+    if any(X(:))
+        F = Y(find(X(:)));
+    else
+        F = [];
+    end
+else
+    error('YALMIP:implies:SizeMismatch','Size mismatch in input arguments');
 end
 

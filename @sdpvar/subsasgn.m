@@ -5,6 +5,10 @@ try
     if strcmp('()',I.type)
         X_is_spdvar = isa(X,'sdpvar') |  isa(X,'ndsdpvar');
         Y_is_spdvar = isa(Y,'sdpvar') |  isa(Y,'ndsdpvar');
+        if X_is_spdvar && isa(Y,'ndsdpvar')
+            y = subsasgn(ndsdpvar(X),I,Y);
+            return
+        end
         if islogical(I.subs{1})
             I.subs{1} = double(find(I.subs{1}));
         end

@@ -6,6 +6,15 @@ Y_class = class(Y);
 X_is_spdvar = strcmp(X_class,'sdpvar');
 Y_is_spdvar = strcmp(Y_class,'sdpvar');
 
+% A scalar SDPVAR can appear on either side of an N-D array.
+if (~X_is_spdvar && ndims(X)>2) || (~Y_is_spdvar && ndims(Y)>2)
+    if numel(X)~=1 && numel(Y)~=1
+        error('Only scalar multiplication allowed on nD objects');
+    end
+    Z = X.*Y;
+    return
+end
+
 % Convert block objects
 if ~X_is_spdvar
     if isa(X,'blkvar')

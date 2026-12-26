@@ -3,6 +3,9 @@ function ok = outsideForbiddenRegions(p,z)
 % operator's domain. Check its argument before accepting an incumbent.
 ok = true;
 for i = 1:length(p.evalMap)
+    if ~isfield(p.evalMap{i},'properties') || ~isfield(p.evalMap{i}.properties,'forbidden')
+        continue
+    end
     gap = p.evalMap{i}.properties.forbidden;
     if ~isempty(gap)
         x = z(p.evalMap{i}.variableIndex);
