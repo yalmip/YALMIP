@@ -1,15 +1,17 @@
 function LU = extract_bounds_from_milpsubsref_operator(LU,extstruct,extvariables,i)
 arg = extstruct(i).arg{1};
 epi = getvariables(extstruct(i).var);
-[M,m] = derivebounds(reshape(arg,[],1),LU);
-LU(epi,1) = min(m);
-LU(epi,2) = max(M);
-for j = 1:length(extstruct(i).arg{2}.subs)
-    index = extstruct(i).arg{2}.subs{j};
-    if isa(index,'sdpvar')
-        if isequal(getbase(index),[0 1])
-            LU(getvariables(index),1) = max(LU(getvariables(index),1),1);
-            LU(getvariables(index),2) = min(LU(getvariables(index),2),numel(arg));
-        end
-    end
+if isnumeric(arg)
+    m = arg(:);
+    M = m;
+    unbounded = false;
+else
+    [M,m,unbounded] = derivebounds(arg(:),LU);
+end
+% setupBounds visits the global operator registry. An unused reference
+% must never constrain its index in another model. The selector equations
+% in milpsubsref enforce the index range for active references.
+if ~unbounded
+    LU(epi,1) = max(LU(epi,1),min(m));
+    LU(epi,2) = min(LU(epi,2),max(M));
 end

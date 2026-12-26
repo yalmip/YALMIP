@@ -26,16 +26,23 @@ switch class(varargin{1})
             % Are we actually asking for a graph model?
             if strcmpi(method,'graph') || strcmpi(method,'lp')
                 % Compute hyperplanes if possible
-                [convexconcave,A,B] = isconvexmeshdata(xi,yi,zi);                
+                [convexconcave,A,B] = isconvexmeshdata(xi,yi,zi);
+                if convexconcave
+                    domain = graphDomain(xi,yi,x,y);
+                    if isempty(domain)
+                        % LP can fall back to the exact triangular model.
+                        convexconcave = 0;
+                    end
+                end
                 if convexconcave == 1                
                     % Data convex, create epi-graph
-                    F = [[x y t]*A + B >= 0, min(min(xi)) <= x <= max(max(xi)),min(min(yi)) <= y <= max(max(yi))];
+                    F = [[x y t]*A + B >= 0, domain];
                     mono = 'none';
                     def = 'none';
                     operator = struct('convexity','convex','monotonicity',mono,'definiteness',def,'model','graph');
                 elseif convexconcave == -1       
                      % Data concave, create hypograph
-                    F = [[x y t]*A + B <= 0, min(min(xi)) <= x <= max(max(xi)),min(min(yi)) <= y <= max(max(yi))];
+                    F = [[x y t]*A + B <= 0, domain];
                     mono = 'none';
                     def = 'none';                    
                     operator = struct('convexity','concave','monotonicity',mono,'definiteness',def,'model','graph');
@@ -99,14 +106,48 @@ switch class(varargin{1})
         error('SDPVAR/INTERP2_INTERNAL called with strange argument');
 end
 
+function F = graphDomain(X,Y,x,y)
+if ~isSkewed(X,Y)
+    F = [[min(X(:));min(Y(:))] <= [x;y] <= [max(X(:));max(Y(:))]];
+    return
+end
+% Follow the four sides in grid order. The oriented edges define the
+% domain only if all triangles face the same way and the rim is convex.
+F = [];
+cells = gridTriangles(X);
+P = [X(:) Y(:)];
+u = P(cells(:,2),:)-P(cells(:,1),:);
+v = P(cells(:,3),:)-P(cells(:,1),:);
+area = u(:,1).*v(:,2)-u(:,2).*v(:,1);
+if ~(all(area>0) || all(area<0))
+    return
+end
+k = reshape(1:numel(X),size(X));
+rim = [k(1,:) k(2:end,end)' k(end,end-1:-1:1) k(end-1:-1:1,1)'];
+vertices = P(rim,:);
+edges = diff(P(rim,:));
+A = sign(area(1))*[-edges(:,2) edges(:,1)];
+A = bsxfun(@rdivide,A,hypot(edges(:,1),edges(:,2)));
+b = sum(A.*vertices(1:end-1,:),2);
+if any(min(A*vertices',[],2)<b-16*eps(max(abs(vertices(:)))))
+    return
+end
+F = (A*[x;y] >= b);
+
+function yes = isSkewed(x,y)
+yes = ~isvector(x) && (any(any(bsxfun(@ne,x,x(1,:)))) || any(any(bsxfun(@ne,y,y(:,1)))));
+
+function cells = gridTriangles(x)
+n = size(x,1);
+k = reshape(1:numel(x),size(x));
+k = k(1:end-1,1:end-1);
+k = k(:);
+cells = [k k+n k+1; k+n+1 k+1 k+n];
+
 function v = triangleValue(q,x,y,z)
 % For a skewed mesh, locate the point in the explicit grid triangles.
-if ~isvector(x) && (any(any(bsxfun(@ne,x,x(1,:)))) || any(any(bsxfun(@ne,y,y(:,1)))))
-    n = size(x,1);
-    k = reshape(1:numel(x),size(x));
-    k = k(1:end-1,1:end-1);
-    k = k(:);
-    cells = [k k+n k+1; k+n+1 k+1 k+n];
+if isSkewed(x,y)
+    cells = gridTriangles(x);
     mesh = triangulation(cells,x(:),y(:));
     [i,weights] = pointLocation(mesh,q(:)');
     if isnan(i)

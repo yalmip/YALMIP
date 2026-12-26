@@ -1,7 +1,7 @@
 function varargout = plog(varargin)
 %PLOG
 %
-% y = PLOG(x)
+% y = PLOG(x) or PLOG(x(1),x(2))
 %
 % Computes x(1)*log(x(2)/x(1)) for positive arguments.
 % Its closed extension is zero when x(1)=0 and x(2)>=0.
@@ -12,13 +12,17 @@ function varargout = plog(varargin)
 % of this function is exploited to perform convexity analysis and rigorous
 % modelling.
 
+if ~ischar(varargin{1})
+    if nargin==2 && numel(varargin{1})==1 && numel(varargin{2})==1
+        varargin{1} = [varargin{1};varargin{2}];
+    elseif nargin~=1 || numel(varargin{1})~=2
+        error('YALMIP:plog:SizeMismatch','Expected two scalar inputs or one two-element vector.');
+    end
+end
 switch class(varargin{1})
     
     case 'double'
         
-        if ~isequal(prod(size(varargin{1})),2)
-            error('PLOG only defined for 2x1 arguments');
-        end
         x = varargin{1};
         if x(1)==0 && x(2)>=0
             varargout{1} = 0;
@@ -28,13 +32,6 @@ switch class(varargin{1})
 
     case 'sdpvar'
 
-        if ~isequal(prod(size(varargin{1})),2)
-            if nargin == 2
-                varargin{1} = [varargin{1} varargin{2}];
-            else
-                error('PLOG only defined for 2x1 arguments');
-            end
-        end
         varargout{1} = yalmip('define',mfilename,varargin{1});
         
 

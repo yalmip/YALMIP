@@ -83,17 +83,8 @@ else
     UB = inf(n,1);
 end
 
-%[F_struc,K,LB,UB,semicont_variables] = extractSemiContBounds(F_struc,K,LB,UB,semicont_variables);
-
 if ~isempty(semicont_variables)
-    % Bounds must be placed in LB/UB
-    [LB,UB,cand_rows_eq,cand_rows_lp] = find_lp_bounds(F_struc,K,LB,UB);
-    F_struc(K.f+cand_rows_lp,:)=[];
-    F_struc(cand_rows_eq,:)=[];
-    K.l = K.l-length(cand_rows_lp);
-    K.f = K.f-length(cand_rows_eq);    
-    redundant = find(LB<=0 & UB>=0);
-    semicont_variables = setdiff(semicont_variables,redundant);        
+    [F_struc,K,LB,UB,semicont_variables] = extractSemiContBounds(F_struc,K,LB,UB,semicont_variables);
 end
 
 n_original = length(c);

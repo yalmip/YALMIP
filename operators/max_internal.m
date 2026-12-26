@@ -65,7 +65,7 @@ switch method
             F = [F, -(1-d)*M(2) <= t-X(2) <= (-m(2))*(1-d),X(2)>=m(2)*(1-d)];
          elseif all(ismember(getvariables(X),yalmip('binvariables'))) & (is(X,'lpcone') | is(X,'sdpcone'))
             % Special case max(x) where x is simple binary
-            F = [F, X <= t, sum(X) >= t];
+            F = [F, X <= t, sum(X) >= t, t <= 1];
         else
             F = max_integer_model(X,t);
         end

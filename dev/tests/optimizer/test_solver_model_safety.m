@@ -122,6 +122,27 @@ penlab_callback_f(.2,m);
 verifyEqual(testCase,penlab_callback_df(.2,n),exp(.2),'AbsTol',1e-12);
 end
 
+function testBatchedAndNestedJacobians(testCase)
+ops = sdpsettings('solver','+fmincon','verbose',0);
+x = sdpvar(12,1);
+v = mod((1:12)',5)/3;
+% Both a first-layer callback and a later elementwise product. The
+% derivative must also work when either factor vanishes.
+[~,~,~,p] = export([-2<=x<=2,sin(x).*x<=1],sum(tanh(x)),ops);
+m = yalmip2nonlinearsolver(p);
+[val,grad] = fmincon_fun(v,m);
+[c,~,J] = fmincon_con(v,m);
+verifyEqual(testCase,val,sum(tanh(v)),'AbsTol',1e-12);
+verifyEqual(testCase,grad(:),1-tanh(v).^2,'AbsTol',1e-12);
+verifyEqual(testCase,c,sin(v).*v-1,'AbsTol',1e-12);
+verifyEqual(testCase,full(J),diag(sin(v)+v.*cos(v)),'AbsTol',1e-12);
+% Later callbacks still require the dependency lists.
+[~,~,~,p] = export(-2<=x<=2,sum(cos(x.*sin(x))),ops);
+m = yalmip2nonlinearsolver(p);
+[~,g] = fmincon_fun(v,m);
+verifyEqual(testCase,g(:),-sin(v.*sin(v)).*(sin(v)+v.*cos(v)),'AbsTol',1e-12);
+end
+
 function testSparsePolynomialJacobian(testCase)
 % Differentiate at zeros as well as interior points. A quotient of a
 % monomial by the differentiated variable would be undefined at zero.

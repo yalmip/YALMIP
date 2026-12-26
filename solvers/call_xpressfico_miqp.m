@@ -49,14 +49,7 @@ end
 
 % Save all data sent to solver?
 if options.savesolverinput
-    solverinput.f = f;
-    solverinput.A = A;
-    solverinput.b = b;
-    solverinput.ctype = ctype;
-    solverinput.rtype = rtype;
-    solverinput.lb = lb;
-    solverinput.ub = ub;
-    solverinput.x0 = [];
+    solverinput = model;
 else
     solverinput = [];
 end

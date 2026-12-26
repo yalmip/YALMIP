@@ -596,7 +596,7 @@ while go_on
                     stack = push(stack,node2);
                 end
             else
-                bounds  = partition(p,options,spliton,x);
+                bounds = bmibnb_partition(p,options,spliton,x);
                 for i = 1:length(bounds)-1
                     if isnan(bounds(i))
                         node = savetonode(p,spliton,bounds(i+1),bounds(i+1),-1,x,cost,p.EqualityConstraintState,p.InequalityConstraintState,p.cutState);
@@ -886,105 +886,6 @@ else
             spliton = p.branch_variables(j);
         end
     end
-end
-
-% *************************************************************************
-% Strategy for diving the search space
-% *************************************************************************
-function bounds = partition(p,options,spliton,x_min)
-x = x_min;
-
-for i = 1:length(p.evalMap)
-    if ~isempty(p.evalMap{i}.properties.singularity)
-        if isequal(spliton, p.evalMap{i}.variableIndex)
-            poles = p.evalMap{i}.properties.singularity;
-            if isa(poles,'function_handle')
-                poles = poles(p.lb(spliton),p.ub(spliton));
-            end
-            poles = poles(1:3:end);
-            first = find(poles>p.lb(spliton) & poles<p.ub(spliton),1);
-            if ~isempty(first)
-                bounds = [p.lb(spliton) poles(first) p.ub(spliton)];
-                return
-            end
-        end
-    end
-    if ~isempty(p.evalMap{i}.properties.inflection)
-        if isequal(spliton, p.evalMap{i}.variableIndex)
-            if isa(p.evalMap{i}.properties.inflection,'function_handle')
-                inflections = p.evalMap{i}.properties.inflection(p.lb(spliton),p.ub(spliton));
-            else
-                inflections = p.evalMap{i}.properties.inflection;
-            end        
-            % Find first non-infinite inflection point in interval
-            for k = 1:length(inflections)/2
-                if ~isinf(inflections(2*k-1)) && (inflections(2*k-1) > p.lb(spliton)) && (inflections(2*k-1) < p.ub(spliton))
-                    bounds = [p.lb(spliton) inflections(2*k-1) p.ub(spliton)];
-                    return
-                end
-            end
-        end
-    end
-    if ~isempty(p.evalMap{i}.properties.stationary)
-        if isequal(spliton, p.evalMap{i}.variableIndex)
-            if isa(p.evalMap{i}.properties.stationary,'function_handle')
-                try
-                    [xS,~] = feval(p.evalMap{i}.properties.stationary,p.lb(spliton),p.ub(spliton));
-                catch
-                    [xSfS] = feval(p.evalMap{i}.properties.stationary,p.lb(spliton),p.ub(spliton));
-                    xS=xSfS(1);
-                    fS=xSfS(2);
-                end
-                if ~isempty(xS) && any(xS > p.lb(spliton) & xS < p.ub(spliton))
-                    [~,loc] = min(abs((p.lb(spliton)+p.ub(spliton))/2-xS));
-                    xS = xS(loc);
-                    bounds = [p.lb(spliton) xS p.ub(spliton)];
-                end
-            else
-                xS = p.evalMap{i}.properties.stationary;
-                if any(xS > p.lb(spliton) & xS < p.ub(spliton))
-                    [~,loc] = min(abs((p.lb(spliton)+p.ub(spliton))/2-xS));
-                    xS = xS(loc);                
-                    bounds = [p.lb(spliton) xS p.ub(spliton)];
-                    return
-                end
-            end
-        end
-    end
-end
-if ~isempty(p.possibleSol) && any(spliton == p.possibleSol(:,1))
-    % Simple box-constrained min x'*Q*x with negative element Q_ii will
-    % have optimal point at bound
-    bounds = [p.lb(spliton) nan p.ub(spliton)];
-    return
-end
-switch options.bmibnb.branchrule
-    case 'omega'
-        U = p.ub(spliton);
-        L = p.lb(spliton);
-        if isinf(L) | isinf(U)
-            Ltemp = max(min(-1,x(spliton)-1),L);
-            Utemp = min(max(1,x(spliton)+1),U);
-            bounds = [L (Ltemp + Utemp)/2 U];
-        elseif ~isempty(x_min)
-            x = x(spliton);
-            bounds = [L 0.5*max(L,min(x_min(spliton),U))+0.5*(L+U)/2 U];
-        else
-            bounds = [L (L+U)/2 U];
-        end
-    case 'bisect'
-        bounds = [p.lb(spliton) (p.lb(spliton)+p.ub(spliton))/2 p.ub(spliton)];
-    otherwise
-        bounds = [p.lb(spliton) (p.lb(spliton)+p.ub(spliton))/2 p.ub(spliton)];
-end
-if isnan(bounds(2)) %FIX
-    if isinf(p.lb(spliton))
-        p.lb(spliton) = -1e6;
-    end
-    if isinf(p.ub(spliton))
-        p.ub(spliton) = 1e6;
-    end
-    bounds(2) = (p.lb(spliton)+p.ub(spliton))/2;
 end
 
 function [p,stack] = selectbranch(p,options,stack,estimate)

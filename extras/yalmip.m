@@ -588,6 +588,19 @@ switch varargin{1}
                 yalmip('setdependence',getvariables(y),getvariables(varargin{i}));
             end
         end        
+        if strcmp(varargin{2},'milpsubsref')
+            % Indices live inside a subsref struct, outside the ordinary
+            % list of symbolic arguments. Include them in the graph too.
+            if isa(varargin{3},'ndsdpvar')
+                yalmip('setdependence',getvariables(y),getvariables(varargin{3}));
+            end
+            indices = varargin{4}.subs;
+            for k = 1:numel(indices)
+                if isa(indices{k},'sdpvar')
+                    yalmip('setdependence',getvariables(y),getvariables(indices{k}));
+                end
+            end
+        end
         varargout{1} = clearconic(y);
         return
         

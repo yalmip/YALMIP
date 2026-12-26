@@ -19,16 +19,19 @@ function varargout = pexp(varargin)
 %
 % See also ENTROPY, LOGSUMEXP, CROSSENTROPY, KULLBACKLEIBLER, EXPCONE
 
+% Dispatch on the pair so a numeric scale and symbolic exponent use the
+% same closed perspective as an explicitly stacked symbolic argument.
+if ~ischar(varargin{1})
+    if nargin==2 && numel(varargin{1})==1 && numel(varargin{2})==1
+        varargin{1} = [varargin{1};varargin{2}];
+    elseif nargin~=1 || numel(varargin{1})~=2
+        error('YALMIP:pexp:SizeMismatch','Expected two scalar inputs or one two-element vector.');
+    end
+end
 switch class(varargin{1})
     
     case 'double'
         
-        if nargin == 2
-            varargin{1} = [varargin{1};varargin{2}];
-        end
-        if nargin == 1 && ~isequal(prod(size(varargin{1})),2)
-            error('PEXP only defined for 2x1 arguments');
-        end
         x = varargin{1};
         
         if x(1)==0
@@ -46,14 +49,7 @@ switch class(varargin{1})
 
     case 'sdpvar'
         
-        if nargin == 2
-            varargin{1} = [varargin{1};varargin{2}];
-        end               
-        if ~isequal(prod(size(varargin{1})),2)
-            error('PEXP only defined for 2x1 arguments');
-        else
-            varargout{1} = yalmip('define',mfilename,varargin{1});
-        end
+        varargout{1} = yalmip('define',mfilename,varargin{1});
 
     case 'char'
         
@@ -63,7 +59,18 @@ switch class(varargin{1})
         operator.convexhull = @convexhull;
         operator.bounds = @bounds;
         
-        varargout{1} = [varargin{3}(1) >= 0];
+        scale = varargin{3}(1);
+        if ~isnumeric(scale)
+            varargout{1} = (scale >= 0);
+        elseif scale > 0
+            % A constant scale needs no constraint. A logical true here
+            % cannot be combined with the callback normalization rows.
+            varargout{1} = [];
+        elseif scale == 0
+            varargout{1} = (varargin{3}(2) <= 0);
+        else
+            error('YALMIP:pexp:NegativeScale','The exponential perspective requires a nonnegative scale.');
+        end
         varargout{2} = operator;
         varargout{3} = varargin{3};
 

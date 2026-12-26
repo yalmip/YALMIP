@@ -117,13 +117,7 @@ if ~isempty(allextended)
                 switch extstruct.fcn
                     
                     case 'milpsubsref'
-                        for idx = 1:length(extstruct.arg{2}.subs)
-                            if isa(extstruct.arg{2}.subs{idx},'sdpvar')
-                                extstruct.arg{2}.subs{idx} = value(extstruct.arg{2}.subs{idx});
-                            end
-                        end
-                        extstruct.arg{1} = value(extstruct.arg{1});
-                        val = extstruct.arg{1}(extstruct.arg{2}.subs{:});
+                        val = milpsubsref(value(extstruct.arg{1}),extstruct.arg{2});
                         
                     case 'sort'
                         [w,loc] = sort(extstruct.arg{1});

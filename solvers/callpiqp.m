@@ -9,9 +9,6 @@ end
 
 if options.showprogress;showprogress(['Calling ' interfacedata.solver.tag],options.showprogress);end
 
-% Define verbose option
-options.piqp.verbose = options.verbose;
-
 % Determine whether problem is sparse
 is_sparse = issparse(model.P) || issparse(model.A) || issparse(model.G);
 
@@ -21,11 +18,15 @@ if is_sparse
 else
     PIQPSolver = piqp('dense');
 end
-PIQPSolver.setup(model.P, model.c, ...
-                 model.A, model.b, ...
-                 model.G, model.h, ...
-                 model.x_lb, model.x_ub, ...
-                 options.piqp);
+% PIQP 0.6 introduced separate lower and upper inequality bounds.
+release = sscanf(strrep(PIQPSolver.version(),'v',''),'%d.%d',2);
+if numel(release)==2 && release(1)==0 && release(2)<6
+    PIQPSolver.setup(model.P,model.c,model.A,model.b,model.G,model.h,...
+        model.x_lb,model.x_ub,model.options);
+else
+    PIQPSolver.setup(model.P,model.c,model.A,model.b,model.G,model.h_l,model.h_u,...
+        model.x_lb,model.x_ub,model.options);
+end
 results = PIQPSolver.solve();
 
 switch results.info.status_val
@@ -36,11 +37,11 @@ switch results.info.status_val
     case -2
         problem = 1;
     case -3
-        problem = 1;
+        problem = 2;
     case -8
         problem = 4;
     case -9
-        problem = 7;
+        problem = 11;
     case -10
         problem = 7;
     otherwise
@@ -51,9 +52,22 @@ end
 solvertime = results.info.run_time;
 
 % Standard interface
-Primal      = results.x(:);
-Dual        = [results.y; results.z];
-infostr     = yalmiperror(problem,interfacedata.solver.tag);
+Primal = results.x(:);
+Dual = [];
+if isempty(Primal) || ismember(problem,[1 2])
+    % Infeasibility certificates are available in the raw solver output.
+    Primal = nan(numel(model.c),1);
+elseif options.saveduals
+    % yalmip2quadprog prepends fixed bounds as extra equalities.
+    extra = size(model.A,1) - interfacedata.K.f;
+    y = results.y(extra+1:end);
+    if isfield(results,'z_u')
+        z = results.z_u;
+    else
+        z = results.z;
+    end
+    Dual = [y(:);z(:)];
+end
 if ~options.savesolverinput
     solverinput = [];
 else
@@ -66,4 +80,4 @@ else
 end
 
 % Standard interface
-output = createOutputStructure(Primal,Dual,[],problem,infostr,solverinput,solveroutput,solvertime);
+output = createOutputStructure(Primal,Dual,[],problem,interfacedata.solver.tag,solverinput,solveroutput,solvertime);

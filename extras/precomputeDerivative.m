@@ -1,5 +1,12 @@
 function precompute = precomputeDerivative(model,requested)
 
+% Only callbacks after the first layer use the per-variable dependency
+% lists. The bottom layer is initialized directly from its derivatives.
+if ~any(cellfun(@(step) strcmp(step.group,'eval'),model.evaluation_scheme(2:end)))
+    precompute = [];
+    return
+end
+
 Z = double(model.monomtable | model.monomtable);
 precompute = cell(length(model.linearindicies),length(model.evaluation_scheme));
 %if any(model.deppattern(requested,model.linearindicies(variable)))

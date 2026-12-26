@@ -66,6 +66,24 @@ sol = optimize([x==0,y==0],pexp([x;y]),ops);
 testCase.assertEqual(sol.problem,0);
 testCase.verifyEqual(value(pexp([x;y])),0,'AbsTol',1e-6);
 
+function test_mixed_scalar_arguments(testCase)
+sdpvar x
+assign(x,2);
+testCase.verifyEqual(value(pexp(1,x)),exp(2));
+testCase.verifyEqual(value(pexp(0,x)),inf);
+testCase.verifyEqual(value(pexp(0,-x)),0);
+testCase.verifyEqual(value(plog(1,x)),log(2));
+testCase.verifyEqual(plog(1,2),log(2));
+testCase.verifyError(@() pexp(1,[2;3]),'YALMIP:pexp:SizeMismatch');
+testCase.verifyError(@() plog([x;x],2),'YALMIP:plog:SizeMismatch');
+ops = sdpsettings('solver','fmincon','verbose',0);
+sol = optimize(.5<=x<=2,pexp(1,x),ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(x),.5,'AbsTol',1e-4);
+sol = optimize(-2<=x<=-1,pexp(0,x),ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value(pexp(0,x)),0);
+
 function test_envelopes_keep_graph_points(testCase)
 sdpvar x y z
 for f = {@plog,@logsumexp}

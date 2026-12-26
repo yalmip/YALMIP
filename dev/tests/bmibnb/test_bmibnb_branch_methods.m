@@ -2,6 +2,46 @@ function tests = test_bmibnb_branch_methods
 tests = functiontests(localfunctions);
 end
 
+function testStationarySplit(testCase)
+x = sdpvar(1);
+options = sdpsettings('solver','bmibnb','verbose',0,'bmibnb.branchrule','bisect');
+[~,~,diagnostics,p] = export(.1<=x<=2,sin(x),options);
+assertEmpty(testCase,diagnostics);
+p.possibleSol = [];
+p.lb(1) = .1;
+p.ub(1) = 2;
+verifyEqual(testCase,bmibnb_partition(p,options,1,1),[.1 pi/2 2]);
+% A static [location, value] pair only supplies one candidate. A point
+% already at an endpoint must leave the generic bisection rule in effect.
+p.evalMap{1}.properties.stationary = [.1 1];
+verifyEqual(testCase,bmibnb_partition(p,options,1,1),[.1 1.05 2]);
+p.evalMap{1}.properties.stationary = @stationaryPoints;
+verifyEqual(testCase,bmibnb_partition(p,options,1,1),[.1 1.2 2]);
+end
+
+function [locations,values] = stationaryPoints(L,U)
+locations = [L .2 1.2 U];
+values = [1 2 3 4];
+end
+
+function testUnboundedPartition(testCase)
+p.evalMap = {};
+p.possibleSol = [];
+for rule = {'bisect','omega'}
+    options.bmibnb.branchrule = rule{1};
+    for domain = [1e9 -inf -inf 1e308;inf -1e9 inf 1.5e308]
+        p.lb = domain(1);
+        p.ub = domain(2);
+        for trial = {[],0,nan}
+            split = bmibnb_partition(p,options,1,trial{1});
+            verifyEqual(testCase,split([1 3]),domain');
+            verifyGreaterThan(testCase,split(2),p.lb);
+            verifyLessThan(testCase,split(2),p.ub);
+        end
+    end
+end
+end
+
 function testLowrankCallbackAndNodeSelection(testCase)
 x = sdpvar(1);
 f = sin(x) + x/10;

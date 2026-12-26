@@ -46,6 +46,22 @@ elseif ~isreal(Y.basis)
 end
 
 if numel(Y)>1 && ~isequal(Y.basis(:,2:end),speye(numel(Y)))
+    if isa(W,'sdpvar') && ~nnz(Y.basis(:,1))
+        % Structured variables can contain fixed zeros and signed copies
+        % of the same variable, e.g. the imaginary part of a Hermitian Y.
+        [rows,~,signs] = find(Y.basis);
+        if all(abs(signs)==1) && numel(unique(rows))==numel(rows) && ...
+                (numel(rows)<numel(Y) || any(signs==-1))
+            fixed = true(numel(Y),1);
+            fixed(rows) = false;
+            if nnz(W.basis(fixed,:))
+                error('YALMIP:replace:InconsistentAssignment','Inconsistent assignment')
+            end
+            select = sparse(1:numel(rows),rows,signs,numel(rows),numel(Y));
+            Y = select*reshape(Y,[],1);
+            W = select*reshape(W,[],1);
+        end
+    end
     % A repeated target (e.g. the off-diagonal of a symmetric matrix)
     % must have the same replacement at every occurrence.
     [base,kept,group] = unique(Y.basis,'rows');
@@ -191,21 +207,39 @@ for i = find(active & ~ismember(used,targets))
     args = op.arg(1:end-1);
     if strcmp(op.fcn,'abs')
         args = args(1);
+    elseif strcmp(op.fcn,'milpsubsref')
+        % Replace the data and every symbolic subscript simultaneously.
+        ref = args{2};
+        args = [args(1) reshape(ref.subs,1,[])];
     end
     changed = false;
     for j = 1:numel(args)
-        if isa(args{j},'sdpvar')
-            vars = depends(args{j});
+        if isa(args{j},'sdpvar') || isa(args{j},'ndsdpvar')
+            original = args{j};
+            if isa(original,'ndsdpvar')
+                original = reshape(original,[],1);
+            end
+            vars = depends(original);
             if any(ismember(vars,targets)) || any(ismember(vars,extended)) || ...
-                    any(ismember(getvariables(args{j}),targets))
-                arg = replace(args{j},Y,W);
-                changed = changed || ~isequal(args{j},arg,1);
+                    any(ismember(getvariables(original),targets))
+                arg = replace(original,Y,W);
+                changed = changed || ~isequal(original,arg,1);
+                if isa(args{j},'ndsdpvar')
+                    arg = reshape(arg,size(args{j}));
+                end
                 args{j} = arg;
             end
         end
     end
     if changed
-        if strcmp(op.fcn,'geomean') && isnumeric(args{1})
+        if strcmp(op.fcn,'milpsubsref')
+            ref.subs = args(2:end);
+            if any(cellfun(@(s) isa(s,'sdpvar'),ref.subs))
+                out = yalmip('define',op.fcn,args{1},ref);
+            else
+                out = subsref(args{1},ref);
+            end
+        elseif strcmp(op.fcn,'geomean') && isnumeric(args{1})
             out = evaluateGeomean(args{1});
         elseif any(strcmp(op.fcn,{'or','and','xor'})) && all(cellfun(@(arg) isnumeric(arg) || islogical(arg),args))
             out = evaluateLogic(op.fcn,args);

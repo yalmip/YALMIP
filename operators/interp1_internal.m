@@ -4,11 +4,39 @@ function varargout = interp1_internal(varargin)
 switch class(varargin{1})
     
     case 'double'
-        if isequal(varargin{4},'graph') || isequal(varargin{4},'lp') || isequal(varargin{4},'milp') || isequal(varargin{4},'sos2')
-            varargout{1} = interp1(varargin{2},varargin{3},varargin{1},'linear');
-        else
-            varargout{1} = interp1(varargin{2},varargin{3},varargin{1},varargin{4});
+        x = varargin{1};
+        xi = varargin{2};
+        yi = varargin{3};
+        method = varargin{4};
+        if any(strcmpi(method,{'graph','lp','envelope'}))
+            dyi = [];
+            if nargin>=5
+                dyi = varargin{5};
+            end
+            if strcmpi(method,'envelope')
+                [xi,yi,dyi] = convhullprune(xi,yi,dyi);
+            elseif ~isempty(dyi)
+                [xi,order] = sort(xi);
+                yi = yi(order);
+                if numel(dyi)>1
+                    dyi = dyi(order);
+                end
+            end
+            if ~isempty(dyi)
+                direction = tangentDirection(xi,yi);
+                if direction
+                    planes = yi(:)+dyi(:).*(x-xi(:));
+                    val = direction*max(direction*planes);
+                    val(x<min(xi) | x>max(xi)) = nan;
+                    varargout{1} = val;
+                    return
+                end
+            end
+            method = 'linear';
+        elseif any(strcmpi(method,{'milp','sos2'}))
+            method = 'linear';
         end
+        varargout{1} = interp1(xi,yi,x,method);
         
     case 'char'
         
@@ -27,20 +55,20 @@ switch class(varargin{1})
             yi = yi(xi);
         end
         
+        if strcmpi(method,'envelope')
+            [xi,yi,dyi] = convhullprune(xi,yi,dyi);
+            method = 'lp';
+        end
         if strcmpi(varargin{1},'graph')
             % Convexity propagation wants epi-graph models, so is that what
             % we have used for modelling?
-            if strcmpi(method,'envelope')
-                   [xi,yi] = convhullprune(xi,yi);
-                   [Model,mono,def] = convexGraph(xi,yi,x,t,dyi);  
-                   operator = struct('convexity','convex','monotonicity',mono,'definiteness',def,'model','graph');                    
-            elseif strcmpi(method,'graph') || strcmpi(method,'lp')
+            if strcmpi(method,'graph') || strcmpi(method,'lp')
                 if isconvexdata(xi,yi)
                     % Convex case, create epi-graph
-                    [Model,mono,def] = convexGraph(xi,yi,x,t,dyi);                                          
+                    [Model,mono,def] = graphModel(xi,yi,x,t,dyi,1);
                     operator = struct('convexity','convex','monotonicity',mono,'definiteness',def,'model','graph');
                 elseif isconvexdata(xi,-yi)
-                    [Model,mono,def] = concaveGraph(xi,yi,x,t,dyi);                      
+                    [Model,mono,def] = graphModel(xi,yi,x,t,dyi,-1);
                     operator = struct('convexity','concave','monotonicity',mono,'definiteness',def,'model','graph');
                 else
                     Model = [];
@@ -51,10 +79,28 @@ switch class(varargin{1})
                 operator = [];
             end
         else
+            if strcmpi(method,'lp') && ~isempty(dyi)
+                direction = tangentDirection(xi,yi);
+                if direction
+                    % The largest gap between a plane and the upper
+                    % envelope is attained at one of the two endpoints.
+                    L = min(xi);
+                    U = max(xi);
+                    planes = direction*(yi(:)+dyi(:).*(x-xi(:)));
+                    left = direction*(yi(:)+dyi(:).*(L-xi(:)));
+                    right = direction*(yi(:)+dyi(:).*(U-xi(:)));
+                    gap = max(max(left)-left,max(right)-right);
+                    d = binvar(numel(xi),1);
+                    Model = [L<=x<=U, sum(d)==1, 0<=direction*t-planes<=gap.*(1-d)];
+                    operator = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');
+                    varargout = {Model,operator,x};
+                    return
+                end
+            end
             if strcmpi(method,'sos2') || strcmpi(method,'milp') || strcmpi(method,'lp')
                 lambda = sdpvar(length(xi),1);
                 Model = [sos2(lambda), x == lambda'*xi(:), t == lambda'*yi(:),lambda>=0, sum(lambda)==1];
-                [mono,def] = classifyData(yi);
+                [mono,def] = classifyData(xi,yi);
                 operator = struct('convexity','none','monotonicity',mono,'definiteness',def,'model','integer');
             elseif strcmpi(method,'graph')
                 Model = [];
@@ -120,64 +166,71 @@ else
     isconvex = 0;
 end
 
-function [Model,mono,def] = convexGraph(xi,yi,x,t,dyi)
-
-
-Model = [min(xi) <= x <= max(xi)];
+function [Model,mono,def] = graphModel(xi,yi,x,t,dyi,direction)
+xi = xi(:);
+yi = yi(:);
+L = min(xi);
+U = max(xi);
 if isempty(dyi)
     grads = diff(yi)./diff(xi);
-    Model = [Model, yi(1:end-1) + grads.*(x - xi(1:end-1)) <= t];
+    planes = yi(1:end-1) + grads.*(x - xi(1:end-1));
+    [mono,def] = classifyData(xi,yi);
 else
-    grads = dyi;
-    Model = [Model, yi(:) + grads(:).*(x - xi(:)) <= t];
+    % Tangent slopes may change sign even if the sampled values are
+    % monotone. Bound the lines at both ends before inferring a sign.
+    grads = dyi(:);
+    planes = yi + grads.*(x-xi);
+    endpoints = [yi+grads.*(L-xi);yi+grads.*(U-xi)];
+    [mono,def] = classifyData(xi,endpoints,grads);
 end
-[mono,def] = classifyData(yi);
+Model = [L<=x<=U, direction*(t-planes)>=0];
 
-function [Model,mono,def] = concaveGraph(xi,yi,x,t,dyi)
-
-Model = [min(xi) <= x <= max(xi)];
-if isempty(dyi)
-    grads = diff(yi)./diff(xi);
-    Model = [Model, yi(1:end-1) + grads.*(x - xi(1:end-1)) >= t];
+function direction = tangentDirection(xi,yi)
+% A graph built from tangents differs from linear interpolation between
+% the samples. Use the same planes for evaluation and exact LP fallback.
+if isconvexdata(xi,yi)
+    direction = 1;
+elseif isconvexdata(xi,-yi)
+    direction = -1;
 else
-    grads = dyi;
-    Model = [Model, yi(:) + grads(:).*(x - xi(:)) >= t];
+    direction = 0;
 end
 
-[mono,def] = classifyData(yi);
-
-function [xout,yout] = convhullprune(xin,yin)
-% Prunes data down to the lower convex envelope
-
-% First prune by convex hull
-cj = convhulln([xin(:) yin(:)]);
-cj = sort(unique(cj));
-x = xin(cj);
-y = yin(cj);
-
-% This can probably be done in linear complexity, I am just lazy here
-keep = ones(length(x),1);
-for i = 1:length(x)-1
-    if keep(i)
-        for j = length(x):-1:3
-            if keep(j)
-                grad = (y(j)-y(i))/(x(j)-x(i));
-                k = i+1:j-1;
-                fail =  y(k) > y(i) + grad*(x(k)-x(i));
-                keep(k(fail)) = 0;
-            end
+function [xout,yout,dyout] = convhullprune(x,y,dy)
+% Keep the lower chain in increasing knot order. Each knot is pushed
+% and removed at most once, including for collinear data.
+[x,order] = sort(x(:));
+y = y(order);
+keep = zeros(numel(x),1);
+n = 0;
+for i = 1:numel(x)
+    while n>=2
+        a = keep(n-1);
+        b = keep(n);
+        if (y(b)-y(a))/(x(b)-x(a)) <= (y(i)-y(b))/(x(i)-x(b))
+            break
         end
+        n = n-1;
     end
+    n = n+1;
+    keep(n) = i;
 end
-keep = cj(find(keep));
-xout = xin(keep);
-yout = yin(keep);
+keep = keep(1:n);
+xout = x(keep);
+yout = reshape(y(keep),[],1);
+dyout = dy;
+if numel(dy)>1
+    dyout = dy(order(keep));
+end
 
 
-function [mono,def] = classifyData(yi);
-if all(diff(yi) >= 0)
+function [mono,def] = classifyData(xi,yi,slopes)
+if nargin<3
+    slopes = diff(yi(:))./diff(xi(:));
+end
+if all(slopes >= 0)
     mono = 'increasing';
-elseif all(diff(yi) <= 0)
+elseif all(slopes <= 0)
     mono = 'decreasing';
 else
     mono = 'none';

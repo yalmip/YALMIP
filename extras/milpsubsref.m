@@ -1,211 +1,126 @@
 function varargout = milpsubsref(varargin)
-%MILPSUBSREF
+%MILPSUBSREF Index an array using decision variables.
 
 switch class(varargin{1})
     case 'double'
-        varargin{1} = double(varargin{1});
-        for i = 1:length(varargin{2}.subs)
-            varargin{2}.subs{i} = round(double(varargin{2}.subs{i}));
+        dims = indexDimensions(varargin{1},numel(varargin{2}.subs));
+        for i = 1:numel(varargin{2}.subs)
+            if ~ischar(varargin{2}.subs{i})
+                % Solvers enforce the index equality to a tolerance. Only
+                % snap small residuals, not arbitrary fractional indices.
+                idx = double(varargin{2}.subs{i});
+                nearest = round(idx);
+                if any(~isfinite(idx(:)) | abs(nearest(:)-idx(:))>1e-6 | ...
+                        nearest(:)<1 | nearest(:)>dims(i))
+                    varargout{1} = nan;
+                    return
+                end
+                varargin{2}.subs{i} = nearest;
+            end
         end
         varargout{1} = subsref(varargin{:});
 
     case {'sdpvar','ndsdpvar'}
-        switch length(varargin{2}.subs)
-            case 1
-                index = varargin{2}.subs{1};
-                if length(index) > 1
-                    y = [];
-                    for i = 1:length(index)
-                        varargin{2}.subs{1} = index(i);
-                        y = [y;yalmip('define',mfilename,varargin{:})];
-                    end
-                    % Figure out dims of variable
-                    X = randn(size(varargin{1}));
-                    varargin{2}.subs{1} = ones(size(index));
-                    X = subsref(X,varargin{2});
-                    y = reshape(y,size(X,1),size(X,2));
-                    varargout{1} = y;
-                else
-                    varargout{1} = yalmip('define',mfilename,varargin{:});
-                end
-            case 2
-                index1 = varargin{2}.subs{1};
-                if isa(index1,'char')
-                    index1 = 1:size(varargin{1},1);
-                end
-                index2 = varargin{2}.subs{2};
-                if isa(index2,'char')
-                    index2 = 1:size(varargin{1},2);
-                end
-                y = [];
-                if length(index1)*length(index2) == 1
-                    varargin{2}.subs{1} = index1;
-                    varargin{2}.subs{2} = index2;
-                    y = yalmip('define',mfilename,varargin{:});
-                else
-                    for i = 1:length(index1)
-                        temp = [];
-                        for j = 1:length(index2)
-                            varargin{2}.subs{1} = index1(i);
-                            varargin{2}.subs{2} = index2(j);
-                            temp = [temp yalmip('define',mfilename,varargin{:})];
-                        end
-                        y = [y;temp];
-                    end
-                end
-                % Figure out dims of variable
-                X = randn(size(varargin{1}));
-                varargin{2}.subs{1} = ones(size(index1));
-                varargin{2}.subs{2} = ones(size(index2));
-                X = subsref(X,varargin{2});
-                y = reshape(y,size(X,1),size(X,2));
-                varargout{1} = y;
-                
-            case 3
-                index1 = varargin{2}.subs{1};
-                if isa(index1,'char')
-                    index1 = 1:size(varargin{1},1);
-                end
-                index2 = varargin{2}.subs{2};
-                if isa(index2,'char')
-                    index2 = 1:size(varargin{1},2);
-                end
-                index3 = varargin{2}.subs{3};
-                if isa(index3,'char')
-                    index3 = 1:size(varargin{1},3);
-                end
-                y = [];
-                if length(index1)*length(index2)*length(index3) == 1
-                    varargin{2}.subs{1} = index1;
-                    varargin{2}.subs{2} = index2;
-                    varargin{2}.subs{3} = index3;
-                    y = yalmip('define',mfilename,varargin{:});
-                else
-                    temp = [];
-                    for i = 1:length(index1)                        
-                        for j = 1:length(index2)
-                            for k = 1:length(index3)
-                                varargin{2}.subs{1} = index1(i);
-                                varargin{2}.subs{2} = index2(j);
-                                varargin{2}.subs{3} = index3(k);
-                                temp = [temp yalmip('define',mfilename,varargin{:})];
-                            end
-                        end                        
-                    end                    
-                end
-                % Figure out dims of variable
-                X = randn(size(varargin{1}));
-                varargin{2}.subs{1} = ones(size(index1));
-                varargin{2}.subs{2} = ones(size(index2));
-                varargin{2}.subs{3} = ones(size(index3));
-                X = subsref(X,varargin{2});
-                y = reshape(y,size(X,1),size(X,2),size(X,3));
-                varargout{1} = y;                
-            otherwise
-                error('Only 1D and 2D variable subsref implemented');
+        X = varargin{1};
+        ref = varargin{2};
+        subs = ref.subs;
+        dims = indexDimensions(X,numel(subs));
+        for k = 1:numel(subs)
+            if isequal(subs{k},':')
+                subs{k} = 1:dims(k);
+            elseif islogical(subs{k})
+                subs{k} = find(subs{k});
+            end
         end
+        counts = cellfun(@numel,subs);
+        shape = counts;
+        if numel(subs)==1
+            shape = size(subs{1});
+            % Linear indexing of a vector by a vector keeps the source's
+            % orientation. Otherwise the index array determines the shape.
+            if numel(size(X))==2 && min(size(X))==1 && numel(X)>1 && ...
+                    numel(shape)==2 && min(shape)==1
+                if size(X,1)==1
+                    shape = [1 counts];
+                else
+                    shape = [counts 1];
+                end
+            end
+        end
+        if any(counts==0)
+            varargout{1} = zeros(shape);
+            return
+        end
+        % Enumerate the requested entries in MATLAB column-major order.
+        entries = cell(prod(counts),1);
+        for j = 1:numel(entries)
+            pos = j-1;
+            for k = 1:numel(subs)
+                if counts(k)==1
+                    ref.subs{k} = subs{k};
+                else
+                    ref.subs{k} = subs{k}(1+mod(pos,counts(k)));
+                    pos = floor(pos/counts(k));
+                end
+            end
+            if all(cellfun(@isnumeric,ref.subs))
+                entries{j} = subsref(X,ref);
+            else
+                entries{j} = yalmip('define',mfilename,X,ref);
+            end
+        end
+        varargout{1} = reshape(vertcat(entries{:}),shape);
 
     case 'char'
-
         X = varargin{3};
         Y = varargin{2};
-        if length(varargin{4}.subs) == 1
-            X = X(:);
-            i = varargin{4}.subs{1};
-            M = length(X);
-            m = 1;
-            F = (integer(i)); % just to be sure
-            d = binvar(length(X),1);
-            [Mx,mx]=derivebounds(X);
-            for j = m:M
-                di = d(j);
-                %                        F = F + (mx*(1-di) <= Y-X(j) <= Mx*(1-di));
-                F = F + (-(max(Mx)-min(mx))*(1-di) <= Y-X(j) <= (max(Mx)-min(mx))*(1-di));
-                F = F + (-(1+M-m)*(1-di) <= i-j <= (1+M-m)*(1-di));
-            end
-            F = F + (sum(d)==1);
-        elseif length(varargin{4}.subs) == 2
-            i1 = varargin{4}.subs{1};
-            i2 = varargin{4}.subs{2};
-            M1 = size(X,1);
-            M2 = size(X,2);
-            m1 = 1;
-            m2 = 1;
-            if isa(i1,'sdpvar')
-                F = (integer(i1)); % just to be sure
-            end
-            if isa(i2,'sdpvar')
-                F = (integer(i2)); % just to be sure
-            end
-            d = binvar(size(X,1),size(X,2),'full');
-            [Mx,mx]=derivebounds(X);
-            for i = m1:M1
-                for j = m2:M2
-                    di = d(i,j);
-                    F = F + (-(max(Mx)-min(mx))*(1-di) <= Y-X(i,j) <= (max(Mx)-min(mx))*(1-di));
-                    if isa(i1,'sdpvar')
-                        F = F + (-(1+M1-m1)*(1-di) <= i1-i <= (1+M1-m1)*(1-di));
-                    elseif i1~=i
-                        F = [F, sum(d(i,:))==0];
-                    end
-                    if isa(i2,'sdpvar')
-                        F = F + (-(1+M2-m2)*(1-di) <= i2-j <= (1+M2-m2)*(1-di));
-                    elseif i2~=j
-                        F = [F, sum(d(:,j))==0];
-                    end
+        subs = varargin{4}.subs;
+        dims = indexDimensions(X,numel(subs));
+        strides = cumprod([1 dims(1:end-1)]);
+        % Keep only the entries matching the fixed coordinates.
+        positions = 1;
+        active = false(size(subs));
+        for k = 1:numel(subs)
+            if isa(subs{k},'sdpvar')
+                active(k) = true;
+                offset = 0:dims(k)-1;
+            else
+                idx = subs{k};
+                if ~isscalar(idx) || ~isreal(idx) || idx~=fix(idx) || idx<1 || idx>dims(k)
+                    error('YALMIP:InvalidSubscript','Index exceeds array dimensions.');
                 end
+                offset = double(idx)-1;
             end
-            F = F + (sum(sum(d))==1);
-        elseif length(varargin{4}.subs) == 3
-            i1 = varargin{4}.subs{1};
-            i2 = varargin{4}.subs{2};
-            i3 = varargin{4}.subs{3};
-            M1 = size(X,1);
-            M2 = size(X,2);
-            M3 = size(X,3);
-            m1 = 1;
-            m2 = 1;
-            m3 = 1;
-            if isa(i1,'sdpvar')
-                F = (integer(i1)); % just to be sure
-            end
-            if isa(i2,'sdpvar')
-                F = (integer(i2)); % just to be sure
-            end
-            if isa(i3,'sdpvar')
-                F = (integer(i3)); % just to be sure
-            end
-            d = binvar(size(X,1),size(X,2),size(X,3),'full');
-            [Mx,mx]=derivebounds(X(:));            
-            for i = m1:M1
-                for j = m2:M2
-                    for k = m3:M3
-                        di = d(i,j,k);
-                        F = F + (-(max(Mx)-min(mx))*(1-di) <= Y-X(i,j,k) <= (max(Mx)-min(mx))*(1-di));
-                        if isa(i1,'sdpvar')
-                            F = F + (-(1+M1-m1)*(1-di) <= i1-i <= (1+M1-m1)*(1-di));
-                        elseif i1~=i
-                            F = [F, sum(d(i,:,:))==0];
-                        end
-                        if isa(i2,'sdpvar')
-                            F = F + (-(1+M2-m2)*(1-di) <= i2-j <= (1+M2-m2)*(1-di));
-                        elseif i2~=j
-                            F = [F, sum(d(:,j,:))==0];
-                        end
-                        if isa(i3,'sdpvar')
-                            F = F + (-(1+M3-m3)*(1-di) <= i3-k <= (1+M3-m3)*(1-di));
-                        elseif i3~=k
-                            F = [F, sum(d(:,:,k))==0];
-                        end
-                    end
-                end
-            end
-            F = F + (sum(sum(sum(d)))==1);                                                            
+            positions = reshape(bsxfun(@plus,positions,offset*strides(k)),[],1);
+        end
+        entries = X(:);
+        if numel(positions)~=numel(entries)
+            entries = entries(positions);
+        end
+        % A single selector fixes both the value and every coordinate.
+        % Only the index expression needs to be integer, not its variables.
+        d = binvar(numel(positions),1);
+        F = (sum(d)==1);
+        for k = find(active)
+            coordinate = 1+mod(floor((positions-1)/strides(k)),dims(k));
+            F = [F, subs{k}==coordinate'*d];
+        end
+        if isnumeric(entries)
+            F = [F,Y==entries(:)'*d];
+        else
+            [U,L] = derivebounds(entries);
+            F = [F, (min(L)-U).*(1-d) <= Y-entries <= (max(U)-L).*(1-d)];
         end
         varargout{1} = F;
         varargout{2} = struct('convexity','none','monotonicity','none','definiteness','none','model','integer');
-        varargout{3} = [X(:);i(:)];
+        varargout{3} = [entries;vertcat(subs{active})];
 
     otherwise
         error('Strange type on first argument in SDPVAR/MILPSUBSREF');
 end
+
+function dims = indexDimensions(X,count)
+% A final subscript spans the remaining dimensions.
+dims = size(X);
+dims(end+1:count) = 1;
+dims = [dims(1:count-1) prod(dims(count:end))];

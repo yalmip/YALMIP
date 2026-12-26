@@ -16,9 +16,19 @@ else
 end
 
 model.options = interfacedata.options.osqp;
+model.options.verbose = interfacedata.options.verbose;
 model.P = 2*interfacedata.Q;
 model.q = interfacedata.c;
-eye_n = speye(length(model.q));
-model.A = [Aeq; A; eye_n];
-model.l = full([beq; -inf(length(b),1); interfacedata.lb]);
-model.u = full([beq; b; interfacedata.ub]);
+n = length(model.q);
+lb = interfacedata.lb;
+ub = interfacedata.ub;
+if isempty(lb)
+    lb = -inf(n,1);
+end
+if isempty(ub)
+    ub = inf(n,1);
+end
+% OSQP accepts fixed variables directly as rows with equal endpoints.
+model.A = [Aeq; A; speye(n)];
+model.l = full([beq; -inf(length(b),1); lb]);
+model.u = full([beq; b; ub]);

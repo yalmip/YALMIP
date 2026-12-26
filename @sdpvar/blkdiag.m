@@ -6,69 +6,44 @@ if nargin<2
     return
 end
 
-% Get dimensions
-n = zeros(length(varargin),1);
-m = zeros(length(varargin),1);
-isasdpvar = zeros(length(varargin),1);
-%Symmetric = zeros(nargin,1);
-for i = 1:length(varargin)
-    if isa(varargin{i},'sdpvar')
-        isasdpvar(i) = 1;
-        n(i)=varargin{i}.dim(1);
-        m(i)=varargin{i}.dim(2);
-    else
-        [n(i) m(i)] = size(varargin{i});
+% Collect block offsets and the global order of coefficient columns.
+n = zeros(1,nargin);
+m = zeros(1,nargin);
+vars = cell(1,nargin);
+for k = 1:nargin
+    block = varargin{k};
+    [n(k),m(k)] = size(block);
+    if isa(block,'sdpvar')
+        vars{k} = block.lmi_variables;
     end
 end
+rowOffset = cumsum([0 n]);
+colOffset = cumsum([0 m]);
+nr = rowOffset(end);
+nc = colOffset(end);
+allvars = unique([vars{:}]);
 
-% Find all free variables used
-all_lmi_variables = [];
-for i = 1:length(varargin)
-    all_lmi_variables = [all_lmi_variables getvariables(varargin{i})];
-end
-all_lmi_variables = unique(all_lmi_variables);
-
-% Create an SDPVAR
-y=sdpvar(1,1,'rect',all_lmi_variables,[]);
-
-
-% Some indexation tricks
-msums = cumsum([0; m]);
-nsums = cumsum([0; n]);
-summ=sum(m);
-sumn=sum(n);
-indextable = reshape(1:sumn*summ,sumn,summ);
-
-is = [];
-js = [];
-ss = [];
-for j = 1:length(varargin)
-    nnindex = indextable(1+nsums(j):nsums(j+1),1+msums(j):msums(j+1));
-    if isasdpvar(j)
-        try
-            this_uses = find(ismembc(all_lmi_variables,varargin{j}.lmi_variables));            
-        catch
-            % Octave fix...
-            this_uses = find(ismember(all_lmi_variables,varargin{j}.lmi_variables));
-        end
-        mindex = [1 this_uses+1];
-
-        [a,b,d] = find(varargin{j}.basis.');
-        is = [is(:);reshape(mindex(a),[],1)];
-        js = [js(:);reshape(nnindex(b),[],1)];
-        ss = [ss(:);d(:)];
+% Map only the nonzeros. A dense table of linear indices for all blocks
+% would also allocate space for every off-diagonal zero.
+rows = cell(1,nargin);
+cols = cell(1,nargin);
+coeffs = cell(1,nargin);
+for k = 1:nargin
+    block = varargin{k};
+    if isa(block,'sdpvar')
+        [i,j,v] = find(block.basis);
+        [~,where] = ismember(vars{k},allvars);
+        map = [1 1+where];
+        cols{k} = reshape(map(j),[],1);
     else
-        [a,b,d] = find( varargin{j}(:).');
-        is = [is;ones(length(a),1)];
-        js = [js;reshape(nnindex(b),[],1)];
-        ss = [ss(:);d(:)];       
+        [i,~,v] = find(block(:));
+        cols{k} = ones(numel(i),1);
     end
+    i = i(:)-1;
+    rows{k} = 1+rowOffset(k)+mod(i,n(k))+nr*(colOffset(k)+floor(i/n(k)));
+    % Integer blocks must not cast the entire coefficient list to integers.
+    coeffs{k} = double(v(:));
 end
-
-y.basis = sparse(js,is,ss,sum(m)*sum(n),1+length(all_lmi_variables));
-y.dim(1) = sumn;
-y.dim(2) = summ;
-% Reset info about conic terms
+B = sparse(vertcat(rows{:}),vertcat(cols{:}),vertcat(coeffs{:}),nr*nc,1+numel(allvars));
+y = sdpvar(nr,nc,[],allvars,B);
 y.conicinfo = [0 0];
-
-

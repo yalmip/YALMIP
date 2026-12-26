@@ -101,7 +101,11 @@ for i = 1:length(model.evaluation_scheme)
 				  % Special case quicker. Only bilinear monomials
 				  b1 = model.BilinearsList(computed,1);
 				  b2 = model.BilinearsList(computed,2);
-				  dp = repmat(x(b2),1,length(model.linearindicies)).*dX(b1,:)+repmat(x(b1),1,length(model.linearindicies)).*dX(b2,:);
+				  % Scale sparse Jacobian rows without replicating each
+				  % factor across all independent variables.
+				  n = numel(b1);
+				  dp = sparse(1:n,1:n,x(b2),n,n)*dX(b1,:) + ...
+				       sparse(1:n,1:n,x(b1),n,n)*dX(b2,:);
 				  dX(computed,:) = dp;
 			 else
 				  compMTP = monomTablePattern(computed,:);

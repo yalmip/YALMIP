@@ -15,14 +15,7 @@ lb      = interfacedata.lb;
 showprogress('Calling Xpress',options.showprogress);
 
 if ~isempty(semicont_variables)
-    % Bounds must be placed in LB/UB
-    [lb,ub,cand_rows_eq,cand_rows_lp] = find_lp_bounds(F_struc,K,lb,ub);
-    F_struc(K.f+cand_rows_lp,:)=[];
-    F_struc(cand_rows_eq,:)=[];
-    K.l = K.l-length(cand_rows_lp);
-    K.f = K.f-length(cand_rows_eq);
-    redundant = find(lb<=0 & ub>=0);
-    semicont_variables = setdiff(semicont_variables,redundant);
+    [F_struc,K,lb,ub,semicont_variables] = extractSemiContBounds(F_struc,K,lb,ub,semicont_variables);
 end
 
 n_original = length(c);
@@ -67,7 +60,7 @@ if ~isempty(K.sos.type)
     for i = 1:length(K.sos.weight)
         sos(i).type = K.sos.type(i);
         sos(i).ind =  K.sos.variables{i}-1;
-        sos(i).wt = (1:length(K.sos.weight{i}))';
+        sos(i).wt = full(K.sos.weight{i}(:));
     end
 end
 
@@ -88,6 +81,7 @@ end
 if size(A,1)==0
     A = zeros(1,length(f));
     b = 1;
+    rtype = 'L';
 end
 
 model.H = 2*H;

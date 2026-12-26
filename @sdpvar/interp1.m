@@ -47,8 +47,19 @@ switch class(varargin{3})
                     Y.type = '()';
                     Y.subs{1} = 1;
                     Y.subs{2} = i;
-                    xij = subsref(varargin{3},Y);                    
-                    out = [out;interp1(varargin{1}(i,:),varargin{2}(i,:),xij,varargin{4},varargin{5})];                                
+                    xij = subsref(varargin{3},Y);
+                    dyi = varargin{5};
+                    if ~isempty(dyi) && ~isvector(dyi)
+                        dyi = dyi(i,:);
+                    end
+                    if isnumeric(xij)
+                        % A constant entry in an otherwise symbolic query
+                        % still uses YALMIP's interpolation method.
+                        z = interp1_internal(xij,varargin{1}(i,:),varargin{2}(i,:),varargin{4},dyi);
+                    else
+                        z = interp1(varargin{1}(i,:),varargin{2}(i,:),xij,varargin{4},dyi);
+                    end
+                    out = [out;z];
             end
             if d(1)==1
                 out = out';
@@ -70,12 +81,23 @@ switch class(varargin{3})
             error('First 2 arguments in interp1 should be approximation data');
         end
         
-        %if any(diff(varargin{1})<0)
-        %    error('First arguments in interp1 should be monotonically increasing');
-        %end
-        
-        if isequal(varargin{4},'graph')
-            if  ~isconvexdata(varargin{1},varargin{2}) && ~isconvexdata(varargin{1},-varargin{2})
+        if ~isa(varargin{2},'function_handle') && ...
+                any(strcmpi(varargin{4},{'graph','lp','milp','sos2','envelope'}))
+            % Adjacency, slopes and monotonicity must all use the same
+            % increasing order as numeric interpolation.
+            [xi,order] = sort(varargin{1});
+            if any(diff(xi)==0) || numel(xi)~=numel(varargin{2})
+                error('YALMIP:interp1:InvalidGrid','Supply one value per distinct interpolation knot.');
+            end
+            varargin{1} = xi;
+            varargin{2} = varargin{2}(order);
+            if numel(varargin{5})>1
+                if numel(varargin{5})~=numel(xi)
+                    error('YALMIP:interp1:InvalidSlopes','Supply one derivative per interpolation knot.');
+                end
+                varargin{5} = varargin{5}(order);
+            end
+            if strcmpi(varargin{4},'graph') && ~isconvexdata(xi,varargin{2}) && ~isconvexdata(xi,-varargin{2})
                 error('Data has to be convex or concave for graph approximant');
             end
         end

@@ -195,15 +195,7 @@ end
 % The presolve routine for nonlinear models is weak and requires explicit
 % bounds, so we go here for that case too
 if ~isempty(semicont_variables) || ~isempty(interfacedata.evalMap)
-    % Bounds must be placed in LB/UB for semi-cont, so we go through the
-    % effort to detect all bounds 
-    [LB,UB,cand_rows_eq,cand_rows_lp] = find_lp_bounds(F_struc,K,LB,UB);
-    F_struc(K.f+cand_rows_lp,:)=[];
-    F_struc(cand_rows_eq,:)=[];
-    K.l = K.l-length(cand_rows_lp);
-    K.f = K.f-length(cand_rows_eq);
-    redundant = find(LB<=0 & UB>=0);
-    semicont_variables = setdiff(semicont_variables,redundant);
+    [F_struc,K,LB,UB,semicont_variables] = extractSemiContBounds(F_struc,K,LB,UB,semicont_variables);
 end
 
 n_original = length(c);

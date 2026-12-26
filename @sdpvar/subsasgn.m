@@ -53,90 +53,40 @@ try
                     error(lasterr)
                 end
             case 2
-                if ~isempty(Y)     
-                    if isa(Y,'uint8') || isa(Y,'uint16') || isa(Y,'uint32') || isa(Y,'uint64')
-                        Y = sparse(double(Y));
-                    elseif isnumeric(Y)
-                        Y = sparse(Y);
-                    else
-                        Y = sparse(double(Y));
-                    end
+                Y = double(Y);
+                if numel(I.subs)==1 && isequal(I.subs{1},':')
+                    % Linear colon assignment overwrites every column.
+                    y = subsasgn(zeros(X.dim),I,Y);
+                    return
                 end
                 y = X;
-                
-                % Special code for speed
-                % elements in vector replaced with constants
-                if min(X.dim(1),X.dim(2))==1 & (length(I.subs)==1)
-                     y = X;
-                     if isempty(Y)
-                         y.basis(I.subs{1},:) = [];
-                         if X.dim(1) == 1
-                             y.dim(2) = y.dim(2) - length(unique(I.subs{1}));
-                         else
-                             y.dim(1) = y.dim(1) - length(unique(I.subs{1}));
-                         end
-                     else
-                         y.basis(I.subs{1},1) = Y;
-                         y.basis(I.subs{1},2:end) = 0;                         
-                     end
-                     if prod(y.dim)~=size(y.basis,1)
-                         % Ah bugger, the dimension of the object was changed)
-                         aux = X.basis(:,1);
-                         aux = reshape(aux,X.dim);
-                         aux(I.subs{1})=Y;
-                         y.dim = size(aux);
-                     end
-                     y = clean(y);
-                     % Reset info about conic terms
-                     if isa(y,'sdpvar')
-                         y.conicinfo = [0 0];                         
-                     end
-                     return;
-                end
-                    
-                
-                x_lmi_variables = X.lmi_variables;
-                lmi_variables = [];
-                           
-                n = y.dim(1);
-                m = y.dim(2);
-                subX = sparse(subsasgn(full(reshape(X.basis(:,1),n,m)),I,Y));
-                y.basis = subX(:);
-                if isa(I.subs{1},'char')
-                    I.subs{1} = 1:n;
-                end
-                if length(I.subs)>1
-                    if isa(I.subs{2},'char')
-                        I.subs{2} = 1:m;
+                if numel(I.subs)==1 && min(X.dim)==1 && ~isempty(Y) && ...
+                        all(I.subs{1}(:)<=prod(X.dim))
+                    % Ordinary in-place vector updates need no index map.
+                    y.basis(I.subs{1}(:),1) = Y(:);
+                    y.basis(I.subs{1}(:),2:end) = 0;
+                else
+                    % Let numeric assignment validate the shape and apply
+                    % the same growth or deletion to the coefficient rows.
+                    constant = subsasgn(reshape(X.basis(:,1),X.dim),I,Y);
+                    active = find(any(X.basis(:,2:end),2));
+                    source = sparse(active,ones(size(active)),active,prod(X.dim),1);
+                    source = reshape(source,X.dim);
+                    if isempty(Y)
+                        source = subsasgn(source,I,[]);
+                    else
+                        source = subsasgn(source,I,0);
                     end
+                    [dest,~,old] = find(source(:));
+                    [r,c,v] = find(X.basis(old,2:end));
+                    coeff = sparse(dest(r),c,v,numel(constant),numel(X.lmi_variables));
+                    y.basis = [constant(:) coeff];
+                    y.dim = size(constant);
                 end
-                if length(I.subs)>1
-                    ii = kron(I.subs{1}(:),ones(numel(I.subs{2}),1));
-                    jj = kron(ones(numel(I.subs{1}),1),I.subs{2}(:));
-                    LinearIndex = sub2ind([n m],ii,jj);
-                else
-                    LinearIndex = I.subs{1};
-                end
-                
-                if isempty(Y)
-                    X.basis = X.basis(:,2:end);
-                    X.basis(LinearIndex,:) = [];
-                    y.basis = [y.basis(:,1) X.basis];
-                else
-                    X.basis(LinearIndex,2:end)=sparse(0);                
-                    y.basis = [y.basis(:,1) X.basis(:,2:end)];
-                end
-                         
-                y.dim(1) = size(subX,1);
-                y.dim(2) = size(subX,2);
-                if ~isempty(x_lmi_variables)
-                    y = clean(y);
-                end
-                if isa(y,'sdpvar')
-                    % Reset info about conic terms
-                    y.conicinfo = [0 0];                    
-                end
-                
+                y.conicinfo = [0 0];
+                y = clean(y);
+                return
+
             case 3
                 z = X;
                 

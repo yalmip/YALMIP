@@ -42,6 +42,15 @@ end
 function variables = removeDuplicates(model,variables)
 % optimizer_ evaluation objects leads to multiple copies of similiar
 % evaluations which can be performed in one shot
+if numel(variables)<2
+    return
+end
+% Matching output lists must share their first variable. In the common
+% case every callback computes a distinct output, so no pairs need testing.
+first = cellfun(@(entry) entry.computes(1),model.evalMap(variables));
+if numel(unique(first))==numel(variables)
+    return
+end
 remove = zeros(1,length(variables));
 for i = 1:length(variables)
     for j = i+1:length(variables)
