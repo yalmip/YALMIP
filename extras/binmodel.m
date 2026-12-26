@@ -147,7 +147,9 @@ polynomial = find(vt(vars) == 3);
 % replace x^2 with x (can only be binary expression, since we check for
 % continuous nonlinearities above)
 if ~isempty(quadratic)
-    [ii,jj] = find(mt(vars(quadratic),:));
+    % Enumerate the bases in monomial order, even when b^2 was created
+    % before a^2 for variables declared in the order a, b.
+    [jj,~] = find(mt(vars(quadratic),:)');
     z_quadratic = recover(jj);
 else
     quadratic = [];

@@ -51,7 +51,9 @@ switch class(varargin{1})
 end
 
 function df = derivative(x)
-x(x<=0)=eps;
+if isnumeric(x)
+    x(x<=0) = eps;
+end
 df = (-1-log(x));
 
 function y = terms(x)

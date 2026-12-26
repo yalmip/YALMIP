@@ -6,8 +6,13 @@ switch class(varargin{1})
         x = varargin{1};
         varargout{1} = x(:)'*x(:);
         
-    case 'sdpvar'         
-        varargout{1} = yalmip('define',mfilename,varargin{1});        
+    case 'sdpvar'
+        x = varargin{1};
+        if ~isreal(x)
+            % Differentiate the squared magnitude in real coordinates.
+            x = [real(x(:));imag(x(:))];
+        end
+        varargout{1} = yalmip('define',mfilename,x);
 
     case 'char'
 

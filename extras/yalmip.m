@@ -293,18 +293,9 @@ switch varargin{1}
         y = setoperatorname(y,varargin{2});
         varargout{1} = y;     
 
-        yV = getvariables(y);
-        yB = getbase(y);yB = yB(:,2:end);
-        xV = getvariables(X);
-        xB = getbase(X);xB = xB(:,2:end);
-        %internal_sdpvarstate.DependencyMap(max(yV),max(xV))=sparse(0);
-        for i = 1:length(yV)
-            ii = yV(find(yB(i,:)));
-            jj = xV(find(xB(i,:)));
-            internal_sdpvarstate.DependencyMap_i = [internal_sdpvarstate.DependencyMap_i repmat(ii,1,length(jj))];
-            internal_sdpvarstate.DependencyMap_j = [internal_sdpvarstate.DependencyMap_j jj(:)'];
-          %  internal_sdpvarstate.DependencyMap(yV(find(yB(i,:))),xV(find(xB(i,:))))=1;
-        end        
+        [ii,jj] = elementwiseDependencies(X,allNewExtendedIndex,y_vars);
+        internal_sdpvarstate.DependencyMap_i = [internal_sdpvarstate.DependencyMap_i ii];
+        internal_sdpvarstate.DependencyMap_j = [internal_sdpvarstate.DependencyMap_j jj];
         return
         
         
@@ -428,20 +419,30 @@ switch varargin{1}
                     internal_sdpvarstate.ExtendedMapHashes = [internal_sdpvarstate.ExtendedMapHashes this_hash];
                 else
                     y = sdpvar(1,m);
+                    outputs = getvariables(y);
+                    inputs = cell(1,m);
                     for i = 1:m
-                        if isa(X(:,i),'double')
-                            y(i) = max(X(:,i));
+                        Xi = X(:,i);
+                        if isa(Xi,'double')
+                            y(i) = max(Xi);
                         else
+                            inputs{i} = getvariables(Xi);
                             internal_sdpvarstate.ExtendedMap(end+1).fcn = varargin{2};
-                            internal_sdpvarstate.ExtendedMap(end).arg = {X(:,i),[]};
+                            internal_sdpvarstate.ExtendedMap(end).arg = {Xi,[]};
                             internal_sdpvarstate.ExtendedMap(end).var = y(i);
-                            internal_sdpvarstate.ExtendedMap(end).computes = getvariables(y(i));
-                            new_hash = create_trivial_hash(X(:,i));
+                            internal_sdpvarstate.ExtendedMap(end).computes = outputs(i);
+                            new_hash = create_trivial_hash(Xi);
                             internal_sdpvarstate.ExtendedMap(end).Hash = new_hash;
                             internal_sdpvarstate.ExtendedMapHashes = [internal_sdpvarstate.ExtendedMapHashes new_hash];
                         end
                     end
                     internal_sdpvarstate.extVariables = [internal_sdpvarstate.extVariables getvariables(y)];
+                    % Each reduction uses only its own column.
+                    rows = repelem(outputs,cellfun(@numel,inputs));
+                    internal_sdpvarstate.DependencyMap_i = [internal_sdpvarstate.DependencyMap_i rows];
+                    internal_sdpvarstate.DependencyMap_j = [internal_sdpvarstate.DependencyMap_j inputs{:}];
+                    varargout{1} = clearconic(setoperatorname(y,varargin{2}));
+                    return
                 end
                 y = setoperatorname(y,varargin{2});
                 
@@ -505,7 +506,7 @@ switch varargin{1}
                                     for matches = 1:length(j)
                                         if isequal(Xi,internal_sdpvarstate.ExtendedMap(j(matches)).arg{1},1)
                                             allPreviouslyDefinedExtendedToIndex = [allPreviouslyDefinedExtendedToIndex i];
-                                            allPreviouslyDefinedExtendedFromIndex = [allPreviouslyDefinedExtendedFromIndex j];
+                                            allPreviouslyDefinedExtendedFromIndex = [allPreviouslyDefinedExtendedFromIndex j(matches)];
                                             found = 1;                                        
                                             break
                                         end    
@@ -536,6 +537,11 @@ switch varargin{1}
                 internal_sdpvarstate.extVariables = [internal_sdpvarstate.extVariables y_vars];
                 y = reshape(y,size(X,1),size(X,2));
                 y = setoperatorname(y,varargin{2});
+                [ii,jj] = elementwiseDependencies(X,allNewExtendedIndex,y_vars);
+                internal_sdpvarstate.DependencyMap_i = [internal_sdpvarstate.DependencyMap_i ii];
+                internal_sdpvarstate.DependencyMap_j = [internal_sdpvarstate.DependencyMap_j jj];
+                varargout{1} = clearconic(y);
+                return
                                 
             otherwise
                 % This is the standard operators. INPUTS -> 1 scalar output
@@ -1360,6 +1366,16 @@ switch varargin{1}
         end
 end
 
+end
+
+function [outputs,inputs] = elementwiseDependencies(X,newRows,newVariables)
+% Only newly created scalar operators need edges. Constant entries and
+% reused expressions can appear anywhere in the input array.
+B = getbase(X);
+[r,c] = find(B(newRows,2:end));
+variables = getvariables(X);
+outputs = reshape(newVariables(r),1,[]);
+inputs = reshape(variables(c),1,[]);
 end
 
 function h = create_vecisdouble(x)

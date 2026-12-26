@@ -25,6 +25,10 @@ end
 function y = digamma(x)
 % MATLAB's psi requires nonnegative inputs. Reflect negative arguments
 % and use sinpi to avoid argument reduction errors near integer poles.
+if isa(x,'sdpvar')
+    y = blackbox(x,@digamma);
+    return
+end
 y = psi(abs(x));
 neg = x<0;
 if any(neg(:))

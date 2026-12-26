@@ -1,26 +1,21 @@
-function dX = apply_recursive_differentiation(model,x,requested,recursivederivativeprecompute)
+function dX = apply_recursive_differentiation(model,x,requested,layers)
 
-% Compute all evaluation-based derivatives df(x)
+% The first layer operates directly on the independent variables.
 dxi = [];
 dxj = [];
 dxs = [];
-for i = 1:length(model.evaluation_scheme)
-    if strcmp(model.evaluation_scheme{i}.group,'eval')
-        for j = model.evaluation_scheme{i}.variables
-            if any(requested(model.evalMap{j}.computes))
-                k = model.evalMap{j}.variableIndex;
-                derivative = model.evalMap{j}.properties.derivative(x(k));
-                z{i,j} = derivative;
-                if i == 1
-                    dxj = [dxj model.evalMap{j}.variableIndex];
-                    if length(derivative)>1 && length(model.evalMap{j}.computes)==1
-                        dxi = [dxi repmat(model.evalMap{j}.computes,1,length(derivative))];
-                    else
-                        dxi = [dxi model.evalMap{j}.computes];
-                    end
-                    dxs = [dxs;derivative(:)];
-                end
+if ~isempty(model.evaluation_scheme) && strcmp(model.evaluation_scheme{1}.group,'eval')
+    for j = model.evaluation_scheme{1}.variables
+        map = model.evalMap{j};
+        if any(requested(map.computes))
+            derivative = map.properties.derivative(x(map.variableIndex));
+            dxj = [dxj map.variableIndex(:)'];
+            if isscalar(map.computes)
+                dxi = [dxi repmat(map.computes,1,numel(derivative))];
+            else
+                dxi = [dxi map.computes(:)'];
             end
+            dxs = [dxs;derivative(:)];
         end
     end
 end
@@ -53,22 +48,20 @@ mtT = pattern.mtT;
 for i = 1:length(model.evaluation_scheme)
 	group = model.evaluation_scheme{i}.group;
 	if strcmp(group, 'eval')
-		if i>1
-			for variable = find(ss)
-				for j = recursivederivativeprecompute{variable,i}
-					 k = model.evalMap{j}.variableIndex;
-					 if length(model.evalMap{j}.computes) == 1
-						  dX(model.evalMap{j}.computes,variable) = dX(k,variable)'*z{i,j};
-					 else
-					  val = dX(k,variable).*z{i,j};
-					  [idx,~,vdx] = find(val);
-					  if ~isempty(vdx)
-							dX(model.evalMap{j}.computes(idx),variable) = vdx;
-					  end
-					 end
-				end
-			end
-		end
+        if i>1 && ~isempty(layers{i})
+            % Chain all callbacks in this layer in one sparse product.
+            % Separate columns keep repeated inputs of a reduction intact.
+            layer = layers{i};
+            values = cell(numel(layer.maps),1);
+            for k = 1:numel(layer.maps)
+                map = model.evalMap{layer.maps(k)};
+                derivative = map.properties.derivative(x(map.variableIndex));
+                values{k} = derivative(:);
+            end
+            n = numel(layer.inputs);
+            local = sparse(layer.rows,1:n,vertcat(values{:}),numel(layer.outputs),n);
+            dX(layer.outputs,:) = local*dX(layer.inputs,:);
+        end
 	elseif strcmp(group, 'monom')
 		computed = model.monomials(model.evaluation_scheme{i}.variables);
 

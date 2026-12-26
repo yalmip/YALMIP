@@ -3,6 +3,10 @@ function varargout = log(varargin)
 switch class(varargin{1})
 
     case 'sdpvar'
+        if ~isreal(varargin{1})
+            varargout{1} = complex_elementwise_internal(varargin{1},mfilename);
+            return
+        end
          % Try to detect logsumexp construction etc
         varargout{1} = check_for_special_cases(varargin{:});
         % Nope, then just define this logarithm

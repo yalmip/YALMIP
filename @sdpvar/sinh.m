@@ -3,7 +3,13 @@ function varargout = sinh(varargin)
 switch class(varargin{1})
 
     case 'sdpvar'
-        varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+        if isreal(varargin{1})
+            varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+        else
+            a = real(varargin{1});
+            b = imag(varargin{1});
+            varargout{1} = sinh(a).*cos(b) + 1i*(cosh(a).*sin(b));
+        end
  
     case 'char'
 

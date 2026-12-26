@@ -250,10 +250,38 @@ model = setup_fmincon_params(model);
 
 % Check if all derivatives are available
 model.derivative_available = 1;
+fixedZero = [];
+if ~isempty(model.evalMap) && ~isempty(lb) && ~isempty(ub)
+    fixed = lb(:)==0 & ub(:)==0;
+    if any(fixed)
+        fixedZero = false(1,numel(model.c));
+        fixedZero(linearindicies) = fixed;
+    end
+end
 for i = 1:length(model.evalMap)
     if isempty(model.evalMap{i}.properties.derivative)
         model.derivative_available = 0;
         break
+    end
+    % A scale fixed by a bound or equality can only be recognized after
+    % presolve. On this face the term is identically zero for y >= 0.
+    % Keep the domain constraints and omit the infinite normal derivative.
+    if ~isempty(fixedZero)
+        map = model.evalMap{i};
+        switch map.fcn
+            case 'plog'
+                if fixedZero(map.variableIndex(1))
+                    model.evalMap{i}.properties.derivative = @(x) [0;0];
+                end
+            case {'kullbackleibler','crossentropy_internal'}
+                n = numel(map.variableIndex)/2;
+                omit = find(fixedZero(map.variableIndex(1:n)));
+                if ~isempty(omit)
+                    derivative = map.properties.derivative;
+                    model.evalMap{i}.properties.derivative = ...
+                        @(x) zeroWeightDerivative(x,derivative,[omit omit+n]);
+                end
+        end
     end
 end
 
@@ -274,3 +302,9 @@ end
 model.binary_variables  = find(ismember(linearindicies,model.binary_variables));
 model.integer_variables  = find(ismember(linearindicies,model.integer_variables));
 model.semicont_variables  = find(ismember(linearindicies,model.semicont_variables));
+
+function g = zeroWeightDerivative(x,derivative,omit)
+% Substitute a regular point only for the pairs with fixed zero weight.
+x(omit) = 1;
+g = derivative(x);
+g(omit) = 0;

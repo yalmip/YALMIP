@@ -10,7 +10,7 @@ switch class(varargin{1})
         operator = CreateBasicOperator('convex','callback');                     
         operator.domain = [0 inf];  
         operator.range = [gammaln(1.46163214496836234126) inf];
-        operator.derivative = @(x)psi(0,x);       
+        operator.derivative = @(x)psi(x);
         operator.stationary = [1.46163214496836234126 -1.214862905358496e-01];
         
         varargout{1} = [];

@@ -10,6 +10,10 @@ function F = ne(X,Y)
 if ~isa(X,'sdpvar')
     [X,Y] = deal(Y,X);
 end
+if ~isa(Y,'sdpvar') && ~isa(Y,'double') && (isnumeric(Y) || islogical(Y))
+    % Form the signed Hamming-distance coefficients in double precision.
+    Y = double(Y);
+end
 if numel(X)==1 && numel(Y)>1
     X = repmat(X,size(Y));
 elseif numel(Y)==1 && numel(X)>1
@@ -21,18 +25,22 @@ X = reshape(X,[],1);
 Y = reshape(Y,[],1);
 binary = yalmip('binvariables');
 % A binary dependency alone does not make an expression binary-valued.
-if is(X,'lpcone') && all(ismember(getvariables(X),binary))
+if isBinaryPattern(X,binary)
     if isnumeric(Y) && all(isfinite(Y))
         if all(Y==0 | Y==1)
-            F = ((1-2*Y)'*X + sum(Y) >= 1);
+            F = binaryPatternCut(X,Y);
         else
             % No binary vector can equal this pattern.
             F = [];
         end
         return
-    elseif isa(Y,'sdpvar') && is(Y,'lpcone') && all(ismember(getvariables(Y),binary))
+    elseif isa(Y,'sdpvar') && isBinaryPattern(Y,binary)
         if numel(X)==1
             F = (X+Y == 1);
+            if islogical(F) && F
+                % A bit always differs from its complement.
+                F = [];
+            end
         else
             % min(x+y,2-x-y) is the binary mismatch indicator.
             mismatch = sdpvar(numel(X),1);

@@ -27,7 +27,7 @@ if any(ismember([getvariables(f) depends(f)],yalmip('extvariables')))
 end
 
 if isa(f,'double')
-    d2fdx2 = zeros(length(x));
+    d2fdx2 = zeros(numel(x));
     return
 end
 

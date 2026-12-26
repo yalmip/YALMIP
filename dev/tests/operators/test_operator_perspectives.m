@@ -103,6 +103,37 @@ end
 testCase.verifyEqual(op.derivative([1e-310;-1]),[0;0]);
 testCase.verifyGreaterThan(op.derivative([1;-746])'*[1;0],0);
 
+function test_presolve_zero_scale(testCase)
+sdpvar s x
+ops = sdpsettings('solver','fmincon','verbose',0);
+f = plog(s,x);
+for fixed = {s==0,0<=s<=0}
+    sol = optimize([fixed{1},1<=x<=2],x+f,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyEqual(value([s;x;f]),[0;1;0],'AbsTol',1e-4);
+end
+sol = optimize([s==0,-2<=x<=-1],x+f,ops);
+testCase.verifyEqual(sol.problem,1);
+% The compiled zero derivative must stay local to the fixed-scale model.
+[~,~,~,p] = export([0<=s<=2,1<=x<=3],f,ops);
+m = yalmip2nonlinearsolver(p);
+[~,g] = fmincon_fun([1;2],m);
+testCase.verifyEqual(g(:),[log(2)-1;.5],'AbsTol',1e-12);
+
+function test_presolve_zero_weight(testCase)
+sdpvar x y z u
+ops = sdpsettings('solver','+fmincon','verbose',0);
+F = [x==0,1<=y<=2,z==0,1<=u<=2];
+for fun = {@kullbackleibler,@crossentropy}
+    f = fun{1}([x;y],[z;u]);
+    [~,~,diagnostics,p] = export(F,f,ops);
+    testCase.assertEmpty(diagnostics);
+    m = yalmip2nonlinearsolver(p);
+    [a,g] = fmincon_fun([0;1;0;2],m);
+    testCase.verifyEqual(a,-log(2),'AbsTol',1e-12);
+    testCase.verifyEqual(g(:),[0;isequal(fun{1},@kullbackleibler)-log(2);0;-.5],'AbsTol',1e-12);
+end
+
 function test_envelopes_keep_graph_points(testCase)
 sdpvar x y z
 for f = {@plog,@logsumexp}

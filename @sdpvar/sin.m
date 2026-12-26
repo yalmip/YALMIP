@@ -4,7 +4,13 @@ function varargout = sin(varargin)
 switch class(varargin{1})
 
     case 'sdpvar'
-        varargout{1} = InstantiateElementWiseUnitary(mfilename,varargin{:});
+        if isreal(varargin{1})
+            varargout{1} = InstantiateElementWiseUnitary(mfilename,varargin{:});
+        else
+            a = real(varargin{1});
+            b = imag(varargin{1});
+            varargout{1} = sin(a).*cosh(b) + 1i*(cos(a).*sinh(b));
+        end
 
     case 'char'
         
