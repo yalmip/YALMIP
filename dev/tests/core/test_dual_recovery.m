@@ -165,6 +165,18 @@ for k = [1 2]
 end
 end
 
+function testEqualityMultiplierWithPowerCone(testCase)
+% The exponent is metadata, so it has no multiplier. Check the original
+% stationarity equation independently of the conic solver.
+sdpvar x y z
+F = [x==1,pcone(x,1,z,.25),[y x;x 1]>=0];
+[B,K] = lmi2sedumistruct(F);
+B = B(:,[1 1+getvariables([x;y;z])]);
+remaining = [.25;.75;-1;2;-2;-2;2];
+d = recoverEqualityDuals(B,K,[0;0;-1],diag([0 1 0]),ones(3,1),remaining);
+verifyEqual(testCase,d,[-3.75;remaining],'AbsTol',1e-12);
+end
+
 function testMosekEliminatedEqualityWithPowerCone(testCase)
 assumeFalse(testCase,isempty(which('mosekopt')));
 sdpvar x y z

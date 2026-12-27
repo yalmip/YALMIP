@@ -41,11 +41,9 @@ if options.bmibnb.lpreduce
             pcut = propagate_bounds_from_monomials(pcut);
         end
     end
+    % Even very large finite bounds can represent eliminated constraints.
     p.lb = pcut.lb;
     p.ub = pcut.ub;
-
-    p.lb(p.lb<-1e12) = -inf;
-    p.ub(p.ub>1e12) = inf;
     p.evalMap = pcut.evalMap;
 else   
     feasible = 1;

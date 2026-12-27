@@ -2,6 +2,66 @@ function tests = test_optimizer_substitution
 tests = functiontests(localfunctions);
 end
 
+function testPartialWarmStart(testCase)
+% The saved solver vector contains only the two decisions. A partial
+% assignment still contains the other parameters in the model columns.
+sdpvar a x b y c
+ops = sdpsettings('solver','quadprog','verbose',0,'warmstart',1);
+P = optimizer([x>=a+b,y>=c],x^2+y^2,ops,{b,a,c},[y;x]);
+[v,s,~,~,P] = P{2,3,4};
+assertEqual(testCase,s,0);
+verifyEqual(testCase,v,[4;5],'AbsTol',1e-6);
+for order = 1:2
+    if order==1
+        Q = P{1,[],[]};
+        R = Q{[],2};
+    else
+        Q = P{[],[],2};
+        R = Q{1,[]};
+    end
+    % Inspect the start supplied to the solver, including column order.
+    S = R{6,'nosolve'};
+    m = S.model;
+    verifyEqual(testCase,m.x0,[5;4],'AbsTol',1e-6);
+    [v,s,~,~,R] = R{[6 7]};
+    verifyEqual(testCase,s,[0 0]);
+    verifyEqual(testCase,v,[2 2;7 8],'AbsTol',1e-6);
+end
+end
+
+function testSuppliedWarmStart(testCase)
+sdpvar a x b y
+assign([x;y],[3;-2]);
+ops = sdpsettings('solver','fmincon','verbose',0,'warmstart',1);
+P = optimizer([x>=a+b,y>=-5],(x^2-9)^2+y^2,ops,{a,b},[x;y]);
+Q = P{1,[]};
+for sample = {P{1,1,'nosolve'},Q{1,'nosolve'}}
+    m = sample{1}.model;
+    verifyEqual(testCase,m.x0(m.used_variables==getvariables(x)),3);
+    verifyEqual(testCase,m.x0(m.used_variables==getvariables(y)),-2);
+    verifyEqual(testCase,numel(m.x0),numel(m.c));
+end
+end
+
+function testMixedCallbackWarmStart(testCase)
+% A mixed callback keeps its parameter as a fixed solver column. Only
+% the decision should retain the value from the previous solve.
+sdpvar p x
+assign(x,3);
+ops = sdpsettings('solver','fmincon','verbose',0,'warmstart',1);
+P = optimizer(1<=x<=5,atan2(p,x),ops,p,x);
+Q = P{1,'nosolve'};
+m = Q.model;
+verifyEqual(testCase,m.x0(m.used_variables==getvariables(p)),1);
+verifyEqual(testCase,m.x0(m.used_variables==getvariables(x)),3);
+[v,s,~,~,P] = P{1};
+assertEqual(testCase,s,0);
+Q = P{2,'nosolve'};
+m = Q.model;
+verifyEqual(testCase,m.x0(m.used_variables==getvariables(p)),2);
+verifyEqual(testCase,m.x0(m.used_variables==getvariables(x)),v,'AbsTol',1e-8);
+end
+
 function testUnsupportedMonomials(testCase)
 sdpvar a x y
 ops = sdpsettings('solver','linprog','verbose',0);

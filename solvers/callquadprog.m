@@ -19,7 +19,8 @@ if options.showprogress;showprogress(['Calling ' interfacedata.solver.tag],optio
 solvertime = tic;
 solveroutput = callsolver(model,options,interfacedata);
 solvertime = toc(solvertime);
-solution = quadprogsol2yalmipsol(solveroutput,model);
+extra = size(model.Aeq,1) - interfacedata.K.f;
+solution = quadprogsol2yalmipsol(solveroutput,model,extra);
 
 % Save all data sent to solver?
 if ~options.savesolverinput
@@ -98,12 +99,14 @@ solveroutput.flag = flag;
 solveroutput.output = output;
 solveroutput.lambda = lambda;
 
-function solution = quadprogsol2yalmipsol(solveroutput,model)
+function solution = quadprogsol2yalmipsol(solveroutput,model,extra)
 
 solution.x = solveroutput.x(:);
 % Internal format for duals
 if ~isempty(solveroutput.lambda)
-    solution.D_struc = [solveroutput.lambda.eqlin;solveroutput.lambda.ineqlin];
+    % Fixed bounds are prepended as solver-only equality rows.
+    eq = solveroutput.lambda.eqlin;
+    solution.D_struc = [eq(extra+1:end,:);solveroutput.lambda.ineqlin];
 else
     solution.D_struc = [];
 end

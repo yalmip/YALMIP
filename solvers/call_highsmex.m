@@ -126,8 +126,11 @@ end
 Dual = [];
 if options.saveduals && allcontinuous
     if isfield(soln,'row_dual') && ~isempty(soln.row_dual)
-        % HiGHS row dual sign is opposite to YALMIP's Ax <= b convention.
-        Dual = -soln.row_dual(:);
+        % Skip the fixed bounds prepended by yalmip2quadprog and reverse
+        % the HiGHS sign convention for the original rows.
+        extra = size(model.Aeq,1) - interfacedata.K.f;
+        rows = soln.row_dual(:);
+        Dual = -rows(extra+1:end,:);
     end
 end
 

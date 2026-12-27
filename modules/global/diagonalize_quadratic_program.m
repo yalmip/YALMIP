@@ -13,13 +13,9 @@ if p.originallyNonlinearConstraints
     return
 end
 
-% No quadratic terms
-if all(p.variabletype == 0)
-    return
-end
-
-% Any polynomial terms or simple linear by some reason
-if any(p.variabletype > 2) && ~all(p.variabletype == 0) || p.options.bmibnb.diagonalize==0
+% Only cross terms (type 1) need a rotation. Squares (type 2) alone
+% are already diagonal, and higher monomials are not a QP.
+if ~any(p.variabletype == 1) || any(p.variabletype > 2)
     return
 end
 
@@ -46,30 +42,26 @@ if ~isempty(p.F_struc)
     end
 end
 
-% Find quadratic and linear terms
-used_in_c = find(p.c);
-quadraticterms = used_in_c(find(ismember(used_in_c,nonlinear)));
-Q = zeros(length(p.c),length(p.c));
-if ~isempty(quadraticterms)
-    usedinquadratic = zeros(1,length(p.c));
-    for i = 1:length(quadraticterms)
-        Qij = p.c(quadraticterms(i));
-        power_index = find(p.monomtable(quadraticterms(i),:));
-        if length(power_index) == 1
-            Q(power_index,power_index) = Qij;
-        else
-            Q(power_index(1),power_index(2)) = Qij/2;
-            Q(power_index(2),power_index(1)) = Qij/2;
-        end       
-    end
-end
-Qlin = Q(linear,linear);
-clin = p.c(linear);
-
-if nnz(Qlin-diag(diag(Qlin)))==0
-    % already diagonal
+% Form Q directly in the original coordinates. The lifted model can
+% have a variable for every entry of Q.
+terms = p.bilinears(p.c(p.bilinears(:,1)) ~= 0,:);
+cross = terms(:,2) ~= terms(:,3);
+if ~any(cross)
     return
 end
+n = numel(linear);
+index = zeros(numel(p.c),1);
+index(linear) = 1:n;
+i = index(terms(:,2));
+j = index(terms(:,3));
+q = full(p.c(terms(:,1)));
+if any(abs(q(cross)) < realmin)
+    % Splitting a subnormal coefficient can lose the entire cross term.
+    return
+end
+q(cross) = q(cross)/2;
+Qlin = sparse([i;j(cross)],[j;i(cross)],[q;q(cross)],n,n);
+clin = p.c(linear);
 
 % Decompose Q
 [V,D] = eig(full(Qlin));
@@ -93,7 +85,6 @@ newlb(isnan(newlb)) = -inf;
 % Create new problem
 clin = V'*clin;
 
-n = length(linear);
 pnew.original_linear = linear;
 pnew.original_n = length(p.c);
 pnew.V = V;
@@ -119,7 +110,7 @@ end
 
 pnew.variabletype = [zeros(1,n) ones(1,n)*2];
 pnew.linears = 1:n;
-pnew.monomtable = [eye(n);2*eye(n)];
+pnew.monomtable = [speye(n);2*speye(n)];
 pnew.monomtable(2*n,2*n) = 0;
 pnew.lb =-inf(2*n,1);
 pnew.ub = inf(2*n,1);

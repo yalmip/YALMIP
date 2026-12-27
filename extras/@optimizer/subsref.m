@@ -271,9 +271,9 @@ elseif isequal(subs.type,'{}')
                 self.model = failedInstance(originalModel,self.model);
                 keptvariablesIndex = 1:length(self.model.c);
             end
-            if ~isempty(self.lastsolution)
-                self.lastsolution = self.lastsolution(keptvariablesIndex);
-            end
+            % The cached primal is already in fully instantiated solver
+            % coordinates. The remaining parameters have no entries in it.
+            self.restartInfo = [];
             
             % Update as new optimizer in remaining variables, remap
             % parameters to currently used variables                                   
@@ -292,7 +292,7 @@ elseif isequal(subs.type,'{}')
             varargout{1} = self;
             return
         else                                   
-            if self.model.options.warmstart && ( nargout < 5 ) && ~initialGuessWarningIssued
+            if self.model.options.warmstart && ~NoSolve && ( nargout < 5 ) && ~initialGuessWarningIssued
                 warning('If you intend to use initial guesses, you must use a fifth output as [sol,problem,~,~,P] = P(p)');
                 initialGuessWarningIssued = true;
             end
@@ -314,16 +314,19 @@ elseif isequal(subs.type,'{}')
             self.model = failedInstance(originalModel,self.model);
         end
         if ~self.model.infeasible || NoSolve
-            if self.model.options.warmstart
-                if ~isempty(self.lastsolution)
-                    self.model.x0 = zeros(length(self.model.c),1);
-                    self.model.x0 = self.lastsolution;
-                end
-                if ~isempty(self.restartInfo)
+            if ~self.model.options.warmstart
+                self.model.x0 = [];
+            elseif isstruct(self.lastsolution) && ...
+                    isequal(self.lastsolution.variables,self.model.used_variables) && ...
+                    numel(self.lastsolution.primal)==numel(self.model.c)
+                % Substitution can change the solver columns between
+                % samples. Only reuse a start with the same variable order.
+                self.model.x0 = self.lastsolution.primal;
+                fixed = self.model.lb==self.model.ub;
+                self.model.x0(fixed) = self.model.lb(fixed);
+                if ~isempty(self.restartInfo) && self.lastsolution.nrows==size(self.model.F_struc,1)
                     self.model.restartInfo = self.restartInfo;
                 end
-            elseif ~self.model.options.warmstart
-                self.model.x0 = [];
             end
             if NoSolve
                 % We just returns the presolved model
@@ -346,7 +349,8 @@ elseif isequal(subs.type,'{}')
             self.restartInfo = [];
             
             if output.problem == 0 && self.model.options.warmstart
-                self.lastsolution = output.Primal;
+                self.lastsolution = struct('variables',self.model.used_variables, ...
+                    'primal',output.Primal(:),'nrows',size(self.model.F_struc,1));
                 if isfield( output, 'restartInfo' )
                     self.restartInfo = output.restartInfo;
                 end

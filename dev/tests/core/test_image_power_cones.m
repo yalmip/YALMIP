@@ -92,12 +92,33 @@ for adapter = {@call_mosek_primal,@call_mosek_dual}
 end
 end
 
-function testMosekMultiplePowerCones(testCase)
-assumeFalse(testCase,isempty(which('mosekopt')));
+function [F,h] = multiplePowerCones
 sdpvar x y z
 b = binvar(1);
 F = [cone(z,2),pcone(1,1,x,.5),pcone(1,1,y,.25),z>=b];
 h = -x-y+z-b;
+end
+
+function testMultiplePowerConeExport(testCase)
+% Exercise the mixed-integer cone layout without loading the solver.
+[F,h] = multiplePowerCones;
+[m,~,d] = export(F,h,sdpsettings('solver','mosek','verbose',0));
+assertEmpty(testCase,d);
+q = m.prob;
+verifyEqual(testCase,q.ints.sub,4);
+verifyEqual(testCase,q.cones.type,[0 4 4]);
+verifyEqual(testCase,q.cones.subptr,[1 3 6]);
+verifyEqual(testCase,q.cones.conepar,[0 .5 .25]);
+% x=y=1 and z=b=0 with one slack for every cone coordinate.
+lifted = [1;1;0;0;2;0;1;1;1;1;1;1];
+verifyGreaterThanOrEqual(testCase,q.a*lifted,q.blc);
+verifyLessThanOrEqual(testCase,q.a*lifted,q.buc);
+verifyEqual(testCase,q.c'*lifted,-2);
+end
+
+function testMosekMultiplePowerCones(testCase)
+assumeFalse(testCase,isempty(which('mosekopt')));
+[F,h] = multiplePowerCones;
 ops = sdpsettings('solver','mosek','verbose',0,'savesolverinput',1);
 sol = optimize(F,h,ops);
 assumeFalse(testCase,ismember(sol.problem,[-11 -5 -4 -3]));

@@ -18,37 +18,56 @@ if prod(size(W)) == 1
     W = repmat(W,size(X));
 end
 
-keep = [];
 F = flatten(F);
+keep = false(1,length(F.LMIid));
+sortCache = [];
 for i = 1:length(F.LMIid)
-    F.clauses{i}.data = replace(F.clauses{i}.data,X,W,expand);
-    if F.clauses{i}.type == 55
+    kind = F.clauses{i}.type;
+    data = F.clauses{i}.data;
+    declaration = kind==7 || kind==8;
+    if declaration
+        % INTEGER and BINARY declare each variable in the expression.
+        % Substituting x in binary(2*x) must test x itself.
+        data = recover(getvariables(data));
+    end
+    if isa(data,'sdpvar')
+        [data,sortCache] = replace(data,X,W,expand,sortCache);
+    else
+        data = replace(data,X,W,expand);
+    end
+    if kind == 55
         % Complementarity Constraints, where we have a binvar in indicators
         W_indicators = W(logical(ismember(X, F.clauses{i}.extra.indicators)));
         if ~isempty(W_indicators) && ~all(ismember(depends(W_indicators),yalmip('binvariables')))
             error('Complementarity constraints indicators can only be replaced with binary variables');
         end
-        F.clauses{i}.extra.indicators = replace(F.clauses{i}.extra.indicators,X,W,expand);
+        [F.clauses{i}.extra.indicators,sortCache] = replace(F.clauses{i}.extra.indicators,X,W,expand,sortCache);
     end
-    if isempty(F.clauses{i}.data)
-        keep(i)=0;
-    elseif isa(F.clauses{i}.data,'double')
-        % Substitution can remove the last decision variable at a vertex.
-        % A violated constant must still make the model infeasible.
-        if violatedConstant(F.clauses{i}.type,F.clauses{i}.data)
-            % Keep a symbolic contradiction so optimize can return its
-            % ordinary infeasibility diagnostic, even for an empty model.
-            z = sdpvar(1);
-            F = lmi([z;-z-1]>=0);
-            return
-        end
-        keep(i)=0;
+    if isempty(data)
+        continue
+    end
+    if isa(data,'double')
+        violation = violatedConstant(kind,data);
+    elseif declaration
+        % A partial substitution can leave fixed and free entries together.
+        B = getbase(data);
+        fixed = ~any(B(:,2:end),2);
+        violation = any(fixed) && violatedConstant(kind,B(fixed,1));
     else
-        keep(i)=1;
+        violation = false;
     end
+    if violation
+        % Keep a symbolic contradiction so optimize can return its
+        % ordinary infeasibility diagnostic, even for an empty model.
+        z = sdpvar(1);
+        F = lmi([z;-z-1]>=0);
+        return
+    end
+    F.clauses{i}.data = data;
+    keep(i) = ~isa(data,'double');
 end
 
-F.clauses = {F.clauses{find(keep)}};
+F.clauses = F.clauses(keep);
 
 % Get new identifiers
 F.LMIid = [];

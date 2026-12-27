@@ -656,7 +656,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                         allFeasibleSolutions = [allFeasibleSolutions x_min1];
                         upper = upper1;
                         if length(stack.nodes)>0
-                            [stack,stacklower,prunedLower] = prune(stack,upper,p,prunedLower);
+                            [stack,stacklower,prunedLower] = bnbPruneStack(stack,upper,p,prunedLower);
                             lower = min(lower,stacklower);
                         end
                         [p,stack] = simpleConvexDiagonalQuadraticPropagation(p,upper,stack);
@@ -737,7 +737,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             x_min = x;
             upper = incumbentCost;
             allFeasibleSolutions = [allFeasibleSolutions x_min];
-            [stack,lower,prunedLower] = prune(stack,upper,p,prunedLower);
+            [stack,lower,prunedLower] = bnbPruneStack(stack,upper,p,prunedLower);
             [p,stack] = simpleConvexDiagonalQuadraticPropagation(p,upper,stack);
             % Remove trivially bad nodes
             stack = probeStackForNewUpper(stack,upper,p);
@@ -782,8 +782,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             if p_binarycut.K.l>0
                 % Propgate implications from this cut on cardinality
                 % The cut is valid globally
-                poriginal = updateLowerCardinalityFromCut(poriginal,p_binarycut);
-                poriginal = updateUpperCardinalityFromCut(poriginal,p_binarycut);
+                poriginal = updateCardinalityFromCut(poriginal,p_binarycut);
                 p = propagate_global_to_node(poriginal,p);
                 
                 % Propagate this cut on the global model
@@ -791,14 +790,12 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
                 % Does not reduce #nodes but is efficient at detecting 0s
                 % which leads to quicker solves in the nodes
                 poriginal = iterate_propagate_second_order_cover(p_binarycut,poriginal);
-                poriginal = updateLowerCardinalityFromCut(poriginal,p_binarycut);
-                poriginal = updateUpperCardinalityFromCut(poriginal,p_binarycut);
+                poriginal = updateCardinalityFromCut(poriginal,p_binarycut);
                 p = propagate_global_to_node(poriginal,p);
                 
                 % Do the same thing on the local model
                 p = iterate_propagate_second_order_cover(p_binarycut,p);
-                p = updateLowerCardinalityFromCut(p,p_binarycut);
-                p = updateUpperCardinalityFromCut(p,p_binarycut);
+                p = updateCardinalityFromCut(p,p_binarycut);
                 
                 % Exploit binary product models (remove)
                 [p,poriginal] = propagate_binary_product_on_cut(p,poriginal,p_binarycut);
@@ -945,7 +942,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             tempstack = push(tempstack,node0);
         end
         
-        [tempstack,~,prunedLower] = prune(tempstack,upper,p,prunedLower);
+        [tempstack,~,prunedLower] = bnbPruneStack(tempstack,upper,p,prunedLower);
         stack = mergeStack(stack,tempstack);
     end
     
@@ -1245,66 +1242,6 @@ end
 s = [repmat(' ',1,d-length(s)) s];
 
 
-function [stack,lower,prunedLower] = prune(stack,upper,p,prunedLower)
-% *********************************
-% PRUNE STACK W.R.T NEW UPPER BOUND
-% *********************************
-if stackLength(stack)>0 && ~isinf(upper)
-    if length(p.binary_variables) + length(p.integer_variables) == length(p.c) && all(p.c == fix(p.c)) && nnz(p.Q)==0 && isempty(p.evalMap) && nnz(p.variabletype)==0 && isequal(p.K.m,0)
-        L = stack.lower;
-        tooLarge = find(~isinf(L) & L>=upper-0.999);
-    else
-        L = stack.lower;
-        tooLarge = find(~isinf(L) & L>=upper*(1-p.options.bnb.prunetol));
-        if ~isempty(tooLarge)
-            prunedLower = min(prunedLower,min(L(tooLarge)));
-        end
-    end
-    if ~isempty(tooLarge)
-        stack.nodeCount = stack.nodeCount - length(tooLarge);
-        stack.lower(tooLarge) = inf;
-    end
-end
-
-% Prune simple linear model w.r.t bound constraints only
-if nnz(p.Q) == 0 && isempty(p.evalMap) && nnz(p.variabletype)==0 && isequal(p.K.m,0)
-    tooLarge = [];
-    for i = find(stack.lower < inf)
-        pi = stack.nodes{i};
-        neg = find(p.c < 0);
-        pos = find(p.c > 0);
-        obj = p.f + p.c(pos)'*pi.lb(pos) + p.c(neg)'*pi.ub(neg);
-        if obj >= upper
-            tooLarge = [tooLarge i];
-        end
-    end
-    if ~isempty(tooLarge)
-        stack.nodeCount = stack.nodeCount - length(tooLarge);
-        stack.lower(tooLarge) = inf;
-    end
-    if p.LinearBinaryPositiveCost && ~isinf(upper)
-        % obj = sum (c_i >=0)*xi xi binary
-        % if any ci is larger than upper, ub has to be 0
-        % if lb is 1, it is infeasible
-        r = find(p.c > upper - p.f);
-        if ~isempty(r)
-            for i = find(stack.lower < inf)
-                if any(stack.nodes{i}.lb(r))
-                    stack = removeStackNode(stack,i);
-                else
-                    stack.nodes{i}.ub(r) = 0;
-                end
-            end
-        end
-    end
-end
-
-if stack.nodeCount > 0
-    lower = min(stack.lower);
-else
-    lower = upper;
-end
-
 function p = adaptivestrategy(p,upper,solved_nodes)
 % **********************************'
 % SWITCH NODE SELECTION STRATEGY?
@@ -1565,48 +1502,6 @@ for i = 1:length(stack.nodes)
     end
 end
 
-function s = probeForNewUpper(s,upper,p)
-if nargin == 2 || isinf(upper)
-    p = s;
-end
-if p.LinearBinaryPositiveCost && ~isinf(upper)
-    % Compute possible indivual contribution to cost
-    % Only tests those that can be 0 or 1
-    probe = find(s.lb(s.binary_variables) < s.ub(s.binary_variables));
-    probe = s.binary_variables(probe);
-    % This is as low we can go if we keep everything at lb
-    trivialBound = p.f + sum(p.c.*s.lb);
-    % Check what happens if we fix a variable to 1
-    must_be_zero = [];
-    for j = probe
-        % Fixing leads to poor bound (not better than current)
-        if trivialBound + p.c(j) >= upper
-            must_be_zero = [must_be_zero j];
-        end
-    end
-    if ~isempty(must_be_zero)
-        s.ub(must_be_zero) = 0;
-    end
-elseif p.LinearBinaryNegativeCost && ~isinf(upper)
-    % Compute possible indivual contribution to cost
-    % Only tests those that can be 0 or 1
-    probe = find(s.lb(s.binary_variables) < s.ub(s.binary_variables));
-    probe = s.binary_variables(probe);
-    % This is as low we can go if we keep everything at ub
-    trivialBound = p.f + sum(p.c.*s.ub);
-    % Check what happens if we fix a variable to 0
-    must_be_one = [];
-    for j = probe
-        % Fixing leads to poor bound (not better than current)
-        if trivialBound - p.c(j) >= upper
-            must_be_one = [must_be_one j];
-        end
-    end
-    if ~isempty(must_be_one)
-        s.lb(must_be_one) = 1;
-    end
-end
-
 function stack = tightenStackBounds(stack,L,U)
 for i = 1:length(stack.nodes)
     if stack.lower(i) < inf
@@ -1615,67 +1510,6 @@ for i = 1:length(stack.nodes)
         if any(stack.nodes{i}.lb > stack.nodes{i}.ub)
             stack = removeStackNode(stack,i);
         end
-    end
-end
-
-function p = updateCardinalityFromUpper(p,upper)
-
-if p.LinearBinaryPositiveCost && ~isinf(upper)
-    objective_upper = upper - p.f;
-    fixed_binary = find(p.lb==1 & p.isbinary(:));
-    free_binary = find(p.lb==0 & p.ub==1 & p.isbinary(:));
-    if ~isempty(free_binary)
-        c = sort(p.c(free_binary),'ascend');
-        k = max(find(sum(p.c(fixed_binary))+cumsum(c) < objective_upper));
-        if isempty(k)
-            if sum(p.c(fixed_binary)) >= objective_upper
-                p.feasible=0;
-                return
-            else
-                k=0;
-            end
-        end
-    else
-        k=0;
-        if sum(p.c(fixed_binary)) >= objective_upper
-            p.feasible = 0;
-            return
-        end
-    end
-    p.binarycardinality.up = min(length(fixed_binary)+k,p.binarycardinality.up);
-    
-elseif p.LinearBinaryCost && ~isinf(upper)
-    % How many do we need to set to improve upper?
-    % Find those we actually can set
-    c = p.c(p.ub == 1);
-    c = c(find(c));
-    k = min(find(cumsum(sort(c,'ascend')) < upper - p.f));
-    p.binarycardinality.down = max(k,p.binarycardinality.down);
-end
-
-
-function p = updateLowerCardinalityFromCut(p,p_cut)
-% 5*x1+4*x2+3*x3+2*x4 >= 9 so at least 2 must be set
-if p.feasible && p.binarycardinality.down~=p.binarycardinality.up
-    for i = 1:p_cut.K.l
-        if p_cut.F_struc(i,1) < 0
-            s = p_cut.F_struc(i,1 + p.binary_variables);
-            s = s(p.ub(p.binary_variables)==1);
-            k = min(find(cumsum(sort(s,'descend')) >= -p_cut.F_struc(i,1)));
-            if isempty(k)
-                p.feasible = 0;
-            else
-                p.binarycardinality.down = max(p.binarycardinality.down,k);
-            end
-        end
-    end
-end
-function p = updateUpperCardinalityFromCut(p,p_cut)
-if p.feasible && p.binarycardinality.down~=p.binarycardinality.up
-    for i = 1:p_cut.K.l
-        s = p_cut.F_struc(i,1 + p.binary_variables);
-        k = max(find(cumsum(sort(s,'descend')) >= -p_cut.F_struc(i,1)));
-        p.binarycardinality.up = min(p.binarycardinality.up,k);
     end
 end
 

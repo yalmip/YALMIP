@@ -9,6 +9,8 @@ function upper_bound = upper_from_sdpcuts(p,sdpCuts,upper)
 S = sdpCuts.F_struc;
 k = find(p.ub == p.lb);
 s = S(:,1+k)*p.ub(k);
+% Retain the scale before cancellation, including fixed-variable products.
+scale = full(abs(S(:,1)) + abs(S(:,1+k))*abs(p.ub(k)));
 S(:,1) = S(:,1) + s;
 S(:,1+k)=0;
 
@@ -37,9 +39,20 @@ for i = 1:size(S,1)
             end
             row = sort(row,'descend');
             count = max(0,min(n_free,numel(row)));
-            max_binary_contribution = sum(row(1:count));
-            bound = p.f - c*(S(i,1) + max_binary_contribution)/S(i,1+cont_var);
-            upper_bound = max(upper_bound,bound);
+            terms = row(1:count);
+            rest = full(S(i,1)) + sum(terms);
+            % Underestimating rest can prune a feasible node. Allow for
+            % products and sums at the scale of the uncancelled terms.
+            magnitude = scale(i) + sum(abs(terms));
+            rest = rest + (2*numel(k)+count+4)*eps(magnitude);
+            % c and the cut coefficient have the same sign. Round the
+            % quotient and product up, then the objective bound down.
+            ratio = rest/abs(full(S(i,1+cont_var)));
+            contribution = abs(full(c))*(ratio + eps(ratio));
+            bound = full(p.f) - (contribution + eps(contribution));
+            if isfinite(bound)
+                upper_bound = max(upper_bound,bound-eps(bound));
+            end
         end
     end
     if upper_bound > upper

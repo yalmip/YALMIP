@@ -128,11 +128,9 @@ else
                 else
                     x_c = zeros(size(A,2),1);
                 end
+                % Keep the projected coordinates at their computed scale.
+                % Even a sub-eps endpoint can have a large coefficient.
                 vertices = vertexenumerate(A,b,x_c);
-                % This simply gives "nicer" models sometimes
-                % First step in cleaning below too
-                really_integer = abs(vertices(:)-round(vertices(:)))<eps;
-                vertices(really_integer) = round(vertices(really_integer));                
             end
             % Map back to original variables
             vertices = repmat(x0,1,size(vertices,2)) + En*vertices;

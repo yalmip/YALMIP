@@ -93,17 +93,13 @@ if ~model.options.warmstart
     x0 = create_trivial_initial(model);
 end
 
-% If quadratic objective and no nonlinear constraints, we can supply an
-% Hessian of the Lagrangian
-usedinObjective = find(model.c | any(model.Q,2));
-if ~any(model.variabletype(usedinObjective)) & any(any(model.Q))
-    if  ~anyCones(model.K) && length(model.bnonlinineq)==0 & length(model.bnonlineq)==0
-        H = model.Q(:,model.linearindicies);
-        H = H(model.linearindicies,:);
-        funcs.hessian = @(x,s,l) tril(2*H);
-        funcs.hessianstructure = @()tril(sparse(double(H | H)));      
-        options.ipopt.hessian_approximation = 'exact';
-    end
+% Linear constraints contribute no curvature. The objective multiplier
+% may change between calls, including zero during feasibility restoration.
+if model.SimpleQuadraticObjective && model.linearconstraints
+    H = tril(sparse(model.Q(model.linearindicies,model.linearindicies)));
+    funcs.hessian = @(x,s,l) (2*s)*H;
+    funcs.hessianstructure = @() spones(H);
+    options.ipopt.hessian_approximation = 'exact';
 end
 
 showprogress('Calling IPOPT',model.options.showprogress);

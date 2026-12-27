@@ -136,8 +136,7 @@ if p.options.bmibnb.roottight & p.feasible
     %     p.c = c;
     %     p.Q = Q;
     %     p.monomtable = mt;
-    p.lb(p.lb<-1e10) = -inf;
-    p.ub(p.ub>1e10) = inf;
+    % Even very large finite bounds can represent eliminated constraints.
     pin.lb = p.lb;
     pin.ub = p.ub;
     pin.feasible = p.feasible;

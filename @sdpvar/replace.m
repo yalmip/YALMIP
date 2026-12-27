@@ -1,4 +1,4 @@
-function Z = replace(X,Y,W,expand)
+function [Z,sortCache] = replace(X,Y,W,expand,sortCache)
 %REPLACE Substitutes variables
 %
 %Z = REPLACE(X,Y,W)  Replaces any occurence of the SDPVAR object Y
@@ -12,6 +12,11 @@ function Z = replace(X,Y,W,expand)
 
 if nargin<4
     expand = 1;
+end
+% The internal cache lives only for this substitution, including nested
+% arguments and separate clauses of a constraint list.
+if nargin<5
+    sortCache = [];
 end
 
 if ~isa(X,'sdpvar')
@@ -103,7 +108,7 @@ end
 if expand
     extended = yalmip('extvariables');
     if ~isempty(extended)
-        [ids,values] = replaceOperators(X,Y,W,extended);
+        [ids,values,sortCache] = replaceOperators(X,Y,W,extended,sortCache);
         if ~isempty(ids)
             if isnumeric(W)
                 Y = recover(Y.lmi_variables);
@@ -188,7 +193,7 @@ else
     Z = reshape(full(Z),n,m);
 end
 
-function [ids,values] = replaceOperators(X,Y,W,extended)
+function [ids,values,sortCache] = replaceOperators(X,Y,W,extended,sortCache)
 
 ids = [];
 values = [];
@@ -200,7 +205,11 @@ if ~any(active)
 end
 targets = getvariables(Y);
 operators = yalmip('extstruct');
-for i = find(active & ~ismember(used,targets))
+pending = active & ~ismember(used,targets);
+for i = find(pending)
+    if ~pending(i)
+        continue
+    end
     op = operators(location(i));
     % The final argument is an internal normalization variable. ABS also
     % stores a binary variable for its exact model.
@@ -222,7 +231,7 @@ for i = find(active & ~ismember(used,targets))
             vars = depends(original);
             if any(ismember(vars,targets)) || any(ismember(vars,extended)) || ...
                     any(ismember(getvariables(original),targets))
-                arg = replace(original,Y,W);
+                [arg,sortCache] = replace(original,Y,W,1,sortCache);
                 changed = changed || ~isequal(original,arg,1);
                 if isa(args{j},'ndsdpvar')
                     arg = reshape(arg,size(args{j}));
@@ -232,7 +241,30 @@ for i = find(active & ~ismember(used,targets))
         end
     end
     if changed
-        if strcmp(op.fcn,'milpsubsref')
+        if strcmp(op.fcn,'sort')
+            % SORT_INTERNAL uses consecutive IDs for all values followed
+            % by all locations, even if only one output was requested.
+            % Rebuild the whole model, including its permutation matrix.
+            data = args{2};
+            n = length(args{1});
+            first = used(i)-data.i-n*data.isthisloc+1;
+            group = pending & used>=first & used<first+2*n;
+            % Tied inputs can have several optimal permutations. Every
+            % reference to this original SORT must use the same one.
+            key = sprintf('s%d',first);
+            if isempty(sortCache)
+                sortCache = struct;
+            end
+            if ~isfield(sortCache,key)
+                [ordered,loc] = sort(args{1});
+                sortCache.(key) = [reshape(ordered,[],1);reshape(loc,[],1)];
+            end
+            outputs = sortCache.(key);
+            ids = [ids used(group)];
+            values = [values;extsubsref(outputs,used(group)-first+1)];
+            pending(group) = false;
+            continue
+        elseif strcmp(op.fcn,'milpsubsref')
             ref.subs = args(2:end);
             if any(cellfun(@(s) isa(s,'sdpvar'),ref.subs))
                 out = yalmip('define',op.fcn,args{1},ref);
@@ -251,9 +283,16 @@ for i = find(active & ~ismember(used,targets))
             out = yalmip('define',op.fcn,args{:});
         end
         if numel(op.computes)>1
-            out = out(op.computes==used(i));
+            % One evaluation supplies every requested output of a vector
+            % operator. Use overloaded indexing for symbolic replacements.
+            [member,pos] = ismember(used,op.computes);
+            group = pending & member;
+            ids = [ids used(group)];
+            values = [values;reshape(extsubsref(out,pos(group)),[],1)];
+            pending(group) = false;
+        else
+            ids(end+1) = used(i);
+            values = [values;out];
         end
-        ids(end+1) = used(i);
-        values = [values;out];
     end
 end

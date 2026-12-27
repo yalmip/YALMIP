@@ -41,16 +41,14 @@ elseif r == 3100
     D_struc = [];
 else
     % Recover solutions
-    try
-        sol = res.sol;
-    catch
-        error('Failure in Mosek recovery')
-    end
-
+    D_struc = [];
+    x = [];
     if isempty(model.integer_variables)
-        x = sol.itr.xx(1:length(model.c)); % Might have added new ones
-        D_struc = (sol.itr.suc-sol.itr.slc);
-        if any(model.K.s) && model.options.saveduals
+        sol = mosekContinuousSolution(res);
+        if model.options.saveduals && isfield(sol,'suc') && isfield(sol,'slc')
+            D_struc = sol.suc(:)-sol.slc(:);
+        end
+        if any(model.K.s) && ~isempty(D_struc)
             % Each off-diagonal row represents two entries of the
             % symmetric matrix. Split its multiplier equally between them.
             top = model.K.f+model.K.l+sum(model.K.q)+3*model.K.e+sum(model.K.p);
@@ -67,20 +65,23 @@ else
                 offset = offset+n^2;
             end
         end
-        error_message = sol.itr.prosta;
+    elseif isfield(res,'sol') && isfield(res.sol,'int')
+        sol = res.sol.int;
     else
-        try
-            x = sol.int.xx(1:length(model.c)); % Might have added new ones
-            D_struc = [];
-            error_message = sol.int.prosta;
-        catch
-            x = [];
-            error_message = 'crash';
-            D_struc = [];
-        end
+        sol = [];
+    end
+    if isfield(sol,'xx') && numel(sol.xx)>=length(model.c)
+        x = sol.xx(1:length(model.c)); % Might have added new ones
     end
 
-    switch error_message
+    problem = mosekTerminationStatus(res,sol);
+    if ~isempty(problem)
+        return
+    elseif ~isfield(sol,'prosta')
+        problem = -1;
+        return
+    end
+    switch sol.prosta
         case {'PRIMAL_AND_DUAL_FEASIBLE','PRIMAL_FEASIBLE'}
             problem = 0;
         case 'PRIMAL_INFEASIBLE'
@@ -91,5 +92,8 @@ else
             problem = 12;
         otherwise
             problem = -1;
+    end
+    if problem == 0 && isempty(x) && ~isempty(model.c)
+        problem = -1;
     end
 end

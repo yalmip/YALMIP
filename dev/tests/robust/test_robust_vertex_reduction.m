@@ -66,6 +66,18 @@ for a = [1 1e-10 1e-13]
 end
 end
 
+function testSmallProjectedInterval(testCase)
+% In the null space of the equality the two endpoints can both be
+% smaller than eps. Multiplying by the reciprocal scale separates them.
+w = sdpvar(2,1);
+x = sdpvar(1);
+for scale = [1 1e-12 1e-17 2^-80]
+    U = [-scale<=w(1)<=scale,w(2)==w(1),uncertain(w)];
+    checkMinimum(testCase,[U,x>=w(1)/scale],x,1);
+    checkMinimum(testCase,[U,x>=-w(2)/scale],x,1);
+end
+end
+
 function testOpposingRows(testCase)
 w = sdpvar(2,1);
 x = sdpvar(1);

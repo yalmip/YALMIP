@@ -34,14 +34,22 @@ if problem == 0
         x = zeros(length(model.c),1);
         x(model.linear_variables)=exp(res.sol.itr.xx);
     catch
-        [res,xx] = msk9_layer(prob.b,prob.A,prob.map,param,model);
-        x = zeros(length(model.c),1);
-        x(model.linear_variables) = xx;
+        % The conic adapter has already mapped the solver status back to
+        % the original problem, including the reversal for a dual solve.
+        [r,res,xx,problem] = msk9_layer(prob.b,prob.A,prob.map,model);
+        if ~isempty(xx)
+            x = zeros(length(model.c),1);
+            x(model.linear_variables) = xx;
+        end
+        solvertime = toc(solvertime);
+        return
     end
     solvertime = toc(solvertime);
     
-    sol = res.sol;
-    D_struc = [];
+    problem = mosekTerminationStatus(res,res.sol.itr);
+    if ~isempty(problem)
+        return
+    end
     
     % Check, currently not exhaustive...
     switch res.sol.itr.prosta
@@ -58,7 +66,7 @@ if problem == 0
     end
 end
 
-function [res,xx] = msk9_layer(c,A,map,param,model)
+function [r,res,xx,problem] = msk9_layer(c,A,map,model)
 
 % First, all variables are re-mapped to x = exp(y) for new variables y
 % Data  minimize sum c_j exp(A(j,:)*y) s.t sum c_iK exp(A(K,:))<=1
@@ -108,6 +116,14 @@ model.options.savesolveroutput = 1;
 model.x0 = [];
 output = callmosek(model);
 
-% The gluing back to intended problem is a bit messy
-res = output.solveroutput.res;
-xx = exp(output.Primal(1:n_original));
+problem = output.problem;
+r = [];
+res = [];
+xx = [];
+if ~isempty(output.solveroutput)
+    r = output.solveroutput.r;
+    res = output.solveroutput.res;
+end
+if ~isempty(output.Primal)
+    xx = exp(output.Primal(1:n_original));
+end

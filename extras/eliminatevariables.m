@@ -110,6 +110,9 @@ if ~isempty(callbackInputs)
     end
     model.lb(j) = v;
     model.ub(j) = v;
+    if ~isempty(model.x0)
+        model.x0(j) = v;
+    end
     model.binary_variables = setdiff(model.binary_variables,j);
     model.integer_variables = setdiff(model.integer_variables,j);
     model.semicont_variables = setdiff(model.semicont_variables,j);
@@ -337,14 +340,13 @@ keptvariablesIndex(skipped) = [];
 model.monomtable = newmonomtable;
 model = compressModel(model);
 
-x0wasempty = isempty(model.x0);
-model.x0 = zeros(length(model.c),1);
-
 % Try to reduce to QP
 [model,keptvariablesIndex] = setupQuadratics(model,keptvariablesIndex,newmonomtable,nargin>4 && preserveColumns);
 
-if x0wasempty
-    model.x0 = [];
+% Carry an assigned start through parameter elimination, merging duplicate
+% monomials and converting quadratic objective terms to Q.
+if ~isempty(model.x0)
+    model.x0 = model.x0(keptvariablesIndex);
 end
 
 % Remap indicies
@@ -691,7 +693,6 @@ if any(model.variabletype)
                 model.monomtable = newmonomtable;
                 model.Q(:,monomials) = [];
                 model.Q(monomials,:) = [];
-                model.x0(monomials) = [];
                 model.variabletype(monomials)=[];
                 keptvariables(monomials) = [];
             end

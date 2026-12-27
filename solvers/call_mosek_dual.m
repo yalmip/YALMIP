@@ -14,32 +14,18 @@ end
 
 [r,res,solvertime] = doCall(prob,param,model.options);
 
-if res.rcode == 1001
-    % license expired
+sol = mosekContinuousSolution(res);
+problem = MosekYALMIPError(res,sol);
+D_struc = [];
+if ~isfield(sol,'y') || numel(sol.y)~=numel(model.c) || ismember(problem,[-11 -12 -5 22])
     x = nan(length(model.c),1);
-elseif res.rcode == 1375
-    x = nan(length(model.c),1); % super bad numerics
-else
-    try
-        try
-            if strcmp(res.sol.itr.prosta,'UNKNOWN') && strcmp(res.sol.itr.solsta,'UNKNOWN') && strcmp(res.sol.bas.prosta,'PRIMAL_AND_DUAL_FEASIBLE') && strcmp(res.sol.bas.solsta,'OPTIMAL')
-                x = res.sol.bas.y;
-            else
-                x = res.sol.itr.y;
-            end
-        catch
-            x = res.sol.itr.y;
-        end
-    catch
-        if ~isempty(model.options.mosek) & isfield(model.options.mosek,'MSK_IPAR_OPTIMIZER') & isequal(model.options.mosek.MSK_IPAR_OPTIMIZER,'MSK_OPTIMIZER_FREE_SIMPLEX')
-            x = res.sol.bas.y;
-        else
-            x = nan(length(model.c),1);
-        end
+    if problem == 0
+        problem = -1;
     end
+    return
 end
-
-if model.options.saveduals & ~isempty(x)
+x = sol.y;
+if model.options.saveduals && ~isempty(x)
     try
         D_struc_SDP = zeros(sum(model.K.s.^2),1);
         top = 1;
@@ -47,7 +33,7 @@ if model.options.saveduals & ~isempty(x)
         for i = find(model.K.s(:)'>0)
             n = model.K.s(i);
             I = find(tril(ones(n)));
-            v = res.sol.itr.barx(top:((top+n*(n+1)/2)-1));
+            v = sol.barx(top:((top+n*(n+1)/2)-1));
             D_struc_SDP(dtop + I - 1) = v;
             in = ceil(I/n);
             jn = mod(I-1,n)+1;
@@ -55,17 +41,13 @@ if model.options.saveduals & ~isempty(x)
             top = top + n*(n+1)/2;
             dtop = dtop  + n^2;
         end
-        D_struc = [res.sol.itr.xx(:);D_struc_SDP];
+        D_struc = [sol.xx(:);D_struc_SDP];
         % Explicit box bounds were added before the original inequalities.
         D_struc(model.K.f+(1:model.K.l-linearRows)) = [];
     catch
         D_struc = [];
     end
-else
-    D_struc = [];
 end
-
-problem = MosekYALMIPError(res);
 
 function [res,sol,solvertime] = doCall(prob,param,options)
 
@@ -80,8 +62,12 @@ else
     solvertime = toc(solvertime);
 end
 
-function problem = MosekYALMIPError(res)
+function problem = MosekYALMIPError(res,solinfo)
 
+problem = mosekTerminationStatus(res,solinfo);
+if ~isempty(problem)
+    return
+end
 if res.rcode == 2001
     problem = 1;
     return
@@ -100,15 +86,15 @@ elseif res.rcode == 1001
 elseif res.rcode == 1008
     problem = -12;
     return;
+elseif res.rcode == 1010 || res.rcode == 1011
+    problem = -5;
+    return
 elseif res.rcode == 1375
     problem = 22;
     return;
-end
-
-try
-    solinfo = res.sol.itr;
-catch
-    solinfo = res.sol.bas;
+elseif isempty(solinfo)
+    problem = -1;
+    return
 end
 
 switch solinfo.prosta
@@ -123,16 +109,15 @@ switch solinfo.prosta
     case 'MSK_RES_TRM_STALL'
         problem = 4;
     case 'UNKNOWN'
-        try
-            if isequal(res.rcodestr,'MSK_RES_TRM_STALL')
-                problem = 4;
-            elseif isequal(res.rcodestr,'MSK_RES_OK')
-                problem = 0;
-            else
-                problem = 11;
-            end
-        catch
+        if ~isfield(res,'rcodestr')
             problem = 9;
+        elseif strcmp(res.rcodestr,'MSK_RES_OK') && isfield(solinfo,'solsta') && strcmp(solinfo.solsta,'OPTIMAL')
+            problem = 0;
+        elseif any(strcmp(res.rcodestr,{'MSK_RES_OK','MSK_RES_TRM_STALL'}))
+            % A successful MOSEK call alone does not certify a solution.
+            problem = 4;
+        else
+            problem = 11;
         end
     otherwise
         problem = -1;

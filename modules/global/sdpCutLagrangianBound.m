@@ -12,6 +12,8 @@ free = ~fixed;
 
 bound = -inf;
 c = full(p.c(binary));
+costScale = full(abs(p.f)+sum(abs(c)));
+exactCost = costScale < flintmax && p.f == fix(p.f) && all(c == fix(c));
 firstCut = max(1,sdpCuts.K.l-maxCuts+1);
 for cut = firstCut:sdpCuts.K.l
     row = sdpCuts.F_struc(cut,:);
@@ -27,12 +29,23 @@ for cut = firstCut:sdpCuts.K.l
     end
     % The cut coefficients come from a numerical eigenvector. Relax its
     % constant by more than the coefficient cleanup in add_one_sdp_cut.
-    cutSlack = 1e-8*(1+full(sum(abs(row))));
+    cutScale = full(sum(abs(row)));
+    cutSlack = 1e-8*(1+cutScale);
     for lambda = [0;ratios(:)]'
         reducedCost = c-lambda*a;
         constant = p.f-lambda*(row(1)+cutSlack) + ...
             reducedCost(fixed)'*p.lb(binary(fixed));
         candidate = constant + sum(min(0,reducedCost(free)));
+        % The cut slack does not protect the objective sum, especially
+        % at lambda = 0. Account for cancellation in the reduced costs
+        % and the offset before accepting a pruning certificate.
+        if lambda ~= 0 || ~exactCost
+            scale = costScale + lambda*(cutScale + cutSlack);
+            if ~isfinite(scale)
+                continue
+            end
+            candidate = candidate - (4*numel(binary)+12)*eps(scale);
+        end
         if isfinite(candidate)
             bound = max(bound,candidate);
         end

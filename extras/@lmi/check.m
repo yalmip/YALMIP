@@ -15,7 +15,8 @@ function [pres,dres] = check(F)
 %  Equality constraint F==0        : -max(max(abs(F)))
 %  Second order cone t>=||x||      : t-||x||
 %  Exponential cone constraint     : x(3) - exp(x(1)/x(2))*x(2)
-%  Integrality constraint on x     : max(abs(x-round(x)))
+%  Integrality constraint on x     : -max(abs(x-round(x)))
+%  Binary constraint on x          : -max(min(abs(x),abs(x-1)))
 %  Sum-of-square constraint        : Minus value of largest (absolute value) coefficient 
 %                                   in the polynomial p-v'*v
 %
@@ -101,7 +102,11 @@ end
 
 for j = 1:nlmi
     constraint_type = F.clauses{j}.type;
-    if constraint_type~=11 && constraint_type~=56
+    if constraint_type==7 || constraint_type==8
+        % Like categorizeproblem, apply these declarations to the
+        % underlying decision variables, independent of shape and scale.
+        F0 = value(recover(getvariables(F.clauses{j}.data)));
+    elseif constraint_type~=11 && constraint_type~=56
         F0 = double(F.clauses{j}.data);
     end
     if ~((constraint_type == 56) || (constraint_type==11)) && any(isnan(F0(:)))
@@ -127,10 +132,9 @@ for j = 1:nlmi
         case 5
             res(j,1) = rotatedConeResidual(F0);
         case 7
-            res(j,1) = -full(max(max(abs(F0-round(F0)))));            
+            res(j,1) = -full(max(abs(F0(:)-round(F0(:)))));
         case 8
-            res(j,1) = -full(max(max(abs(F0-round(F0)))));
-            res(j,1) = min(res(j,1),-(any(F0>1) | any(F0<0)));
+            res(j,1) = -full(max(min(abs(F0(:)),abs(F0(:)-1))));
         case {20,21,22,58}
             res(j,1) = coneResidual(constraint_type,F0);
         case 54

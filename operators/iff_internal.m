@@ -87,26 +87,42 @@ else
         F = [F, di == X(:)];
     end
     
-    % di=0 means the ith hypeplane is violated
-    % X=1 means we are in the polytope
-    % F  = [f <= M*(1-X), f>=eps+(m-eps).*di, X>=sum(di)-length(di)+1, X <= di];
-
-    % Add some cuts for c < a'x+b < d
-    [bA] = getbase(f);
-    b = bA(:,1);
-    A = bA(:,2:end);
-    S = zeros(0,length(di));
-    for i = 1:length(b)
-        j = findrows(A,-A(i,:));
-        j = j(j > i);
-        j = j(b(i)+b(j) <= 0);
-        if length(j)==1
-            S(end+1,[i j]) = 1;
-        end
+    % Opposing bounds with a nonempty interval cannot both be violated.
+    partner = oppositeBounds(getbase(f));
+    rows = find(partner);
+    if ~isempty(rows)
+        F = F + (di(rows)+di(partner(rows)) >= 1);
     end
-    if size(S,1) > 0
-        % Add cut cannot be outside both constraints
-        F = F + (S*di >= 1);
+end
+
+function partner = oppositeBounds(B)
+
+n = size(B,1);
+b = full(B(:,1));
+A = B(:,2:end);
+% Projections only select candidates. Check the actual coefficients too.
+keys = A*gen_rand_hash(0,size(A,2),1);
+[~,group] = groupRowsByKey([A;-A],[keys;-keys]);
+partner = zeros(n,1);
+% Keep the cut only for a unique later row j with A(j,:) = -A(i,:)
+% and b(j) <= -b(i). The two smallest offsets suffice, even for ties.
+best = zeros(max(group),1);
+second = inf(size(best));
+for i = n:-1:1
+    g = group(n+i);
+    j = best(g);
+    if j && b(j)<=-b(i) && second(g)>-b(i)
+        partner(i) = j;
+    end
+    g = group(i);
+    j = best(g);
+    if ~j
+        best(g) = i;
+    elseif b(i)<b(j)
+        second(g) = b(j);
+        best(g) = i;
+    else
+        second(g) = min(second(g),b(i));
     end
 end
 
