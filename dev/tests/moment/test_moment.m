@@ -19,3 +19,37 @@ testCase.assertTrue(abs(value(obj)--6) <= 1e-3)
 [sol,x,momentdata] = solvemoment(F,obj,sdpsettings('verbose',0),4);
 testCase.assertTrue(abs(value(obj)--4) <= 1e-3)
 testCase.assertTrue(norm(x{1}-[0.5;0;3]) <= 1e-2)
+
+function testBinaryLocalizerAfterCone(testCase)
+b = binvar(1);
+F = (b^2 >= 1);
+ops = sdpsettings('solver','sedumi','verbose',0);
+for model = {F,[cone([b;1],2),F]}
+    [R,~,~,~,~,~,~,~,linears,nonlinears] = momentmodel(model{1},b,1);
+    % The binary square in the last localizer must be b itself.
+    verifyEmpty(testCase,linears);
+    verifyEmpty(testCase,nonlinears);
+    verifyEqual(testCase,getvariables(R(end)),getvariables(b));
+    sol = solvemoment(model{1},b,ops,1);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(b),1,'AbsTol',1e-6);
+end
+
+function testMomentAndLocalizerDualsAfterCone(testCase)
+x = sdpvar(1);
+F = [cone([x;1],2),x>=.5];
+ops = sdpsettings('solver','sedumi','verbose',0);
+[sol,~,~,sos,R] = solvemoment(F,x^2,ops,1);
+assertEqual(testCase,sol.problem,0,sol.info);
+assertTrue(testCase,isstruct(sos));
+verifyEqual(testCase,value(x),.5,'AbsTol',1e-5);
+verifyEqual(testCase,sos.Qcone{1},dual(R(1)));
+verifySize(testCase,sos.Q0,[2 2]);
+verifyEqual(testCase,sos.Q0,dual(R(2)));
+verifyEqual(testCase,sos.Qi{1},dual(R(3)));
+verifyEqual(testCase,sos.Qi{1},1,'AbsTol',1e-4);
+
+ops.saveduals = 0;
+[sol,~,~,sos] = solvemoment(F,x^2,ops,1);
+assertEqual(testCase,sol.problem,0,sol.info);
+verifyEmpty(testCase,sos);

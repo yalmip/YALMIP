@@ -9,46 +9,13 @@ if size(p.bilinears,1)==0
     end
 end
 
-% A bipartite split covers only bilinear terms. Callbacks and higher
-% powers can depend on variables outside either side of the partition.
+% A bipartite split covers only bilinear terms. After polynomial lifting,
+% one side may contain an auxiliary factor that branchinoriginal removes.
 if p.options.bmibnb.lowrank && ~isempty(p.bilinears) && ...
-        isempty(p.evalVariables) && ~any(p.variabletype>2)
-    % Try to find a bi-partite structure
-    pool1 = p.bilinears(1,2);
-    pool2 = p.bilinears(1,3);
-    
-    for i = 2:size(p.bilinears,1)
-        v1 = p.bilinears(i,2);
-        v2 = p.bilinears(i,3);
-        if v1==v2
-            % A square precludes a disjoint partition.
-            pool1 = [pool1 v1];
-            pool2 = [pool2 v2];
-            break
-        else
-            if ismember(v1,pool1)
-                pool2 = [pool2 v2];
-            elseif ismember(v1,pool2)
-                pool1 = [pool1 v2];
-            elseif ismember(v2,pool1)
-                pool2 = [pool2 v1];
-            elseif ismember(v2,pool2)
-                pool1 = [pool1 v1];
-            else
-                % No member yet
-                pool1 = [pool1 v1];
-                pool2 = [pool2 v2];
-            end
-        end
-    end
-    pool1 = unique(pool1);
-    pool2 = unique(pool2);
-    if isempty(intersect(pool1,pool2))
-        if length(pool1)<=length(pool2)
-            vars = pool1;
-        else
-            vars = pool2;
-        end
+        isempty(p.evalVariables) && ~any(p.variabletype>2) && ...
+        (~isfield(p,'high_monom_model') || isempty(p.high_monom_model))
+    vars = bipartiteFactors(p.bilinears(:,2:3));
+    if ~isempty(vars)
         return
     end
 end
@@ -59,3 +26,46 @@ if ~isempty(p.evalVariables)
     args = cellfun(@(map) reshape(map.variableIndex,1,[]),p.evalMap,'UniformOutput',false);
     vars = union(vars,[args{:}]);
 end
+
+function vars = bipartiteFactors(edges)
+% Color each component before choosing its smaller side. Two partial
+% components may need opposite orientations when an edge joins them.
+vars = [];
+if any(edges(:,1)==edges(:,2))
+    return
+end
+n = max(edges(:));
+A = sparse(edges(:,1),edges(:,2),1,n,n);
+A = A | A';
+color = zeros(1,n);
+selected = false(1,n);
+queue = zeros(1,n);
+for root = find(any(A,1))
+    if color(root)
+        continue
+    end
+    color(root) = 1;
+    queue(1) = root;
+    head = 1;
+    tail = 1;
+    while head<=tail
+        v = queue(head);
+        head = head+1;
+        neighbors = find(A(:,v));
+        if any(color(neighbors)==color(v))
+            % An odd cycle needs the general branching rule.
+            return
+        end
+        new = neighbors(color(neighbors)==0);
+        color(new) = -color(v);
+        queue(tail+(1:numel(new))) = new;
+        tail = tail+numel(new);
+    end
+    component = queue(1:tail);
+    take = color(component)==1;
+    if 2*nnz(take)>tail
+        take = ~take;
+    end
+    selected(component(take)) = true;
+end
+vars = find(selected);

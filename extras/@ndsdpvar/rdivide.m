@@ -2,6 +2,9 @@ function Z = rdivide(X,Y)
 % RDIVIDE (overloaded)
 
 if isnumeric(Y) && numel(Y)==1
+    if isa(Y,'integer')
+        Y = double(Y);
+    end
     if isinf(Y)
         Z = zeros(size(X));
     else

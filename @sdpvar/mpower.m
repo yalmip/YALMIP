@@ -4,7 +4,13 @@ if (numel(d)>1) || (size(x,1) ~= size(x,2))
    error('Inputs must be a scalar and a square matrix. To compute elementwise POWER, use POWER (.^) instead.');
 end
 
-if isa(d,'sdpvar')  
+if isa(d,'integer')
+    d = double(d);
+elseif isa(x,'integer')
+    x = double(x);
+end
+
+if isa(d,'sdpvar')
     if numel(x) > 1
         if isa(x,'sdpvar')
             error('x^d not support SDPVARMATRIX^SDPVARSCALAR')

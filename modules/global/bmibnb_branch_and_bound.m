@@ -20,10 +20,6 @@ lpsolver    = p.solver.lpsolver.call;    % LP solver for bound propagation
 % *************************************************************************
 % GLOBAL PROBLEM DATA (these variables are the same in all nodes)
 % *************************************************************************
-c       = p.c;
-Q       = p.Q;
-f       = p.f;
-K       = p.K;
 options = p.options;
 
 % *************************************************************************
@@ -170,23 +166,23 @@ end
 go_on  = 1;
 p.branchwidth = [];
 
-% Create a default propagator structure
-propagator.fun = [];
-propagator.time = [];
-propagator.reduction = [];
-propagator.worked = [];
-% Define all available bound propagation strageies
-propagators{1} = propagator;propagators{1}.fun = @propagate_bounds_from_complete_nested_evaluation;
-propagators{2} = propagator;propagators{2}.fun = @propagate_bounds_from_upper;
-propagators{3} = propagator;propagators{3}.fun = @propagate_bounds_from_arbitrary_quadratics;
-propagators{4} = propagator;propagators{4}.fun = @propagate_bounds_from_complementary;
-propagators{5} = propagator;propagators{5}.fun = @propagate_bounds_lp;
-propagators{6} = propagator;propagators{6}.fun = @propagate_bounds_from_equalities;
-propagators{7} = propagator;propagators{7}.fun = @propagate_bounds_from_combinatorics;
-propagators{8} = propagator;propagators{8}.fun = @propagate_bounds_from_separable_quadratic_equality;
-if any(options.bmibnb.strengthscheme < 1) || any(options.bmibnb.strengthscheme > 8)
-    disp('I do not recognize this bound propagaton in option bmibnb.strengthscheme');
-    error
+% Indices in bmibnb.strengthscheme refer to this table.
+propagators = {@propagate_bounds_from_complete_nested_evaluation, ...
+    @propagate_bounds_from_upper, @propagate_bounds_from_arbitrary_quadratics, ...
+    @propagate_bounds_from_complementary, @propagate_bounds_lp, ...
+    @propagate_bounds_from_equalities, @propagate_binary_product, ...
+    @propagate_bounds_from_separable_quadratic_equality};
+scheme = options.bmibnb.strengthscheme;
+if ~isnumeric(scheme) || ~isreal(scheme) || ~all(ismember(scheme(:),1:numel(propagators)))
+    error('YALMIP:BMIBNB:StrengthScheme','Expected propagation indices from 1 to %d.',numel(propagators));
+end
+if any(scheme(:)==7)
+    % The shared BNB propagator uses [product factor1 factor2] triples.
+    p.binaryProduct = [];
+    if ~isempty(p.binary_variables) && ~isempty(p.bilinears)
+        binary = ismember(p.bilinears(:,2:3),p.binary_variables);
+        p.binaryProduct = p.bilinears(all(binary,2),:);
+    end
 end
 
 p.quadraticCutFailure = 0;
@@ -238,16 +234,10 @@ while go_on
         end
         j = options.bmibnb.strengthscheme(i); 
         if j == 5
-            % Special case, clean up to remove
-            LU=[p.lb p.ub];
-            [volBefore,openVariables] = branchVolume(p);
-            propagators{j}.time(end+1) = tic;
+            % LP propagation also supplies points for the primal heuristics.
             tstart = tic;
             [p,~,~,seen_x] = propagate_bounds_lp(p,upper,lower,lpsolver,x_min);
             timing.lpsolve = timing.lpsolve + toc(tstart);
-            propagators{j}.time(end) = toc(uint64(propagators{j}.time(end)));
-            volAfter = branchVolume(p,openVariables);
-            propagators{j}.reduction(end+1) = (volBefore-volAfter)/volAfter;            
             X = [seen_x{:}];
             X = unique(X','rows')';
             tstart = tic;
@@ -259,7 +249,6 @@ while go_on
             end 
             p.counter.heuristics = p.counter.heuristics + size(X,2);
             timing.heuristics = timing.heuristics + toc(tstart);
-            propagators{j}.worked  = [propagators{j}.worked sparse([LU(:,1)~=p.lb | LU(:,2)~=p.ub])];          
             if upper < p.upper 
                 p.upper = upper;
                 p = propagate_bounds_from_upper(p,upper);
@@ -267,16 +256,9 @@ while go_on
                 p.upper = upper;
             end
         else
-            LU=[p.lb p.ub];
-            [volBefore,openVariables] = branchVolume(p);
-            propagators{j}.time(end+1) = tic;
-            p = feval(propagators{j}.fun,p);
+            p = propagators{j}(p);
             p = propapagate_bounds_from_concavity(p);
             p = propagate_bounds_from_monomials(p);
-            propagators{j}.time(end) = toc(uint64(propagators{j}.time(end)));
-            volAfter = branchVolume(p,openVariables);
-            propagators{j}.reduction(end+1) = (volBefore-volAfter)/volAfter;     
-            propagators{j}.worked  = [propagators{j}.worked [LU(:,1)~=p.lb | LU(:,2)~=p.ub]];                         
         end 
         if ~p.feasible || ~time_ok
             break
@@ -346,7 +328,7 @@ while go_on
         % issues which might lead to weird terminations etc
         % *********************************************************************
         p = adjustMaxTime(p,p.options.bmibnb.maxtime,toc(timing.total));
-        if solved_nodes == 0 && ~isempty(p.shiftedQP)           
+        if solved_nodes == 0 && ~isempty(p.shiftedQP) && ~p.certifiedConvexObjective
             p_temp = p;p_temp.shiftedQP = [];
             p_temp.solver.version = p_temp.solver.lowersolver.version;
             [output_1,cost_1,p_temp,timing] = solvelower_safelayer(p_temp,options,lowersolver,x_min,upper,timing);
@@ -550,7 +532,7 @@ while go_on
     % ************************************************
     if ~isempty(p.branch_variables) && keep_digging && max(p.ub(p.branch_variables)-p.lb(p.branch_variables))>options.bmibnb.vartol && upper > lower
         node = [];
-        spliton = branchvariable(p,options,x);
+        spliton = bmibnb_branch_variable(p,x);
         if ismember(spliton,p.complementary)
             % Split on one unsatisfied pair, even if a variable occurs in
             % several products. Each child fixes one of its factors to zero.
@@ -762,7 +744,7 @@ function lower = linearBoxBound(p,lb,ub)
 % Include the constant and omit zero coefficients on unbounded variables.
 pos = find(p.c>0);
 neg = find(p.c<0);
-lower = p.f + p.c([pos(:);neg(:)])'*[lb(pos,:);ub(neg,:)];
+[~,lower] = linearObjectiveValue(p.f,p.c([pos(:);neg(:)]),[lb(pos,:);ub(neg,:)]);
 
 function [stack,lower] = prune(stack,upper,options,solved_nodes,p)
 if ~isempty(stack)
@@ -829,65 +811,6 @@ if ~isempty(p.lpcuts)
     end
 end
 
-% *************************************************************************
-% Strategy for deciding which variable to branch on
-% *************************************************************************
-function spliton = branchvariable(p,options,x)
-% Split if box is too narrow
-width = abs(p.ub(p.branch_variables)-p.lb(p.branch_variables));
-if isempty(p.bilinears) || ~isempty(p.evalMap) || any(p.variabletype > 2)%(min(width)/max(width) < 0.1) | (size(p.bilinears,1)==0) %
-    [i,j] = max(width);
-    spliton = p.branch_variables(j);
-    if ~isempty(p.spliton) && p.spliton == spliton
-        all_candidates = find(width == width(j));
-        if length(all_candidates)>1
-            spliton = p.branch_variables(all_candidates(2));
-        end
-    end
-else
-    res = x(p.bilinears(:,1))-x(p.bilinears(:,2)).*x(p.bilinears(:,3));
-    if all(res == 0)
-        % Can happen if lower bound computation failed.
-        if isempty(p.spliton)
-            spliton = p.branch_variables(1);
-            return
-        else
-            j = find(p.spliton == p.branch_variables);
-            if j == length(p.branch_variables)
-                spliton = p.branch_variables(1);
-            else
-                spliton = p.branch_variables(j+1);
-            end
-            return
-        end
-    end
-    [ii,jj] = sort(abs(res));
-    v1 = p.bilinears(jj(end),2);
-    v2 = p.bilinears(jj(end),3);
-    
-    acc_res1 = sum(abs(res(find((p.bilinears(:,2)==v1) |  p.bilinears(:,3)==v1))));
-    acc_res2 = sum(abs(res(find((p.bilinears(:,2)==v2) |  p.bilinears(:,3)==v2))));
-    
-    if abs(acc_res1-acc_res2)<1e-3 & ismember(v2,p.branch_variables) & ismember(v1,p.branch_variables)
-        if abs(p.ub(v1)-p.lb(v1))>abs(p.ub(v2)-p.lb(v2))
-            spliton = v1;
-        elseif abs(p.ub(v1)-p.lb(v1))<abs(p.ub(v2)-p.lb(v2))
-            spliton = v2;
-        else
-            spliton = v1;
-        end
-    else
-        if (~ismember(v2,p.branch_variables) | (acc_res1>acc_res2)) & ismember(v1,p.branch_variables)
-            spliton = v1;
-        elseif ~ismember(v1,p.branch_variables) & ismember(v2,p.branch_variables)
-            spliton = v2;
-        else
-            [i,j] = max(width);
-            spliton = p.branch_variables(j);
-        end
-    end
-end
-
 function [p,stack] = selectbranch(p,options,stack,estimate)
 [node,stack] = pull(stack,options.bmibnb.branchmethod,p.branch_variables,estimate);
 % Copy node data to p
@@ -928,6 +851,13 @@ p.nonshiftedQP.Q = Q;
 p.nonshiftedQP.c = c;
 p.nonshiftedQP.f = f;
 if p.options.bmibnb.lowerpsdfix && isempty(p.evalMap) && ~any(p.variabletype > 2) && ~p.diagonalized
+    if p.certifiedConvexObjective
+        % Branch selection relied on using the full convex objective.
+        % Retain it without a second eigensolve or a trial with only squares.
+        p.shiftedQP = p.nonshiftedQP;
+        p.shiftedQP.method = 'none';
+        return
+    end
     if nnz(Q)>0
         r = find(any(Q,2));
         e = eig(full(Q(r,r)));
@@ -1155,21 +1085,6 @@ if ~isempty(p.possibleSol)
     end
 end
 
-function j = splitSensitivty(p)
-k = find(p.ub > p.lb);
-for k = 1:length(p.branch_variables)
-    i = p.branch_variables(k);
-    middle = (p.lb(i)+ p.ub(i))/2;
-    p2 = p;p2.lb(i) = middle;
-    p1 = p;p1.ub(i) = middle;
-    p2 = propagate_bounds_from_monomials(p2);
-    p1 = propagate_bounds_from_monomials(p1);
-    j = setdiff(1:length(p1.lb),i);
-    vol(i) = mean((p2.ub(j)-p2.lb(j)))+ mean((p1.ub(j)-p1.lb(j)));
-end
-[~,loc] = min(vol);
-j = p.branch_variables(loc);
-
 function L = getStackLowers(stack)
 if isempty(stack)
     L = [];
@@ -1177,27 +1092,6 @@ else
     L = [stack.lower];
     L = L(~isinf(L));
 end
-
-function p = addSquaredMonomial
-                    % Ouch, cannot do this since we don't have these
-                    % monomials in the model. Add them!
-                    newv = length(c)+1;
-                    if ~isempty(p.F_struc)
-                        p.F_struc(end,end+1) = 0;
-                    end
-                    p.monomtable(end+1,end+1) = 0;
-                    p.monomtable(end,r(i)) = 2;
-                    p.variabletype(end+1) = 2;
-                    p.lb(end+1) = -inf;
-                    p.ub(end+1) = inf;
-                    p.x0(end+1) = 0;
-                    p.bilinears = [p.bilinears;newv r(i) r(i)];
-                    p.monomials = [p.monomials newv];
-                    j = size(p.bilinears,1);
-                    p.c(end+1) = 0;c(end+1) = 0;
-                    p.Q(end+1,end+1) = 0;Q(end+1,end+1) = 0;
-                    p.Quadratics = [p.Quadratics newv];
-                    p.QuadraticsList(newv,:) = [r(i) r(i)];
 
 function p = gradientPropagateQP(p)
 if p.gradientprobepossible && p.options.bmibnb.gradientpropagateqp

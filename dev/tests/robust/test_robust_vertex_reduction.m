@@ -78,6 +78,29 @@ for scale = [1 1e-12 1e-17 2^-80]
 end
 end
 
+function testInvertedInterval(testCase)
+for scale = [1 1e-16 2^-80]
+    verifyError(testCase,@()vertexenumerate([-1;1],[-scale;-scale],0), ...
+        'YALMIP:EmptyUncertaintySet');
+    verifyEqual(testCase,vertexenumerate([-1;1],[-scale;scale],0),scale);
+    verifyEqual(testCase,vertexenumerate([-1;1],[scale;scale],0),[-scale scale]);
+end
+end
+
+function testProjectedSingletonRounding(testCase)
+w = sdpvar(2,1);
+x = sdpvar(1);
+for a = [4 5]
+    U = [0<=w<=1,a*w(1)+w(2)==a+1,uncertain(w)];
+    checkMinimum(testCase,[U,x>=sum(w)],x,2);
+end
+% The rows have tiny absolute residuals but a large relative violation.
+projection = struct('A',[-1 0;0 1],'b',[-1e-16;-1e-16], ...
+    'origin',[0;0],'direction',[1;1]/sqrt(2));
+verifyError(testCase,@()vertexenumerate(projection.A*projection.direction, ...
+    projection.b,0,projection),'YALMIP:EmptyUncertaintySet');
+end
+
 function testOpposingRows(testCase)
 w = sdpvar(2,1);
 x = sdpvar(1);

@@ -204,7 +204,7 @@ p = detect_quadratic_disjoints(p);
 p = detect_quadratic_disjoints_generalized(p);
 p = detect_hiddendelayedconvex_sdp(p);
 p = presolve_bounds_from_domains(p);
-p = presolve_bounds_from_modelbounds(p,1);
+p = presolve_bounds_from_modelbounds(p,1,true);
 % Once singleton rows have become bounds, even a small fractional part
 % can represent a large row residual. Intersect with the discrete domain
 % before evaluating any candidate for the initial upper bound.

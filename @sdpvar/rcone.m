@@ -1,9 +1,9 @@
 function y = rcone(z,x,y)
-%RCONE Defines a rotated second order cone constraint ||z||^2<2xy, x+y>0
+%RCONE Defines a rotated second order cone constraint ||z||^2<=2xy, x,y>=0
 %
 % Input
-%    z       : column vector SDPVAR object.
-%    h       : scalar double or SDPVAR object
+%    z       : real or complex column vector
+%    x,y     : real scalar doubles or SDPVAR objects
 %
 % Example
 %
@@ -16,17 +16,17 @@ if size(z,2)>1
   error('z must be a column vector')
 end
 
-if prod(size(x))>1
-  error('x must be a scalar')
-end
-if prod(size(y))>1
-  error('y must be a scalar')
+if numel(x)~=1 || numel(y)~=1
+    error('YALMIP:rcone:InvalidAxis','Both rotated cone axes must be scalars.')
 end
 
-try
-  y = [x;y;z];
-  y.typeflag = 5;
-  y = lmi(y);
-catch
-  error(lasterr)
+y = [x;y;z];
+if ~isreal(y)
+    if nnz(imag(y.basis(1:2,:)))
+        error('YALMIP:rcone:ComplexAxis','Both rotated cone axes must be real.')
+    end
+    % Keep both axes in place when splitting the norm argument.
+    y = [real(y);imag(z)];
 end
+y.typeflag = 5;
+y = lmi(y);

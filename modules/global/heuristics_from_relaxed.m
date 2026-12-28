@@ -17,7 +17,7 @@ eq_ok = all(relaxed_residual(1:p_upper.K.f)>=-p_upper.options.bmibnb.eqtol);
 iq_ok = all(relaxed_residual(1+p_upper.K.f:end)>=-p_upper.options.bmibnb.pdtol);
 
 if eq_ok && iq_ok && outsideForbiddenRegions(p_upper,z)
-    this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
+    this_upper = computecost(p_upper.f,p_upper.c,p_upper.Q,z);
     if this_upper < upper
         % Return the point that was checked and scored. The relaxation
         % may have extra columns beyond the variables of the upper model.

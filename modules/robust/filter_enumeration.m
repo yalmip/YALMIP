@@ -75,6 +75,7 @@ else
             
             % Project onto the affine space E*x=f before enumeration.
             P = [];
+            projection = [];
             if any(K.f)
                 f = full(aux.F_struc(1:K.f,1));
                 E = -full(aux.F_struc(1:K.f,2:end));
@@ -101,6 +102,11 @@ else
                     return
                 end
                 % x = null(E)*z + x0, A*(null(E)*z + x0) <= b
+                if size(En,2)==1
+                    % Retain the original rows for checking a singleton
+                    % whose two projected endpoints round past each other.
+                    projection = struct('A',A,'b',b,'origin',x0,'direction',En);
+                end
                 b = full(b-A*x0);
                 A = full(A*En);                
                 try
@@ -130,7 +136,7 @@ else
                 end
                 % Keep the projected coordinates at their computed scale.
                 % Even a sub-eps endpoint can have a large coefficient.
-                vertices = vertexenumerate(A,b,x_c);
+                vertices = vertexenumerate(A,b,x_c,projection);
             end
             % Map back to original variables
             vertices = repmat(x0,1,size(vertices,2)) + En*vertices;

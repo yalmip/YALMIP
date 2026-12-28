@@ -7,6 +7,12 @@ if (~isa(x,'sdpvar') && ndims(x)>2) || (~isa(d,'sdpvar') && ndims(d)>2)
     return
 end
 
+if isa(d,'integer')
+    d = double(d);
+elseif isa(x,'integer')
+    x = double(x);
+end
+
 % Vectorize x if d is vector
 if numel(x)==1 & (numel(d)>1)
     x = x.*ones(size(d));

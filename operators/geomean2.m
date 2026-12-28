@@ -25,14 +25,45 @@ switch class(varargin{1})
 case 'double' % What is the numerical value of this argument (needed for displays etc)        
     X = varargin{1};
     [n,m] = size(X);
-    if min(n,m)==1
-        varargout{1} = prod(X)^(1/(2^ceil(log2(length(X)))));
-    else
-        if norm(X-X')<n*eps
-            varargout{1} = (real(det(X)))^(1/(2^ceil(log2(length(X)))));
+    % The graph appends ones up to the next power of two. These add
+    % nothing to the log product but do count towards the root.
+    k = 2^nextpow2(length(X));
+    if isscalar(X)
+        varargout{1} = X;
+    elseif min(n,m)==1
+        if isreal(X) && all(X>=0)
+            if any(X==0)
+                varargout{1} = 0;
+            else
+                X = full(X);
+                y = exp(sum(log(X))/k);
+                varargout{1} = min(max(y,min(1,min(X))),max(1,max(X)));
+            end
         else
-            error('GEOMEAN2 can only be applied to real vectors and Hermitian matrices');
+            varargout{1} = prod(X)^(1/k);
         end
+    elseif n==m && norm(X-X',1)<n*eps
+        [R,p] = chol(X);
+        if p==0
+            y = exp(2*sum(log(full(diag(R))))/k);
+            varargout{1} = min(y,max(1,full(max(real(diag(X))))));
+        else
+            % A singular matrix may have no zero columns. Check the
+            % pivots before multiplying them, since Inf*0 would be NaN.
+            if issparse(X)
+                [~,U,~,~] = lu(X);
+            else
+                [~,U] = lu(X);
+            end
+            if any(diag(U)==0)
+                varargout{1} = 0;
+            else
+                % Retain the previous convention outside the PSD domain.
+                varargout{1} = real(det(X))^(1/k);
+            end
+        end
+    else
+        error('GEOMEAN2 can only be applied to real vectors and Hermitian matrices');
     end
     
 case 'sdpvar' % Overloaded operator for SDPVAR objects. Pass on args and save them.

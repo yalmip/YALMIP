@@ -5,68 +5,23 @@ c = interfacedata.c;
 CA = interfacedata.F_struc;
 options = interfacedata.options;
 
-% To begin with, with try to figure out if this is a simple non-negative
-% least squares in disguise
-if length(K.q)~=1
-    output = error_output;
-    return
-end
-
-% total number of variables, #x+1 since YALMIP has introduced an epi-graph
-% variable to model norm(Cx-d)
-n = size(CA,2)-1;
-
-if nnz(c)~=1
-    output = error_output;
-    return
-end
-
-if c(end)~=1
-    output = error_output;
-    return
-end
-
-if c(end)~=1
-    output = error_output;
-    return
-end
-
-if K.l~=n-1
-    output = error_output;
+% The last variable is the epigraph of norm(C*x-d).
+n = numel(c);
+if numel(K.q)~=1 || K.q<2 || K.f~=0 || K.l~=n-1 || ...
+        size(CA,1)~=K.l+K.q || nnz(c)~=1 || c(end)~=1
+    output = createOutputStructure(nan(n,1),[],[],-4,interfacedata.solver.tag,[],[],0);
     return
 end
 
 Cones = CA(K.l+1:end,:);
 LPs = CA(1:K.l,:);
 
-if any(LPs(:,end))
-    % Epigraph involved in LPs
-    output = error_output;
-    return
-end
-
-% Are we constraining all x>0
-if any(LPs(:,1))
-    output = error_output;
-    return
-end
-[i,j,k] = find(LPs(:,2:end));
-if ~all(k==1)
-    output = error_output;
-    return
-end
-if ~all(LPs*ones(n+1,1)==1)
-    output = error_output;
-    return
-end
-
-% Is it really cone(C*x-d,t)
-if ~all(Cones(1,:) == [zeros(1,n) 1])
-    output = error_output;
-    return
-end
-if ~all(Cones(:,end) == [1;zeros(K.q-1,1)])
-    output = error_output;
+% The inequalities must be a permutation of x >= 0. Duplicate rows
+% would leave another variable free in the original problem.
+A = LPs(:,2:end-1);
+if nnz(LPs(:,[1 end])) || nnz(A)~=n-1 || any(sum(A,1)~=1) || any(sum(A,2)~=1) || ...
+        Cones(1,end)~=1 || nnz(Cones(1,:))~=1 || any(Cones(2:end,end))
+    output = createOutputStructure(nan(n,1),[],[],-4,interfacedata.solver.tag,[],[],0);
     return
 end
 
@@ -96,53 +51,29 @@ solveroutput.RESNORM = RESNORM;
 solveroutput.RESIDUAL = RESIDUAL;
 solveroutput.EXITFLAG = EXITFLAG;
 
-solution.x = [X;RESNORM];
-solution.D_struc = [];
+% RESNORM is the squared norm. Recover the actual cone radius.
+if isempty(X) || isempty(RESIDUAL)
+    primal = nan(n,1);
+else
+    primal = [X(:);norm(RESIDUAL(:))];
+end
 
 switch EXITFLAG
     case 1
-        solution.problem = 0;
+        problem = 0;
     case 0
-        solution.problem = 3;
+        problem = 3;
     otherwise
-        solution.problem = 9;
+        problem = 9;
 end
 
-% Save all data sent to solver?
 if ~options.savesolverinput
     model = [];
 end
-
-% Save all data from the solver?
 if ~options.savesolveroutput
     solveroutput = [];
 end
 
-if ~options.savesolverinput
-    solverinput = [];
-else
-    solverinput = model;
-end
-if ~options.savesolveroutput
-    solveroutput = [];
-else
-    solveroutput = solveroutput;
-end
-
-% Standard interface 
-output = createOutputStructure(solution.x(:),solution.D_struc,[],solution.problem,yalmiperror(solution.problem,interfacedata.solver.tag),solverinput,solveroutput,solvertime);
-
-
-
-function output = error_output(e)
-if nargin == 0   
-    e = -4;
-end
-output.Primal      = [];
-output.Dual        = [];
-output.Slack       = [];
-output.problem     = e;
-output.infostr     = yalmiperror(e,'LSQNONNEG');
-output.solvertime  = 0;
+output = createOutputStructure(primal,[],[],problem,interfacedata.solver.tag,model,solveroutput,solvertime);
 
 

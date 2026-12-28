@@ -2,6 +2,16 @@ function tests = test_bnb_cone_presolve
 tests = functiontests(localfunctions);
 end
 
+function testRotatedCone(testCase)
+b = binvar(1);
+F = rcone(1,b,.5);
+ops = sdpsettings('solver','bnb','bnb.solver','sedumi','verbose',0);
+d = optimize(F,b,ops);
+assertEqual(testCase,d.problem,0,d.info);
+verifyEqual(testCase,value(b),1,'AbsTol',1e-6);
+verifyGreaterThanOrEqual(testCase,min(check(F)),-1e-6);
+end
+
 function testConstantEquality(testCase)
 p = model();
 p.K.f = 2;

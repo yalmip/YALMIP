@@ -141,6 +141,47 @@ assertEqual(testCase,s.problem,0,s.info);
 verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
 end
 
+function testTranslatedSingleton(testCase)
+w = sdpvar(2,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for U = {[w>=1,sum(w)<=2],[w(1)>=1,w(2)<=-2,3*w(1)-5*w(2)<=13]}
+    F = [U{1},uncertain(w),-1<=t<=1];
+    s = optimize([F,t*(w(1)-1)==0],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),-1,'AbsTol',1e-7);
+    % Fixed coordinates are substituted before polynomial elimination.
+    s = optimize([F,t==w(1)^2],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),1,'AbsTol',1e-7);
+end
+% Neither the row coefficients nor the fixed endpoints are units.
+F = [2*w>=5,3*sum(w)<=15,uncertain(w),-1<=t<=1,t*(w(1)-2.5)==0];
+s = optimize(F,t,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(t),-1,'AbsTol',1e-7);
+end
+
+function testThinTranslatedSimplex(testCase)
+w = sdpvar(2,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+% Both sets have interior. In the second, the sum of the lower bounds
+% rounds to one even though their exact sum is strictly smaller.
+for U = {[w>=1,sum(w)<=2+eps(2)], ...
+        [w(1)>=1,w(2)>=-eps(1)/4,sum(w)<=1]}
+    s = optimize([U{1},uncertain(w),-1<=t<=1,t*(w(1)-1)==0],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
+end
+% The stored double .3 is strictly below 3/10, although 10*.3 rounds
+% to 3. Thus w(2) can be positive.
+F = [w(1)>=.3,w(2)>=0,10*w(1)+w(2)<=3,uncertain(w),-1<=t<=1];
+s = optimize([F,t*w(2)==0],t,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
+end
+
 function testStackedConstraintRows(testCase)
 sdpvar u t x
 ops = sdpsettings('solver','linprog','verbose',0);

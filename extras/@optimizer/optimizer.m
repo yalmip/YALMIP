@@ -93,10 +93,11 @@ end
 nIn = length(x);
 mIn = 1;
 
-if isa(x,'sdpvar')
-    if ~is(x,'lpcone')
-    error('All parameter arguments have to be simple variables (i.e., not expressions such a+b or 1+a)');
-    end
+% A monomial or callback output can have a unit basis column too.
+% Parameter substitution requires an independent variable in each slot.
+if isa(x,'sdpvar') && (~is(x,'lpcone') || ~is(x,'linear') || is(x,'compound'))
+    error('YALMIP:optimizer:InvalidParameter', ...
+        'All parameter arguments must be simple variables. Put expressions in the model or outputs.')
 end
 
 if isa(u,'cell')
@@ -296,35 +297,10 @@ sys.h = Objective;
 sys.ops = options;
 
 sys.complicatedEvalMap = 0;
-% An affine callback argument can be represented by auxiliary variables
-% in the exported model. Evaluate it from the original parameter columns
-% so the argument order and any constant entries are preserved.
-for i = 1:numel(sys.model.evalMap)
-    map = sys.model.evalMap{i};
-    if all(ismember(map.variableIndex,sys.model.parameterIndex))
-        continue
-    end
-    arg = map.arg{map.argumentIndex};
-    [found,indices] = ismember(getvariables(arg),model.used_variables);
-    if all(found) && all(ismember(indices,sys.model.parameterIndex))
-        map.variableIndex = indices;
-        map.parameterBasis = getbase(arg);
-        sys.model.evalMap{i} = map;
-    end
-end
-% Are all nonlinear operators acting on simple parameters? Elimination
-% strategy will only be applied on simple problems such as x<=exp(par)
-if ~model.solver.evaluation
-    for i = 1:length(sys.model.evalMap)
-        if ~all(ismember(sys.model.evalMap{i}.variableIndex,sys.model.parameterIndex))
-            sys.complicatedEvalMap = 1;
-        end
-        if length(sys.model.evalMap{i}.arg)>2
-            sys.complicatedEvalMap = 1;
-        end
-    end
-    if sys.complicatedEvalMap
-        error('Parameters are currently only allowed to enter function such as exp, sin etc as exp(a), sin(b) etc.')
+if ~isempty(sys.model.evalMap)
+    [sys.model.evalMap,live] = parameterCallbacks(sys.model);
+    if ~model.solver.evaluation && live
+        error('The selected solver cannot evaluate nonlinear functions of decision variables.')
     end
 end
 
@@ -378,6 +354,51 @@ end
 
 sys = class(sys,'optimizer');
 sys = optimizer_precalc(sys);
+
+function [maps,live] = parameterCallbacks(model)
+% An exported argument can be an auxiliary variable. Recover its original
+% basis, then follow parameter-only dependencies through nested callbacks
+% and monomials. Leave decision-dependent maps in solver coordinates.
+maps = model.evalMap;
+known = false(1,numel(model.c));
+known(model.parameterIndex) = true;
+pending = true(1,numel(maps));
+order = zeros(1,numel(maps));
+count = 0;
+while any(pending)
+    before = count;
+    for i = find(pending)
+        map = maps{i};
+        if ~all(known(map.variableIndex))
+            arg = map.arg{map.argumentIndex};
+            [found,indices] = ismember(getvariables(arg),model.used_variables);
+            if ~all(found)
+                continue
+            end
+            if any(model.variabletype(indices))
+                powers = model.monomtable(indices,:);
+                indices = find(any(powers,1));
+                map.parameterPowers = powers(:,indices);
+            end
+            if ~all(known(indices))
+                continue
+            end
+            map.variableIndex = indices;
+            map.parameterBasis = getbase(arg);
+        end
+        map.parameterOnly = true;
+        maps{i} = map;
+        known(map.computes) = true;
+        pending(i) = false;
+        count = count+1;
+        order(count) = i;
+    end
+    if count==before
+        break
+    end
+end
+maps = maps([order(1:count) find(pending)]);
+live = any(pending);
 
 function [i,layout] = uniqueNonZeroRows(x)
 B = getbase(x);

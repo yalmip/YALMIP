@@ -1,4 +1,4 @@
-function [Fnew, obj, M,k,x,u,n,deg,linears,nonlinears,vecConstraints,isinequality,ulong] = momentmodel(F,obj,k,keepnonlinears)
+function [Fnew, obj, M,k,x,u,n,deg,linears,nonlinears,vecConstraints,isinequality,ulong,momentRows] = momentmodel(F,obj,k,keepnonlinears)
 
 if nargin < 2
     obj = [];
@@ -43,6 +43,12 @@ end
 % Recover the involved variables
 x = recover(unique([depends(obj) xvars]));
 n = length(x);
+% Unrelated binary variables in the workspace should not trigger a
+% reconstruction of every moment and localizing matrix.
+binaries = union(binaries,yalmip('binvariables'));
+if ~isempty(binaries)
+    binaries = intersect(binaries,[getvariables(x) depends(Fnew)]);
+end
 
 % Check degrees of constraints
 deg = [];
@@ -85,6 +91,10 @@ for i = 1:1:k-1;
 end
 
 % Lasserres relaxation (Lasserre, SIAM J. OPTIM, 11(3) 796-817)
+% Cones precede the moment blocks. Record the actual row of each
+% localizer, leaving a zero for any redundant constant we skip.
+momentRows = zeros(1,1+length(vecConstraints));
+momentRows(1) = length(Fnew)+1;
 Fmoments = (M{k+1}>=0);
 for i = 1:length(vecConstraints)   
     if isinequality(i)
@@ -109,6 +119,7 @@ for i = 1:length(vecConstraints)
         Localizer = vecConstraints(i)*monolist(x,2*k-degree(vecConstraints(i)));      
         Fmoments = Fmoments+(Localizer==0);
     end
+    momentRows(i+1) = length(Fnew)+length(Fmoments);
 end
 for i = 1:length(sdpConstraints)
     v_k = floor((degree(sdpConstraints{i})+1)/2);
@@ -118,15 +129,12 @@ end
 % Add them all
 Fnew = Fnew + Fmoments;
 
-% Get all binary and reduce problem
-binaries = union(binaries,yalmip('binvariables'));
+% Reduce binary powers in every block, including the leading cones.
 if ~isempty(binaries)
     if isa(obj,'sdpvar')        
         obj = eliminateBinary(obj,binaries);
     end
-    for i = 1:length(Fmoments)
-        Fnew(i) = eliminateBinary(Fnew(i),binaries);
-    end
+    Fnew = eliminateBinary(Fnew,binaries);
     for i = 2:1:k+1;
         M{i} = eliminateBinary(M{i},binaries);
     end
@@ -137,8 +145,13 @@ for i = 1:length(M)
     vars = [vars getvariables(M{i})];
 end
 vars = unique([vars getvariables(obj)]);
-[mt,variabletype] = yalmip('monomtable');
-nonlinears = vars(find(variabletype(vars)));
+[~,variabletype] = yalmip('monomtable');
+nonlinears = vars(variabletype(vars)~=0);
+if isempty(nonlinears)
+    linears = [];
+    nonlinears = [];
+    return
+end
 newLinear = sdpvar(length(nonlinears),1);
 
 if isa(obj,'sdpvar')

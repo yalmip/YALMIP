@@ -3,6 +3,8 @@ function y = mldivide(X,Y)
 
 if isa(X,'sdpvar')
     error('Division of matrix variables not possible.')
+elseif isa(X,'integer')
+    X = double(X);
 end
 
 y = Y;

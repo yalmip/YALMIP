@@ -14,19 +14,9 @@ end
 LU = [p.lb p.ub];
 
 p_F_struc = p.F_struc;
-n_p_F_struc_cols = size(p_F_struc,2);
-
-fixedVars = find(p.lb == p.ub & p.variabletype(:) == 0);
-if ~isempty(fixedVars)
-    p_F_struc_forbilin = p_F_struc;
-    p_F_struc_forbilin(:,1) = p_F_struc(:,1) + p_F_struc(:,1+fixedVars)*p.lb(fixedVars);
-    p_F_struc_forbilin(:,1+fixedVars) = 0;
-else
-    p_F_struc_forbilin=p_F_struc;
-end
-
 usedVariables = find(any(p.F_struc(:,2:end)));
-if all(isinf(p.lb(usedVariables))) & all(isinf(p.ub(usedVariables)))
+if all(isinf(p.lb(usedVariables))) && all(isinf(p.ub(usedVariables))) && ...
+        ~any(p.variabletype(usedVariables)==1)
     return
 end
 
@@ -57,75 +47,21 @@ if p.K.f >0
         end
     end
     
-    % Presolve from bilinear x*y == k
-    if any(p.variabletype == 1)
-        for j = 1:p.K.f
-            if p_F_struc_forbilin(j,1)~=0
-                [row,col,val] = find(p_F_struc_forbilin(j,:));
-                
-                % Find bounds from sum(xi) = 1, xi>0
-                if length(col)==2
-                    val = val/val(2); % val(1) + x==0
-                    var = col(2)-1;
-                    if p.variabletype(var)==1
-                        [ij] = find(p.monomtable(var,:));
-                        if p.lb(ij(1))>=0 & p.lb(ij(2))>=0
-                            % xi*xj == val(1)
-                            if -val(1)<0
-                                p.feasible = 0;
-                                return
-                            else
-                                p.ub(ij(2)) = min( p.ub(ij(2)),-val(1)/p.lb(ij(1)));
-                                p.ub(ij(1)) = min( p.ub(ij(1)),-val(1)/p.lb(ij(2)));
-                                p.lb(ij(2)) = max( p.lb(ij(2)),-val(1)/p.ub(ij(1)));
-                                p.lb(ij(1)) = max( p.lb(ij(1)),-val(1)/p.ub(ij(2)));
-                            end
-                        elseif p.ub(ij(1))<=0 & p.ub(ij(2))<=0
-                            if -val(1)<0
-                                p.feasible = 0;
-                                return
-                            else
-                                x = ij(1);y = ij(2);
-                                if p.ub(y)
-                                    p.lb(x) = max(p.lb(x),-val(1)/p.ub(y));
-                                end
-                                if p.ub(x)
-                                    p.lb(y) = max(p.lb(y),-val(1)/p.ub(x));
-                                end
-                                if p.lb(y)
-                                    p.ub(x) = min( p.ub(x),-val(1)/p.lb(y));
-                                end
-                                if p.ub(x)
-                                    p.ub(y) = min( p.ub(y),-val(1)/p.lb(x));                                
-                                end
-                            end
-                            
-                        elseif -val(1)>0 &  p.lb(ij(1))>=0
-                            p.lb(ij(2)) = max(0,p.lb(ij(2)));
-                        elseif -val(1)>0 &  p.lb(ij(2))>=0
-                            p.lb(ij(1)) = max(0,p.lb(ij(1)));
-                        elseif val(1) < 0 &&  val(2) > 0 % x*y == pos so sign can be derived at least
-                            if p.lb(ij(1))>=0
-                                p.lb(ij(2)) = max(0,p.lb(ij(2)));
-                            elseif p.lb(ij(2))>=0
-                                p.lb(ij(1)) = max(0,p.lb(ij(1)));
-                            elseif p.ub(ij(1))<=0
-                                p.ub(ij(2)) = min(0,p.ub(ij(2)));
-                            elseif p.ub(ij(2))<=0
-                                 p.ub(ij(1)) = min(0,p.ub(ij(1)));
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    
-   
     A = p.F_struc(1:p.K.f,2:end);
     AT = A';
     terms = full(sum(spones(A),2));
-    for j = find(terms>1)'
+    % A row can fix a product after the linear terms have been fixed.
+    % Keep those terms in the activity bounds. Folding them into a single
+    % rounded constant can change the product even by an entire unit.
+    products = find(p.variabletype(:) == 1);
+    rows = terms > 1;
+    if ~isempty(products)
+        free = p.lb ~= p.ub | p.variabletype(:) ~= 0;
+        singleton = sum(spones(A(:,free)),2) == 1;
+        products = products(any(A(singleton,products),1));
+        rows = rows | any(A(:,products),2);
+    end
+    for j = find(rows)'
         % Simple x == y
         done = 0;
         b = full(p_F_struc(j,1));
@@ -151,7 +87,7 @@ if p.K.f >0
             [idx,~,a] = find(AT(:,j));
             lb = p.lb(idx);
             ub = p.ub(idx);
-            if ~all(isinf(lb) & isinf(ub))
+            if terms(j)==1 || ~all(isinf(lb) & isinf(ub))
                 [lo,hi] = rowActivityBounds(a,-b,lb,ub);
                 left = lo./a;
                 right = hi./a;
@@ -159,6 +95,39 @@ if p.K.f >0
                 p.ub(idx) = min(ub,max(left,right));
             end
         end
+    end
+    for z = products(:)'
+        if (p.lb(z) <= 0 && p.ub(z) >= 0) || p.lb(z) > p.ub(z)
+            continue
+        end
+        % A nonzero product and one known factor sign determine both
+        % signs. Divide the magnitude interval by the opposite factor.
+        xy = find(p.monomtable(z,:));
+        signs = double(p.lb(xy)>=0) - double(p.ub(xy)<=0);
+        known = find(signs,1);
+        if isempty(known)
+            continue
+        end
+        signs(3-known) = sign(p.lb(z))*signs(known);
+        endpoints = [p.lb(xy).*signs p.ub(xy).*signs];
+        lo = max(0,min(endpoints,[],2));
+        hi = max(endpoints,[],2);
+        if any(hi<=0)
+            p.feasible = 0;
+            return
+        end
+        magnitude = abs([p.lb(z) p.ub(z)]);
+        L = min(realmax,min(magnitude)./flipud(hi));
+        U = inf(2,1);
+        denominator = flipud(lo);
+        finite = denominator>0;
+        U(finite) = max(magnitude)./denominator(finite);
+        L = max(0,L-eps(L));
+        finite = isfinite(U);
+        U(finite) = U(finite)+eps(U(finite));
+        endpoints = [L.*signs U.*signs];
+        p.lb(xy) = max(p.lb(xy),min(endpoints,[],2));
+        p.ub(xy) = min(p.ub(xy),max(endpoints,[],2));
     end
 end
 % Repair small inversions only. A narrow feasible interval can still

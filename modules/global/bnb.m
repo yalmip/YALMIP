@@ -97,7 +97,7 @@ p = compile_nonlinear_table(p);
 
 % Extract bounds from model
 p = update_semicont_bounds(p);
-p = presolve_bounds_from_modelbounds(p,1);
+p = presolve_bounds_from_modelbounds(p,1,true);
 p = bounds_from_cones_to_lp(p);
 
 % Data loaded as integer, but trivially a binary?

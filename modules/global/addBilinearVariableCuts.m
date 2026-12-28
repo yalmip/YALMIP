@@ -75,6 +75,19 @@ if any(square)
 end
 if ~isempty(rows)
     F = sparse(rows,cols,vals,sum(count),n);
+    % With nonnegative factors and x*y >= L > 0, the tangent at
+    % x = y = sqrt(L) gives a bound even on a very wide box.
+    use = ~square & p.lb(z)>0 & isfinite(p.lb(z)) & p.lb(x)>=0 & p.lb(y)>=0;
+    if any(use)
+        i = find(use);
+        rhs = 2*sqrt(p.lb(z(i)));
+        rhs = rhs-eps(rhs);
+        keep = rhs > p.lb(x(i))+p.lb(y(i));
+        i = i(keep);
+        m = numel(i);
+        F = [F;sparse(repmat((1:m)',3,1),[ones(m,1);1+x(i);1+y(i)], ...
+            [-rhs(keep);ones(2*m,1)],m,n)];
+    end
     F = F(~any(isinf(F) | isnan(F),2),:);
     cuts.F_struc = [cuts.F_struc;F];
     cuts.K.l = size(F,1);

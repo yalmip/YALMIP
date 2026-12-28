@@ -3,29 +3,22 @@ function sys = optimizer_precalc(sys)
 % The ordering here is the order in which eliminatevariables appends
 % callback values to the supplied parameter vector.
 sys.model.evalParameters = [];
-for k = 1:numel(sys.model.evalMap)
-    map = sys.model.evalMap{k};
-    [fixed,index] = ismember(map.variableIndex,sys.model.parameterIndex);
-    sys.model.evalMap{k}.parameterPosition = index;
-    if all(fixed)
-        sys.model.evalParameters = [sys.model.evalParameters;map.computes(:)];
+if ~isempty(sys.model.evalMap)
+    position = zeros(1,numel(sys.model.c));
+    position(sys.model.parameterIndex) = 1:numel(sys.model.parameterIndex);
+    last = numel(sys.model.parameterIndex);
+    for k = 1:numel(sys.model.evalMap)
+        map = sys.model.evalMap{k};
+        index = position(map.variableIndex);
+        sys.model.evalMap{k}.parameterPosition = index;
+        if all(index)
+            position(map.computes) = last+(1:numel(map.computes));
+            last = last+numel(map.computes);
+            sys.model.evalParameters = [sys.model.evalParameters;map.computes(:)];
+        end
     end
 end
 
-sys.model.precalc.newmonomtable = sys.model.monomtable;
-sys.model.precalc.rmvmonoms = sys.model.precalc.newmonomtable(:,sys.model.parameterIndex);
-sys.model.precalc.newmonomtable(:,sys.model.parameterIndex) = 0;
-sys.model.precalc.Qmap = [];
-% R2012b...
-try    
-    powers = sys.model.precalc.newmonomtable;
-    [jj,kk] = groupRowsByKey(powers,powers*gen_rand_hash(0,size(powers,2),1));
-    sys.model.precalc.S = sparse(kk,1:length(kk),1);
-    sys.model.precalc.skipped = setdiff(1:length(kk),jj);    
-    sys.model.precalc.blkOneS = blkdiag(1,sys.model.precalc.S');     
-catch  
-end
-    
 % Store one factor per nonzero exponent. A single powered parameter
 % should not allocate a dense monomial-by-parameter matrix.
 fixed = [sys.model.parameterIndex(:);sys.model.evalParameters(:)];
@@ -49,5 +42,11 @@ else
 end
 sys.model.newmonomtable = sys.model.monomtable;
 sys.model.newmonomtable(:,fixed) = 0;
-sys.model.removethese = find(~any(sys.model.newmonomtable,2));
-sys.model.keepingthese = find(any(sys.model.newmonomtable,2));
+keep = any(sys.model.newmonomtable,2);
+sys.model.removethese = find(~keep);
+sys.model.keepingthese = find(keep);
+
+% Elimination groups the surviving rows after removing fixed columns.
+% Include parameter-only callbacks among the fixed variables here too.
+powers = sys.model.newmonomtable(keep,keep);
+sys.model.precalc = optimizerMonomialGroups(sys.model.precalc,powers,sys.model.hashCache);

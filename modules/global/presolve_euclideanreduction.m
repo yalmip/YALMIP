@@ -9,8 +9,9 @@ if p.K.l+p.K.f>0 && p.feasible
         for i = 1:p.K.f+p.K.l
             row = bA(i,:);           
             [~,idx,val] = find(row(2:end));
-            if isempty(val)
-                % Constant rows have no divisor and are checked separately.
+            if isempty(val) || ~all(p.isintegral(idx))
+                % Dividing a mixed row can hide a continuous violation
+                % within the solver's absolute feasibility tolerance.
                 continue
             end
             d = gcdfactor(val);
@@ -19,7 +20,7 @@ if p.K.l+p.K.f>0 && p.feasible
                 p.F_struc(i,:) = row;
                 b = row(1);
                 br = floor(row(1));
-                if b~=br && all(p.isintegral(idx))
+                if b~=br
                     if i > p.K.f
                         % This is an inequality, so round
                         p.F_struc(i,1) = br;

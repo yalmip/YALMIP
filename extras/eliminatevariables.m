@@ -287,8 +287,7 @@ keptvariablesIndex(removethese) = [];
 model.lb(removethese)=[];
 model.ub(removethese)=[];
 
-newmonomtable(:,removethese) = [];
-newmonomtable(removethese,:) = [];
+newmonomtable = newmonomtable(keepingthese,keepingthese);
 
 if isempty(keptvariablesIndex)
     % Only constant complementarity and rotated cones may remain.
@@ -303,22 +302,13 @@ if isempty(keptvariablesIndex)
     end
     skipped = [];
     model.c = zeros(0,1);
-elseif ~isequal(newmonomtable,model.precalc.newmonomtable)%~isempty(removethese)
-    keys = newmonomtable*model.hashCache(1:size(newmonomtable,2));
-    [jj,kk] = groupRowsByKey(newmonomtable,keys);
-    skipped = setdiff(1:length(kk),jj);
-
-    S = sparse(kk,1:length(kk),1);   
-    model.precalc.S = S;
-    model.precalc.skipped = skipped;
-    model.precalc.newmonomtable = newmonomtable;
-    model.precalc.blkOneS = blkdiag(1,S');
 else
-    S = model.precalc.S;
+    % A mixed callback may retain an otherwise fixed input column.
+    if ~isequal(newmonomtable,model.precalc.newmonomtable)
+        model.precalc = optimizerMonomialGroups(model.precalc,newmonomtable,model.hashCache);
+    end
     skipped = model.precalc.skipped;
-end
-if ~isempty(keptvariablesIndex)
-    model.c = S*model.c;
+    model.c = model.precalc.S*model.c;
     model.F_struc = model.F_struc*model.precalc.blkOneS;
 end
 
@@ -515,8 +505,27 @@ for i = 1:numel(model.evalMap)
         % Optimizers saved before parameter positions were cached.
         [fixed,loc] = ismember(map.variableIndex,removed);
     end
+    if any(fixed) && isfield(map,'parameterPowers')
+        % Apply only the supplied factors. On a partial call the remaining
+        % exponents still refer to live parameters or earlier callbacks.
+        powers = map.parameterPowers(:,fixed);
+        [r,c,e] = find(powers);
+        v = value(loc(fixed));
+        base = v(c(:));
+        factors = base(:).^e(:);
+        if any(base(:)==0 & e(:)<0) || ~isreal(factors) || any(isnan(factors))
+            model.infeasible = 1;
+            model.invalidParameters = true;
+            return
+        end
+        gain = accumarray(r(:),factors,[size(powers,1) 1],@prod,1);
+    end
     if all(fixed)
-        p = value(loc(:));
+        if isfield(map,'parameterPowers')
+            p = gain;
+        else
+            p = value(loc(:));
+        end
         if isfield(map,'parameterBasis')
             p = map.parameterBasis*[1;p];
         end
@@ -526,6 +535,11 @@ for i = 1:numel(model.evalMap)
             args = map.arg(1:end-1);
             args{map.argumentIndex} = reshape(p,size(args{map.argumentIndex}));
             result = feval(map.fcn,args{:});
+        end
+        if any(imag(result(:))) || any(isnan(result(:)))
+            model.infeasible = 1;
+            model.invalidParameters = true;
+            return
         end
         if any(isinf(result(:)))
             % At a pole or domain boundary (log(0), atanh(1), etc.)
@@ -544,7 +558,7 @@ for i = 1:numel(model.evalMap)
         value(last+(1:numel(map.computes))) = result(:);
         last = last+numel(map.computes);
         done(i) = true;
-    elseif any(fixed) && all(ismember(map.variableIndex,parameters))
+    elseif any(fixed) && (isfield(map,'parameterOnly') || all(ismember(map.variableIndex,parameters)))
         % Partial instantiation leaves the other arguments symbolic.
         if isfield(map,'parameterBasis')
             B = map.parameterBasis;
@@ -552,9 +566,14 @@ for i = 1:numel(model.evalMap)
             n = numel(fixed);
             B = [sparse(n,1) speye(n)];
         end
-        cols = 1+find(fixed);
-        B(:,1) = B(:,1)+B(:,cols)*value(loc(fixed));
-        B(:,cols) = [];
+        if isfield(map,'parameterPowers')
+            B(:,2:end) = B(:,2:end)*spdiags(gain,0,numel(gain),numel(gain));
+            map.parameterPowers(:,fixed) = [];
+        else
+            cols = 1+find(fixed);
+            B(:,1) = B(:,1)+B(:,cols)*value(loc(fixed));
+            B(:,cols) = [];
+        end
         map.variableIndex(fixed) = [];
         map.parameterBasis = B;
         model.evalMap{i} = map;

@@ -12,35 +12,17 @@ end
 solvertime = tic;
 [x,fmin,flag,output,lambda] = coneprog(model.f, model.socConstraints,model.A, model.b, model.Aeq, model.beq, model.lb, model.ub,model.ops);
 solvertime = toc(solvertime);
-problem = 0;
-
-% No duals for now
-D_struc = [];
-if isempty(x)
-    x = zeros(length(model.f),1);
-end
-
-% Check, currently not exhaustive...
-if flag==0
+if flag>0
+    problem = 0;
+elseif flag==0
     problem = 3;
-elseif flag == -2 | flag==-5
+elseif flag==-2 || flag==-5
     problem = 1;
-elseif flag == -3
+elseif flag==-3
     problem = 2;
 else
-    if flag>0
-        problem = 0;
-    else 
-        if any((model.A*x-model.b)>sqrt(eps)) | any( abs(model.Aeq*x-model.beq)>sqrt(eps))
-            problem = 1; % Likely to be infeasible
-        else
-            if model.f'*x<-1e10 % Likely unbounded
-                problem = 2;
-            else          % Probably convergence issues
-                problem = 5;
-            end
-        end
-    end
+    % A failed iterate cannot certify infeasibility or unboundedness.
+    problem = 5;
 end
     
 % Save all data sent to solver?
@@ -61,5 +43,9 @@ else
     solveroutput = [];
 end
 
-% Standard interface 
-output = createOutputStructure(x(:),D_struc,[],problem,interfacedata.solver.tag,solverinput,solveroutput,solvertime);
+% Preserve the raw x in solveroutput and invalidate previous assignments
+% when the solver did not return a primal point.
+if isempty(x) || problem==1 || problem==2
+    x = nan(numel(model.f),1);
+end
+output = createOutputStructure(x(:),[],[],problem,interfacedata.solver.tag,solverinput,solveroutput,solvertime);

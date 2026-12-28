@@ -15,6 +15,9 @@ elseif isa(a,'sdpvar')
 elseif a==0
     F = zeros(size(F));
 else
+    if isa(a,'integer')
+        a = double(a);
+    end
     F.basis = F.basis*a;
     F.conicinfo = [0 0];
 end

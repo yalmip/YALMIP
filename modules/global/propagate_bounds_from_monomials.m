@@ -25,16 +25,24 @@ if ~isempty(p.bilinears)
         p.lb(x(implied_pos))=0;
     end
     
-    from_square = find(x == y & ~isinf(p.ub(z)));
-    if ~isempty(from_square)
-        p.ub(x(from_square)) = min(p.ub(x(from_square)),sqrt(p.ub(z(from_square))));        
-        p.lb(x(from_square)) = max(p.lb(x(from_square)),-sqrt(p.ub(z(from_square))));        
+    squares = x == y;
+    quadratic_variables = z(squares);
+    if any(p.ub(quadratic_variables) < 0)
+        % No real square can have a negative upper bound.
+        p.feasible = 0;
+        return
+    end
+    p.lb(quadratic_variables) = max(0,p.lb(quadratic_variables));
+    from_square = squares & isfinite(p.ub(z));
+    if any(from_square)
+        base = x(from_square);
+        radius = sqrt(p.ub(z(from_square)));
+        p.ub(base) = min(p.ub(base),radius);
+        p.lb(base) = max(p.lb(base),-radius);
     end
     
     p = update_integer_bounds(p);
     
-    quadratic_variables = p.bilinears(x==y,1);
-    p.lb(quadratic_variables(p.lb(quadratic_variables)<0)) = 0;
 end
 
 if ~isempty(p.high_monom_model)

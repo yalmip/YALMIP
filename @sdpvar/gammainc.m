@@ -11,17 +11,17 @@ end
 switch class(varargin{1})
     case 'double'
         
-        if varargin{1} < 0
-            error('X must be real and non-negative in gammainc(X,A)')
+        if ~isreal(varargin{1}) || ~all(varargin{1}(:)>=0)
+            error('YALMIP:SpecialFunction:Domain','X must be real and non-negative in gammainc(X,A)')
         end
-        varargout{1} = InstantiateElementWise('gammainc_a',varargin{2:-1:1});
+        varargout{1} = instantiatePaired('gammainc_a',varargin{2:-1:1});
         
     case 'sdpvar'
         
-        if varargin{2}<0
-            error('A must be real and non-negative gammainc(X,A)');
+        if ~isreal(varargin{2}) || ~all(varargin{2}(:)>=0)
+            error('YALMIP:SpecialFunction:Domain','A must be real and non-negative in gammainc(X,A)');
         end
-        varargout{1} = InstantiateElementWise('gammainc_x',varargin{:});
+        varargout{1} = instantiatePaired('gammainc_x',varargin{:});
         
     otherwise
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);

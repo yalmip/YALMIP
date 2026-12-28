@@ -46,14 +46,29 @@ switch name
         d = 1+tan(z)^2;
     case 'tanh'
         d = 1-tanh(z)^2;
-    case {'atan','log'}
-        if strcmp(name,'atan')
-            z = 1+z^2;
+    case {'asin','acos','asinh','acosh','atan','atanh','log'}
+        % Differentiate the inverse on its own branch. This also avoids
+        % taking a complex square root of an SDPVAR expression.
+        switch name
+            case 'asin'
+                den = cos(asin(z));
+            case 'acos'
+                den = -sin(acos(z));
+            case 'asinh'
+                den = cosh(asinh(z));
+            case 'acosh'
+                den = sinh(acosh(z));
+            case 'atan'
+                den = 1+z^2;
+            case 'atanh'
+                den = 1-z^2;
+            case 'log'
+                den = z;
         end
-        if isnumeric(z)
-            d = 1/z;
+        if isnumeric(den)
+            d = 1/den;
         else
-            d = conj(z)/real(z*conj(z));
+            d = conj(den)/real(den*conj(den));
         end
 end
 if part==1

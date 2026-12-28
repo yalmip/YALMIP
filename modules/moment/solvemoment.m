@@ -11,6 +11,9 @@ function [sol,x_extract,momentsstructure,sosout,Fnew,obj] = solvemoment(F,obj,op
 %   x          : Extracted global solutions
 %   moment     : Structure with moments, various variables needed to recover solution
 %   sos        : SOS decomposition {max t s.t h-t = p0+sum(pi*Fi), pi = vi'*Qi*vi}
+%                For additional cones, Qcone contains their dual multipliers
+%                in the order of the leading blocks of Flinear.
+%                Empty when the solve fails or multipliers are unavailable.
 %   Flinear    : The linearized constraints
 %   Objlinear  : The linearized objective
 %
@@ -85,7 +88,7 @@ if failure
     error('Could not expand model (rational functions, min/max etc). Avoid nonlinear operators in moment problems.');
 end
 
-[Fnew,obj,M,k,x,u,n,deg,linears,nonlinears,vecConstraints,isinequality,ulong] = momentmodel(F,obj,k,1);
+[Fnew,obj,M,k,x,u,n,deg,linears,nonlinears,~,isinequality,ulong,momentRows] = momentmodel(F,obj,k,1);
 
 % No objective, minimize trace on moment-matrix instead
 if isempty(obj)
@@ -94,25 +97,14 @@ end
 
 % Solve
 sol = solvesdp(Fnew,obj,sdpsettings(options,'relax',1));
-assign(nonlinears,value(linears));
+if ~isempty(nonlinears)
+    assign(nonlinears,value(linears));
+end
 
 % Construct SOS decompositions if the user wants these
-if nargout >= 4
-    sosout.t = relaxdouble(obj);
-    sosout.Q0 = dual(Fnew(1));
-    sosout.v0 = u{end};
-    sosout.p0 = u{end}'*dual(Fnew(1))*u{end};
-    for i = 1:length(vecConstraints)
-        if isinequality(i)
-            sosout.Qi{i} = dual(Fnew(i+1));
-            sosout.vi{i} = u{end}(1:length(sosout.Qi{i}));
-            sosout.pi{i} = sosout.vi{i}'*sosout.Qi{i}*sosout.vi{i};
-        else
-            sosout.Qi{i} = dual(Fnew(i+1));
-            sosout.vi{i} = ulong{end}(1:length(sosout.Qi{i}));
-            sosout.pi{i} = sosout.Qi{i}'*sosout.vi{i};
-        end
-    end
+sosout = [];
+if nargout >= 4 && sol.problem == 0 && options.saveduals
+    sosout = momentMultipliers(Fnew,obj,u{end},ulong{end},momentRows,isinequality);
 end
 
 % Get the moment matrices
@@ -129,10 +121,41 @@ momentsstructure.n       = n;
 momentsstructure.d       = max(1,ceil(max(deg)/2));
 x_extract = {};
 if nargout>=2 & ~(sol.problem == 1 | sol.problem == 2)
-    momentsstructure.moment  = moments;
-    momentsstructure.x       = x;
-    momentsstructure.monomials = u{k};
-    momentsstructure.n       = n;
-    momentsstructure.d       = max(1,ceil(max(deg)/2));
     x_extract = extractsolution(momentsstructure,options);
+end
+
+function sosout = momentMultipliers(Fnew,obj,u,ulong,rows,isinequality)
+sosout = [];
+% Missing duals are represented by NaNs. Check all cone and scalar
+% constraint multipliers before constructing any polynomials.
+Q = cell(1,max(rows));
+for i = 1:numel(Q)
+    Q{i} = dual(Fnew(i));
+    if isempty(Q{i}) || any(~isfinite(Q{i}(:)))
+        return
+    end
+end
+sosout = struct;
+if rows(1)>1
+    sosout.Qcone = Q(1:rows(1)-1);
+end
+sosout.t = relaxdouble(obj);
+sosout.Q0 = Q{rows(1)};
+sosout.v0 = u;
+sosout.p0 = u'*sosout.Q0*u;
+for i = 1:length(isinequality)
+    if rows(i+1)==0
+        sosout.Qi{i} = [];
+        sosout.vi{i} = [];
+        sosout.pi{i} = 0;
+        continue
+    end
+    sosout.Qi{i} = Q{rows(i+1)};
+    if isinequality(i)
+        sosout.vi{i} = u(1:length(sosout.Qi{i}));
+        sosout.pi{i} = sosout.vi{i}'*sosout.Qi{i}*sosout.vi{i};
+    else
+        sosout.vi{i} = ulong(1:length(sosout.Qi{i}));
+        sosout.pi{i} = sosout.Qi{i}'*sosout.vi{i};
+    end
 end

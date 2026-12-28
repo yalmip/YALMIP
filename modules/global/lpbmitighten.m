@@ -116,8 +116,7 @@ while feasible & j<=length(jj)
             if output.problem == 0
                 seen_x{end+1} = output.Primal;
                 if p_test.lb(i) < output.Primal(i)-1e-5
-                    p_test.lb(i) = output.Primal(i);                    
-                    p_test = updateonenonlinearbound(p_test,i);
+                    p_test = tightenRelaxationBound(p_test,i,output.Primal(i),true);
                 end
             end
             p_test.c = -p_test.c;          
@@ -129,8 +128,7 @@ while feasible & j<=length(jj)
             if output.problem == 0
                 seen_x{end+1} = output.Primal;
                 if p_test.ub(i) > output.Primal(i)+1e-5
-                    p_test.ub(i) = output.Primal(i);
-                    p_test = updateonenonlinearbound(p_test,i);
+                    p_test = tightenRelaxationBound(p_test,i,output.Primal(i),false);
                 end
             end
             if output.problem == 1

@@ -88,9 +88,8 @@ if p.options.bmibnb.roottight & p.feasible
                 p.counter.lpsolved = p.counter.lpsolved + 1;
                 timing.lpsolve = timing.lpsolve + toc(start);
             end
-            if (output.problem == 0) & (output.Primal(j)>p.lb(j)+1e-4)
-                p.lb(j) = output.Primal(j);
-                p = updateonenonlinearbound(p,j);
+            if output.problem == 0 && output.Primal(j)>p.lb(j)+1e-4
+                p = tightenRelaxationBound(p,j,output.Primal(j),true);
                 p = clean_bounds(p);
             end
             if output.problem == 1
@@ -99,6 +98,7 @@ if p.options.bmibnb.roottight & p.feasible
                 break
             elseif p.lb(j) < p.ub(j) % We might have updated lb
                 p.c = -eyev(length(p.c),j);
+                start = tic;
                 p_temp = removenonlinearity(p);
                 p_temp.solver.version = selectedSolver.version;
                 p_temp.solver.tag = selectedSolver.tag;
@@ -110,12 +110,8 @@ if p.options.bmibnb.roottight & p.feasible
                     p.counter.lpsolved = p.counter.lpsolved + 1;
                     timing.lpsolve = timing.lpsolve + toc(start);
                 end
-                if (output.problem == 0) & (output.Primal(j) < p.ub(j)-1e-4)
-                    p.ub(j) = output.Primal(j);
-                    if p.ub(j)<p.lb(j)
-                        p.ub(j) = p.lb(j);
-                    end
-                    p = updateonenonlinearbound(p,j);
+                if output.problem == 0 && output.Primal(j) < p.ub(j)-1e-4
+                    p = tightenRelaxationBound(p,j,output.Primal(j),false);
                     p = clean_bounds(p);
                 end
                 if output.problem == 1

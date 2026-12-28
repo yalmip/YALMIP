@@ -547,8 +547,10 @@ for i = 1:length(List)
     B = getbase(List(i));
     if ~isreal(B)
         B = [real(B);imag(B)];
-        B = B(any(B,2),:);
     end
+    % Structured inputs include identities such as 0 == 0. Keep rows
+    % with a nonzero constant so inconsistent assignments still fail.
+    B = B(any(B,2),:);
     vars = getvariables(List(i));
     [r,c,a] = find(B(:,2:end));
     if numel(r)~=size(B,1) || numel(unique(r))~=size(B,1)

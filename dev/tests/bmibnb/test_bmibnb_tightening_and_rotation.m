@@ -34,6 +34,27 @@ testCase.verifyEqual(box.lb,p.lb);
 testCase.verifyEqual(box.ub,p.ub);
 end
 
+function testApproximateRelaxationBounds(testCase)
+p.options.bmibnb = struct('pdtol',1e-6,'eqtol',1e-6);
+p.bilinears = [3 1 2];
+p.lb = [0;2;0];
+p.ub = [2;2;4];
+% A nonnegative multiplier can have a tiny negative LP estimate at zero.
+q = tightenRelaxationBound(p,1,-32*eps,false);
+testCase.verifyGreaterThanOrEqual(q.ub(1),0);
+testCase.verifyLessThanOrEqual(q.ub(1),1e-6);
+% Both LP endpoints are slightly inside the exact range of x.
+p = tightenRelaxationBound(p,1,1.25+1e-8,true);
+p = tightenRelaxationBound(p,1,1.5-1e-8,false);
+testCase.verifyLessThanOrEqual(p.lb,[1.25;2;2.5]);
+testCase.verifyGreaterThanOrEqual(p.ub,[1.5;2;3]);
+testCase.verifyGreaterThan(p.lb(1),1.24);
+testCase.verifyLessThan(p.ub(1),1.51);
+% An inconsistent numerical estimate cannot establish infeasibility.
+testCase.verifyEqual(tightenRelaxationBound(p,1,2,true),p);
+testCase.verifyEqual(tightenRelaxationBound(p,1,1,false),p);
+end
+
 function testRotationWithInterleavedMonomials(testCase)
 % Variables are [a, a*b, b, b^2, a*c, c].
 p = emptyNumericalModel;

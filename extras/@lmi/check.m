@@ -14,6 +14,7 @@ function [pres,dres] = check(F)
 %  Element-wise constraint F(x)>=0 : min(min(F))
 %  Equality constraint F==0        : -max(max(abs(F)))
 %  Second order cone t>=||x||      : t-||x||
+%  Rotated cone 2xy>=||z||^2       : 2xy-||z||^2, also check x,y>=0
 %  Exponential cone constraint     : x(3) - exp(x(1)/x(2))*x(2)
 %  Integrality constraint on x     : -max(abs(x-round(x)))
 %  Binary constraint on x          : -max(min(abs(x),abs(x-1)))
@@ -258,67 +259,122 @@ else
 end
 
 function slack = rotatedConeResidual(v)
-% A positive product alone cannot distinguish the two sign branches.
+v = full(v(:));
 x = v(1);
 y = v(2);
 if imag(x)~=0 || imag(y)~=0
     slack = -inf;
-else
-    slack = full(2*x*y-norm(v(3:end))^2);
-    if x<0 || y<0
-        slack = min(slack,min(x,y));
+    return
+end
+z = abs(v(3:end));
+if all(isfinite(v))
+    % Scale both terms by the same power of two. Forming 2*x first
+    % can overflow even when x*y is small, and both squares can overflow
+    % at a finite boundary point.
+    [~,e] = log2(max([0;z]));
+    product = 0;
+    if x~=0 && y~=0
+        [fx,ex] = log2(real(x));
+        [fy,ey] = log2(real(y));
+        if any(z)
+            e = max(e,ceil((ex+ey)/2));
+        else
+            e = ceil((ex+ey)/2);
+        end
+        product = pow2(2*fx*fy,ex+ey-2*e);
     end
+    scaled = product - sum(pow2(z,-e).^2);
+    slack = pow2(scaled,2*e);
+    if scaled<0 && slack==0
+        % An unrepresentably small violation must still be negative.
+        slack = -eps(0);
+    end
+else
+    slack = 2*(x*y)-norm(z)^2;
+end
+% A positive product alone cannot distinguish the two sign branches.
+if x<0 || y<0
+    slack = min(slack,min(x,y));
 end
 
-function res = logicSatisfaction(clause);
+function res = logicSatisfaction(clause)
 
-if isequal(clause{1},'ismember')
-    if isa(clause{2},'sdpvar') &  isa(clause{3},'double')
-        res = -min(sum(abs(value(clause{2}) - clause{3}),1))
-        return
-    end
+res = nan;
+if ~any(strcmp(clause{1},{'ismember','iff','implies'}))
+    return
 end
 a = clause{2};
 b = clause{3};
+if strcmp(clause{1},'ismember')
+    if ~isa(a,'sdpvar') || ~isa(b,'double')
+        return
+    end
+    x = value(a);
+    if isempty(b) || any(isnan(x(:))) || any(isnan(b(:)))
+        return
+    end
+    % Match ismember_internal. Joint alternatives are columns, while
+    % a list of allowed values gives each entry an independent choice.
+    if size(b,1)==numel(x) && size(b,2)>1
+        res = -min(sum(abs(bsxfun(@minus,x(:),b)),1));
+    else
+        res = -max(min(abs(bsxfun(@minus,x(:),b(:).')),[],2));
+    end
+    return
+end
+
+atruth = logicTruth(a,b);
+btruth = logicTruth(b,a);
+if any(isnan(atruth)) || any(isnan(btruth))
+    return
+end
+switch clause{1}
+    case 'implies'
+        res = 2*all(btruth >= atruth)-1;
+    case 'iff'
+        res = 2*all(btruth == atruth)-1;
+end
+
+function truth = logicTruth(a,other)
+truth = nan;
 if isa(a,'sdpvar')
-    aval = double(a);
-    if is(a,'binary')
-        atruth = aval == 1;
-    else
-        atruth = aval>=0;
+    x = value(a);
+    if ~any(isnan(x(:)))
+        truth = x(:)==1;
     end
-elseif isa(a,'lmi') | isa(a,'constraint')
-    aval = check(lmi(a));
-    atruth = aval >= 0;
-end
-if isa(b,'sdpvar')
-    bval = double(b);
-    if is(b,'binary')
-        btruth = bval == 1;
-    else
-        btruth = bval>=0;
+elseif isa(a,'lmi') || isa(a,'constraint')
+    % Preserve constant rows as in iff_internal and implies_internal.
+    F = lmi(a,[],[],1);
+    if ~isa(other,'sdpvar') || numel(other)==1
+        % A scalar indicator, or another constraint, refers to the
+        % conjunction of all clauses and all rows.
+        r = check(F);
+        if ~any(isnan(r))
+            truth = all(r>=0);
+        end
+        return
     end
-elseif isa(b,'lmi') | isa(b,'constraint')
-    bval = check(lmi(b));
-    btruth = bval >= 0;
-end
-if isnan(aval) | isnan(bval)
-    res = nan;
-else
-    switch clause{1}
-        case 'implies'
-            if all(btruth >= atruth)
-                res = 1;
-            else
-                res = -1;
+    % Vector indicators refer to individual rows. The model pairs
+    % equality and inequality groups in column-major order.
+    eq = is(F,'equality');
+    lp = is(F,'elementwise');
+    if ~all(eq | lp)
+        return
+    end
+    truth = true(numel(other),1);
+    for group = {eq,lp}
+        rows = find(group{1});
+        if ~isempty(rows)
+            x = value(sdpvar(extsubsref(F,rows)));
+            if any(isnan(x(:))) || (numel(x)~=1 && numel(x)~=numel(other))
+                truth = nan;
+                return
             end
-        case 'iff'
-            if all(btruth == atruth);
-                res = 1;
+            if eq(rows(1))
+                truth = truth & (x(:)==0);
             else
-                res = -1;
+                truth = truth & (x(:)>=0);
             end
-        otherwise
-            res = nan;
+        end
     end
 end

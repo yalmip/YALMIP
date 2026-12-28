@@ -20,6 +20,8 @@ if ~X_is_spdvar
     if isa(X,'blkvar')
         X = sdpvar(X);
         X_is_spdvar = isa(X,'sdpvar');
+    elseif isa(X,'integer')
+        X = double(X);
     end
 end
 
@@ -27,6 +29,8 @@ if ~Y_is_spdvar
     if isa(Y,'blkvar')
         Y = sdpvar(Y);
         Y_is_spdvar = isa(Y,'sdpvar');
+    elseif isa(Y,'integer')
+        Y = double(Y);
     end
 end
 
@@ -310,9 +314,6 @@ switch 2*X_is_spdvar+Y_is_spdvar
                     return
                 end
             else
-                if isa(Y,'uint8') || isa(Y,'uint16') || isa(Y,'uint32') || isa(Y,'uint64')
-                    Y = double(Y);
-                end                
                 Z.dim(1) = n_Y;
                 Z.dim(2) = m_Y;
                 Z.basis = kron(Z.basis,Y(:));
@@ -325,9 +326,6 @@ switch 2*X_is_spdvar+Y_is_spdvar
                 return
             end
         elseif y_isscalar
-            if isa(Y,'uint8') || isa(Y,'uint16') || isa(Y,'uint32') || isa(Y,'uint64')
-                Y = double(Y);
-            end
             Z.dim(1) = n_X;
             Z.dim(2) = m_X;
             Z.basis = Z.basis*Y;
@@ -345,9 +343,6 @@ switch 2*X_is_spdvar+Y_is_spdvar
             % encountered in large-scale QPs
             Z.basis = [X.basis(:,1) Y.'];
         else
-            if isa(Y,'uint8') || isa(Y,'uint16') || isa(Y,'uint32') || isa(Y,'uint64')
-                Y = double(Y);
-            end
             Z.basis = kron(Y.',speye(n_X))*X.basis;
         end
         Z.conicinfo = [0 0];
@@ -437,9 +432,6 @@ switch 2*X_is_spdvar+Y_is_spdvar
             end
         else
             try
-                if isa(X,'uint8') || isa(X,'uint16') || isa(X,'uint32') || isa(X,'uint64')
-                    X = double(X);
-                end
                 speyemy = speye(m_Y);
                 kronX = kron(speyemy,X);
                 Z.basis = kronX*Y.basis;
@@ -447,9 +439,6 @@ switch 2*X_is_spdvar+Y_is_spdvar
                 disp('Multiplication of SDPVAR object caused memory error');
                 disp('Continuing using unvectorized version which is extremely slow');
                 Z.basis = [];
-                if isa(X,'uint8') || isa(X,'uint16') || isa(X,'uint32') || isa(X,'uint64')
-                    X = double(X);
-                end
                 for i = 1:size(Y.basis,2);
                     dummy = X*reshape(Y.basis(:,i),Y.dim(1),Y.dim(2));
                     Z.basis = [Z.basis dummy(:)];

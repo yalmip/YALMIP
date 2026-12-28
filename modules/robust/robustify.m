@@ -298,29 +298,92 @@ if uncertainty.Zmodel.K.f
     [i,j,v] = find(A(rows,2:end));
     fixed(j) = -A(rows(i),1)./v(:);
 end
-% A homogeneous inequality whose terms are all nonpositive forces
-% each term to zero. Use signs only, so a narrow simplex with a
-% positive right-hand side is never mistaken for a singleton.
+% A coupled inequality whose maximum over the coordinate bounds is
+% zero forces every term to attain its maximizing endpoint.
 if any(strcmp(uncertainty.uncertaintyTypes,'unclassified'))
     K = uncertainty.Zmodel.K;
     D = uncertainty.Zmodel.F_struc(1:K.f+K.l,:);
-    D = [D;-D(1:K.f,:)];
-    A = D(D(:,1)==0,2:end);
-    single = sum(A~=0,2)==1;
-    nonnegative = any(A(single,:)>0,1);
-    nonpositive = any(A(single,:)<0,1);
-    A = A(~single,:);
-    while ~isempty(A)
-        nonnegative(fixed==0) = true;
-        nonpositive(fixed==0) = true;
-        tight = ~any(A(:,~nonpositive)>0,2) & ~any(A(:,~nonnegative)<0,2);
-        if ~any(tight)
-            break
-        end
-        fixed(any(A(tight,:),1)) = 0;
-        A(tight,:) = [];
-    end
+    fixed = forcedEndpoints([D;-D(1:K.f,:)],fixed);
 end
+
+function fixed = forcedEndpoints(D,fixed)
+n = numel(fixed);
+single = sum(D(:,2:end)~=0,2)==1;
+if ~any(single) || all(single)
+    return
+end
+% Use only bounds for which the quotient satisfies the original row
+% exactly. Rounded endpoints could collapse a thin uncertainty set.
+[i,j,a] = find(D(single,2:end));
+rhs = full(-D(single,1));
+v = rhs(i)./a(:);
+exact = exactProduct(a(:),v,rhs(i));
+lower = exact & a(:)>0;
+upper = exact & a(:)<0;
+% An empty logical selection of a scalar is 0-by-0 in MATLAB.
+lo = accumarray(reshape(j(lower),[],1),reshape(v(lower),[],1),[n 1],@max,-inf);
+hi = accumarray(reshape(j(upper),[],1),reshape(v(upper),[],1),[n 1],@min, inf);
+D = D(~single,:);
+while ~isempty(D)
+    [i,j,a] = find(D(:,2:end));
+    i = i(:);
+    j = j(:);
+    a = a(:);
+    x = lo(j);
+    x(a>0) = hi(j(a>0));
+    terms = a.*x;
+    tight = accumarray(i,terms,[size(D,1) 1]) == -D(:,1);
+    if ~any(tight)
+        break
+    end
+    % A zero floating-point sum is only a candidate. Check the products
+    % and each addition before using cancellation as an identity.
+    tight(i(~exactProduct(a,x,terms))) = false;
+    check = tight(i) & terms~=0;
+    contributions = sparse(j(check),i(check),terms(check),n,size(D,1));
+    for r = find(any(contributions,1))
+        s = full(D(r,1));
+        for t = nonzeros(contributions(:,r))'
+            z = s+t;
+            if z-s~=t || z-t~=s
+                tight(r) = false;
+                break
+            end
+            s = z;
+        end
+        tight(r) = tight(r) && s==0;
+    end
+    if ~any(tight)
+        break
+    end
+    k = tight(i);
+    fixed(j(k)) = x(k);
+    lo(j(k)) = x(k);
+    hi(j(k)) = x(k);
+    D(tight,:) = [];
+end
+
+function yes = exactProduct(a,x,p)
+% The coefficients a are nonzero. Reject underflow and rounded products
+% even when dividing the result by a would round back to x.
+yes = isfinite(p) & a.*x==p & (p~=0 | x==0);
+k = yes & x~=0 & abs(a)~=1 & abs(x)~=1;
+if any(k)
+    [ma,ea] = binaryFactors(a(k));
+    [mx,ex] = binaryFactors(x(k));
+    [mp,ep] = binaryFactors(p(k));
+    % mp is an odd integer below 2^53. A larger product cannot round to it.
+    yes(k) = ma.*mx==mp & ea+ex==ep;
+end
+
+function [m,e] = binaryFactors(x)
+% Write abs(x) as an odd integer m times 2^e. Clearing the lowest
+% set bit gives the power of two dividing the integer significand.
+[m,e] = log2(abs(x));
+m = m*2^53;
+q = m-bitand(m,m-1);
+m = m./q;
+e = e-53+log2(q);
 
 function yes = hasAffineDependencies(uncertainty)
 yes = uncertainty.Zmodel.K.f>0;

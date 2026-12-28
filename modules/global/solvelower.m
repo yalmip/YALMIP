@@ -30,7 +30,12 @@ for i = 1:size(p.possibleSol,1)
 end
 
 
-if p.options.bmibnb.cut.bilinear
+% For an exact convex objective with no remaining branch factors, its
+% unused lifts only add redundant, potentially badly scaled square cuts.
+objectiveOnly = ~isempty(p.shiftedQP) && isfield(p,'certifiedConvexObjective') && ...
+    p.certifiedConvexObjective && isempty(p.branch_variables) && ...
+    (isempty(p_cut.F_struc) || ~nnz(p_cut.F_struc(:,1+p.bilinears(:,1))));
+if p.options.bmibnb.cut.bilinear && ~objectiveOnly
     p_cut = addBilinearVariableCuts(p_cut);
 end
 
@@ -47,7 +52,7 @@ end
 if p.options.bmibnb.cut.complementarity
   	p_cut = addComplementarityCuts(p_cut);
 end
-if p.solver.lowersolver.constraint.inequalities.secondordercone.linear && p.options.bmibnb.cut.quadratic
+if p.solver.lowersolver.constraint.inequalities.secondordercone.linear && p.options.bmibnb.cut.quadratic && ~objectiveOnly
     p_cut = addQuadraticCuts(p_cut);
 end
 if p.options.bmibnb.cut.exponential && p.solver.lowersolver.exponentialcone
@@ -117,7 +122,7 @@ else
         else
             output.problem = 1;
         end
-        cost = output.Primal'*p.Q*output.Primal + p.c'*output.Primal + p.f;
+        cost = computecost(p.f,p.c,p.Q,output.Primal);
     else
         
         p_cut = pruneUnsupportedCuts(p_cut);
@@ -221,7 +226,7 @@ else
             psave.counter.lowersolved = psave.counter.lowersolved + 1;
             timing.lowersolve = timing.lowersolve + toc(tstart);
             if length(output.Primal) == length(p_cut.c)
-                cost = output.Primal'*p_cut.Q*output.Primal + p_cut.c'*output.Primal + p_cut.f;
+                cost = computecost(p_cut.f,p_cut.c,p_cut.Q,output.Primal);
                 % Minor clean-up
                 pp=p;
                 output.Primal(output.Primal<p.lb) = p.lb(output.Primal<p.lb);
@@ -323,7 +328,7 @@ else
             x(removethese)=p.lb(removethese);
             x(~removethese)=output.Primal;
             output.Primal = x;
-            cost = output.Primal'*pp.Q*output.Primal + pp.c'*output.Primal + p.f;
+            cost = computecost(pp.f,pp.c,pp.Q,output.Primal);
         end
     end
 end
@@ -343,36 +348,14 @@ if any(p.K.e) && ~p.solver.lowersolver.exponentialcone
 end
 
 function output = moseksdpqpshim(p)
-used = find(any(p.Q,2));
-Q = p.Q(used,used);
-[U,S,V] = svd(full(Q));
-r = find(diag(S)>=1e-12);
-R=(S(r,r)).^0.5*V(:,r)';
-
-% x(used)*R'*R*x(used) <= t-c'*tx-f
-% 1 + (t-c'*tx-f)
-% 1 - (t-c'*tx-f)
-% 2*R*x(used)
-p.F_struc(1,end+1) = 0;
-p.lb(end+1) = -inf;
-p.ub(end+1) = inf;
-p.c(end+1) = 0;
-p.Q = [];
-q = emptyNumericalModel;
-q.F_struc = spalloc(2+size(R,1),size(p.F_struc,2),0);
-q.F_struc(1,1) = 1-p.f;
-q.F_struc(1,2:end) = -p.c(:)';
-q.F_struc(1,end) = 1;
-q.F_struc(2,1) = 1+p.f;
-q.F_struc(2,2:end) = p.c(:)';
-q.F_struc(2,end) = -1;
-q.F_struc(3:end,1 + used) = 2*R;
-q.K.q = 2 + size(R,1);
-% Now change objective
-p.c = p.c*0;
-p.c(end) = 1;
-p = mergeNumericalModels(p,q);
-output = callmosek(p);
+model = bmibnb_quadratic_epigraph(p);
+if isempty(model)
+    % A failed factorization cannot provide a relaxation bound.
+    output.problem = 4;
+    output.Primal = min(p.ub,max(p.lb,zeros(size(p.c))));
+    return
+end
+output = callmosek(model);
 if ~isempty(output.Primal)
     output.Primal = output.Primal(1:end-1);
 end

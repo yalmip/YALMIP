@@ -47,6 +47,22 @@ else
     end
     p = correctEXPConeClosureInitial(p);
     x = min(p.ub,max(p.lb,p.x0));
+    if nargin<4 && ~isempty(p.bilinears) && isempty(p.evalMap) && ...
+            isempty(p.binary_variables) && isempty(p.integer_variables)
+        % A projected zero cannot satisfy x*y >= L > 0 on the positive
+        % orthant. Try the balanced point of the product tangent before
+        % the ordinary midpoint. All constraints are still checked below.
+        a = p.bilinears(:,2);
+        b = p.bilinears(:,3);
+        L = p.lb(p.bilinears(:,1));
+        use = a~=b & L>0 & L<p.ub(p.bilinears(:,1)) & ...
+            p.lb(a)>=0 & p.lb(b)>=0 & x(a).*x(b)<L;
+        if any(use)
+            v = [a(use);b(use)];
+            target = accumarray(v,repmat(sqrt(L(use)),2,1),[numel(x) 1],@max);
+            x(v) = min(p.ub(v),max(x(v),target(v)));
+        end
+    end
     z = evaluate_nonlinear(p,x);
     z = propagateAuxilliary(p,z);
     z = sdpextendsolution(p,z);

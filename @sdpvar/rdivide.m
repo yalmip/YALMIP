@@ -11,6 +11,11 @@ elseif prod(sx)~=1 && prod(sy)~=1 && any(sx~=sy)
     error('Matrix dimensions must agree.')
 end
 
+% Form reciprocals in floating point before multiplying the basis.
+if isa(Y,'integer')
+    Y = double(Y);
+end
+
 % Quick exit for simple case X/scalar
 if isnumeric(Y) && prod(sy)==1
     y = X;

@@ -9,6 +9,9 @@ if (isa(Y,'sdpvar'))
     end
 end
 
+if isa(Y,'integer')
+    Y = double(Y);
+end
 if isscalar(Y)
     if isinf(Y)
         y = zeros(X.dim);

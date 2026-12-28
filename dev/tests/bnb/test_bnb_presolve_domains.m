@@ -1,6 +1,30 @@
 function tests = test_bnb_presolve_domains
 tests = functiontests(localfunctions);
 
+function test_mixed_row_scale(testCase)
+% Dividing this row by its GCD makes the violation at (0,0) only 1e-8.
+t = sdpvar(1);
+b = binvar(1);
+F = [0<=t<=1,1e8*t+1e8*b>=1];
+h = 1e8*t+2*b;
+sol = optimize(F,h,sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0));
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(value([h;b]),[1;0],'AbsTol',1e-6);
+testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-6);
+
+function test_scaled_callback_constraint(testCase)
+% Re-evaluating the exponential can undo projection of its lifted bound.
+t = sdpvar(1);
+b = binvar(1);
+ops = sdpsettings('solver','bnb','bnb.solver','fmincon','verbose',0);
+for s = [-1 1]
+    F = [16<=s*t<=20-b,1e8*exp(-s*t)<=1];
+    sol = optimize(F,s*t+b,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyEqual(value([s*t;b]),[log(1e8);0],'AbsTol',1e-5);
+    testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-6);
+end
+
 function test_callback_argument_keeps_its_bounds(testCase)
 % The linear objective has no direct coefficient on t. Increasing t to
 % relax the single linear row still increases the exponential cost.

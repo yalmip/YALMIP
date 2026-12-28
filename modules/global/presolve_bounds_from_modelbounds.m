@@ -1,4 +1,4 @@
-function model = presolve_bounds_from_modelbounds(model,remove)
+function model = presolve_bounds_from_modelbounds(model,remove,keepScaledNonlinear)
 %% In case we move monomial constraints to bounds
 %% we should remember that this was a nonlinear model
 model.originallyNonlinearConstraints = 0;
@@ -16,6 +16,14 @@ if ~isempty(model.F_struc)
     model.equalitypresolved = 1;
     if nargin > 1
         if remove
+            % For a lifted z = f(x), evaluating a candidate can undo the
+            % projection of z onto its bounds. Keep scaled rows so the
+            % original residual and equality tolerance are still checked.
+            if nargin >= 3 && keepScaledNonlinear && model.originallyNonlinearConstraints
+                cols = 1+model.nonlinears;
+                cand_rows_lp(any(abs(model.F_struc(model.K.f+cand_rows_lp,cols))>1,2)) = [];
+                cand_rows_eq(any(abs(model.F_struc(cand_rows_eq,cols))>1,2)) = [];
+            end
             if ~isempty(cand_rows_lp)
                 model.F_struc(model.K.f + cand_rows_lp,:) = [];                
                 [~,loc] = ismember(model.KCut.l,setdiff(1:model.K.l,cand_rows_lp));                

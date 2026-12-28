@@ -15,10 +15,14 @@ end
 % Convert block objects
 if isa(X,'blkvar')
     X = sdpvar(X);
+elseif isa(X,'integer')
+    X = double(X);
 end
 
 if isa(Y,'blkvar')
     Y = sdpvar(Y);
+elseif isa(Y,'integer')
+    Y = double(Y);
 end
 
 if isnumeric(X)
@@ -62,58 +66,55 @@ if (isa(X,'sdpvar') && isa(Y,'sdpvar'))
             return
         end
         
-        % Check for the case x.*y where x and y are unit variables
+        % Each row can have its own variable, coefficient and offset.
+        % Match all products at once, including permutations and repeats.
         [mt,~,hashedMT,hash] = yalmip('monomtable');
-        if length(X.lmi_variables)==numel(X) 
-            if length(Y.lmi_variables) == numel(Y) 
-                if numel(X)==numel(Y)
-                    
-                    % This looks promising. write as (x0+X)*(y0+Y)
-                    X0 = reshape(X.basis(:,1),X.dim);
-                    Y0 = reshape(Y.basis(:,1),Y.dim);
-                    Xsave = X;
-                    Ysave = Y;
-                    X.basis(:,1)=0;
-                    Y.basis(:,1)=0;
-                                          
-                    if nnz(X.basis)==numel(X)
-                        if nnz(Y.basis)==numel(Y)
-                            D = [spalloc(numel(Y),1,0) speye(numel(Y))];
-                            if isequal(X.basis,D)
-                                if isequal(Y.basis,D)
-                                    generated_monoms = mt(X.lmi_variables,:) + mt(Y.lmi_variables,:);
-                                    generated_hash = generated_monoms*hash;
-                                    Z = X;
-                                    if all(generated_hash) && all(diff(sort([generated_hash;hashedMT])))
-                                        % Every row is nonconstant and new.
-                                        keep = 1:numel(X);
-                                        Z.lmi_variables = size(mt,1)+keep;
-                                    else
-                                        [ids,keep] = matchMonomialRows(mt,hashedMT,generated_monoms,generated_hash);
-                                        % ID zero denotes the constant column. Several
-                                        % entries can also refer to the same product.
-                                        [vars,~,col] = unique([0 ids]);
-                                        Z.lmi_variables = vars(2:end);
-                                        Z.basis = sparse(1:numel(X),col(2:end),1,numel(X),numel(vars));
-                                    end
-                                    if ~isempty(keep)
-                                        mt = [mt;generated_monoms(keep,:)];
-                                        yalmip('setmonomtable',mt,[],[hashedMT;generated_hash(keep)],hash);
-                                    end
-                                    Z.conicinfo = [0 0];
-                                    Z.extra.opname = '';
-                                    if isempty(Z.lmi_variables)
-                                        Z = ones(X.dim);
-                                    end
-                                    y = clean(Z + X0.*Y0 + X0.*Y + X.*Y0);
-                                    return
-                                end
-                            end
-                        end
-                    end
+        n = numel(X);
+        X0 = X.basis(:,1);
+        Y0 = Y.basis(:,1);
+        if nnz(X.basis)-nnz(X0)==n && nnz(Y.basis)-nnz(Y0)==n
+            [xr,xc,xv] = find(X.basis(:,2:end));
+            [yr,yc,yv] = find(Y.basis(:,2:end));
+            ix = zeros(n,1);
+            iy = zeros(n,1);
+            ix(xr) = 1:n;
+            iy(yr) = 1:n;
+            if all(ix) && all(iy)
+                xvars = reshape(X.lmi_variables(xc(ix)),1,[]);
+                yvars = reshape(Y.lmi_variables(yc(iy)),1,[]);
+                xv = xv(ix);
+                yv = yv(iy);
+                powers = mt(xvars,:) + mt(yvars,:);
+                h = powers*hash;
+                if all(h) && all(diff(sort([h;hashedMT])))
+                    keep = 1:n;
+                    ids = size(mt,1)+keep;
+                else
+                    [ids,keep] = matchMonomialRows(mt,hashedMT,powers,h);
                 end
-                X = Xsave;
-                Y = Ysave;
+                rows = (1:n)';
+                values = xv.*yv;
+                offsets = nnz(X0) || nnz(Y0);
+                if offsets
+                    ids = [ids xvars yvars];
+                    rows = [rows;rows;rows];
+                    values = [values; xv.*full(Y0); yv.*full(X0)];
+                end
+                % ID zero is the constant column. The sparse constructor
+                % also merges products that coincide with linear terms.
+                [vars,~,col] = unique([0 ids]);
+                Z = X;
+                Z.lmi_variables = vars(2:end);
+                Z.basis = sparse(rows,col(2:end),values,n,numel(vars));
+                if offsets
+                    Z.basis(:,1) = Z.basis(:,1) + X0.*Y0;
+                end
+                if ~isempty(keep)
+                    yalmip('setmonomtable',[mt;powers(keep,:)],[],[hashedMT;h(keep)],hash);
+                end
+                Z.conicinfo = [0 0];
+                y = clean(Z);
+                return
             end
         end
         

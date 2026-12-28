@@ -13,7 +13,7 @@ output.Primal(p_upper.binary_variables) = round(output.Primal(p_upper.binary_var
 z = apply_recursive_evaluation(p_upper,output.Primal);
 
 if feasibleCandidate(p_upper,z,p.options.bmibnb)
-    this_upper = p_upper.f+p_upper.c'*z+z'*p_upper.Q*z;
+    this_upper = computecost(p_upper.f,p_upper.c,p_upper.Q,z);
     if isequal(p_upper.K.f,0) && isequal(p_upper.K.l,0) && isequal(p_upper.K.q,0) && isequal(p_upper.K.s,0) 
         % This is a simple bound-constrained problem. We can try a
         % cross-over and see if it improves the objective
@@ -28,7 +28,7 @@ if feasibleCandidate(p_upper,z,p.options.bmibnb)
         xx(p_upper.binary_variables) = output.Primal(p_upper.binary_variables);
         if any(xx~=output.Primal)
             alt_z = apply_recursive_evaluation(p_upper,xx);
-            alt_upper = p_upper.f + p_upper.c'*alt_z + alt_z'*p_upper.Q*alt_z;
+            alt_upper = computecost(p_upper.f,p_upper.c,p_upper.Q,alt_z);
             if alt_upper < this_upper && feasibleCandidate(p_upper,alt_z,p.options.bmibnb)
                 this_upper = alt_upper;
                 z = alt_z;

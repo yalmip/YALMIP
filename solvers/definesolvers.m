@@ -1716,7 +1716,8 @@ solver(i).constraint.inequalities.elementwise.signomial = 1;
 solver(i).constraint.inequalities.elementwise.polynomial = 1;
 solver(i).constraint.inequalities.semidefinite.linear = 1;
 solver(i).constraint.inequalities.secondordercone.linear = 1;
-solver(i).constraint.inequalities.rotatedsecondordercone.linear = 1;
+% Branch-and-bound checks and propagates ordinary Lorentz cones.
+solver(i).constraint.inequalities.rotatedsecondordercone.linear = 0;
 solver(i).constraint.integer = 1;
 solver(i).constraint.binary = 1;
 solver(i).constraint.semivar = 1;
@@ -1803,7 +1804,8 @@ solver(i).constraint.inequalities.semidefinite.linear = 1;
 solver(i).constraint.inequalities.semidefinite.quadratic = 1;
 solver(i).constraint.inequalities.semidefinite.polynomial = 1;
 solver(i).constraint.inequalities.secondordercone.linear = 1;
-solver(i).constraint.inequalities.rotatedsecondordercone.linear = 1;
+% Convert rotated cones before building the global relaxation.
+solver(i).constraint.inequalities.rotatedsecondordercone.linear = 0;
 solver(i).constraint.binary  = 1;
 solver(i).constraint.integer = 1;
 solver(i).constraint.semivar = 0;

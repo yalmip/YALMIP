@@ -56,6 +56,29 @@ for a = {x+.75,-.1,1.1,1i}
 end
 end
 
+function testPowerConeAxes(testCase)
+sdpvar x y z
+verifyError(testCase,@()pcone([x;y],z,0,.5),'YALMIP:pcone:InvalidAxis');
+verifyError(testCase,@()pcone(x,[y;z],0,.5),'YALMIP:pcone:InvalidAxis');
+verifyError(testCase,@()pcone(x+1i*y,1,z,.5),'YALMIP:pcone:ComplexAxis');
+verifyError(testCase,@()pcone([x x;y 1i*y;z z;.5 .5]),'YALMIP:pcone:ComplexAxis');
+end
+
+function testComplexNormArgument(testCase)
+sdpvar x y z
+assign([x;y;z],[3;4;5]);
+for F = {pcone(z,z,x+1i*y,.5),pcone([z z;z z;x+1i*y y-1i*x;.25 .75])}
+    G = imag2reallmi(F{1});
+    [B,K] = lmi2sedumistruct(G);
+    verifyTrue(testCase,isreal(B));
+    verifyEqual(testCase,K.p,5*ones(1,size(B,1)/5));
+    verifyEqual(testCase,min(check(G)),0,'AbsTol',1e-12);
+    assign(z,4);
+    verifyEqual(testCase,min(check(G)),-1,'AbsTol',1e-12);
+    assign(z,5);
+end
+end
+
 function testEndpointExponents(testCase)
 sdpvar x y z
 for a = [0 1]

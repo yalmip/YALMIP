@@ -2,6 +2,73 @@ function tests = test_optimizer_substitution
 tests = functiontests(localfunctions);
 end
 
+function testDerivedParameterDeclarations(testCase)
+sdpvar p q x
+ops = sdpsettings('solver','linprog','verbose',0);
+for argument = {p^2,sin(p),[p;q^2],{q,sin(p)}}
+    verifyError(testCase,@()optimizer(x>=p+q,x,ops,argument{1},x), ...
+        'YALMIP:optimizer:InvalidParameter');
+end
+% The same expressions are valid in the model with p as its input.
+P = optimizer(x>=p^2+sin(p),x,ops,p,x);
+verifyEqual(testCase,P{[1 2]},[1 4]+sin([1 2]),'AbsTol',1e-7);
+end
+
+function testReducedMonomialCache(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer([x+a*x+b*x>=12+sin(a),x>=0],x,ops,{a,b},x);
+Q = P{1,[]};
+for instance = {P,Q}
+    m = instance{1}.model;
+    k = m.keepingthese;
+    verifyEqual(testCase,m.precalc.newmonomtable,m.newmonomtable(k,k));
+    verifyEqual(testCase,size(m.precalc.S,2),numel(k));
+    verifyEqual(testCase,size(m.precalc.blkOneS,1),numel(k)+1);
+end
+verifyEqual(testCase,[P{1,2} Q{2}],repmat((12+sin(1))/4,1,2),'AbsTol',1e-7);
+end
+
+function testStructuralZeroAssignments(testCase)
+sdpvar a b x
+D = diag([a;b]);
+P = optimizer(x==a+2*b,x,sdpsettings('solver','linprog','verbose',0),D,x);
+verifyEqual(testCase,P{D==diag([1;2])},5,'AbsTol',1e-7);
+verifyError(testCase,@()P{D==[1 1;0 2]},'YALMIP:optimizer:InvalidAssignment');
+end
+
+function testNestedParameterCallbacks(testCase)
+sdpvar a x
+data = [.5 1];
+for solver = {'linprog','fmincon'}
+    ops = sdpsettings('solver',solver{1},'verbose',0);
+    P = optimizer([x==sin(exp(a)),-10<=x<=10],x,ops,a,x);
+    [v,s] = P{data};
+    assertEqual(testCase,s,[0 0]);
+    verifyEqual(testCase,v,sin(exp(data)),'AbsTol',1e-6);
+    Q = P{1,'nosolve'};
+    m = Q.model;
+    verifyEmpty(testCase,m.evalMap);
+end
+P = optimizer(x==cos(log(a)),x,sdpsettings('solver','linprog','verbose',0),a,x);
+[v,s] = P{[1 0 -1 2]};
+verifyEqual(testCase,s,[0 -10 -10 0]);
+verifyEqual(testCase,v,[1 nan nan cos(log(2))],'AbsTol',1e-7);
+end
+
+function testNestedParameterProducts(testCase)
+sdpvar a b x
+ops = sdpsettings('solver','linprog','verbose',0);
+for f = {@(a,b)sin(a^2+a*b+b),@(a,b)sin(exp(a)*b), ...
+        @(a,b)atan2(sin(a),b),@(a,b)sin(2*exp(a)+b)}
+    h = f{1};
+    P = optimizer(x==h(a,b),x,ops,{a,b},x);
+    Q = P{2,[]};
+    R = P{[],3};
+    verifyEqual(testCase,[P{2,3} Q{3} R{2}],h(2,3)*ones(1,3),'AbsTol',1e-7);
+end
+end
+
 function testPartialWarmStart(testCase)
 % The saved solver vector contains only the two decisions. A partial
 % assignment still contains the other parameters in the model columns.
