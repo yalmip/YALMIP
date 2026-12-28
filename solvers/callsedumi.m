@@ -40,7 +40,6 @@ end
 % *********************************************
 if options.showprogress;showprogress(['Calling ' model.solver.tag],options.showprogress);end
 
-problem = 0;  
 warnState = warning;
 solvertime = tic;
 try
@@ -91,14 +90,42 @@ if ~isempty(Dual)
     end
 end
 
-temp = info.pinf;
-pinf = info.dinf;
-dinf = temp;
-
-% Check for reported errors
-if (pinf==0) &  (dinf==0)
-    problem = 0; % No problems
+if info.pinf==1 && ~isfield(info,'dinf')
+    % SeDuMi can detect an inconsistent linear system before iterating.
+    % Only pinf is returned. Its dual ray is not a primal solution.
+    problem = 2;
+    Primal = nan(numel(c),1);
+else
+    problem = sedumiStatus(info,options,c,y_s);
 end
+
+% Save ALL data sent to solver
+if options.savesolverinput
+    solverinput.A = -F_struc(:,2:end);
+    solverinput.c = F_struc(:,1);
+    solverinput.b = -c;
+    solverinput.K = K;
+    solverinput.pars = pars;
+else
+    solverinput = [];
+end
+
+% Save ALL data from the solution?
+if options.savesolveroutput
+    solveroutput.x = x_s;
+    solveroutput.y = y_s;
+    solveroutput.info = info;
+else
+    solveroutput = [];
+end
+
+% Standard interface
+output = createOutputStructure(Primal,Dual,[],problem,model.solver.tag,solverinput,solveroutput,solvertime);
+
+function problem = sedumiStatus(info,options,c,y_s)
+problem = 0;
+pinf = info.dinf;
+dinf = info.pinf;
 
 % We can only report one error, use priorities
 if (problem==0) & (pinf==1)
@@ -134,30 +161,6 @@ if (abs(info.feasratio+1)<0.1) & (pinf==0) &  (dinf==0) & (c'*y_s<-1e10)
     problem = 2; 
 end
 
-% Save ALL data sent to solver
-if options.savesolverinput
-    solverinput.A = -F_struc(:,2:end);
-    solverinput.c = F_struc(:,1);
-    solverinput.b = -c;
-    solverinput.K = K;
-    solverinput.pars = pars;
-else
-    solverinput = [];
-end
-
-% Save ALL data from the solution?
-if options.savesolveroutput
-    solveroutput.x = x_s;
-    solveroutput.y = y_s;
-    solveroutput.info = info;
-else
-    solveroutput = [];
-end
-
-% Standard interface 
-output = createOutputStructure(Primal,Dual,[],problem,model.solver.tag,solverinput,solveroutput,solvertime);
-
- 
 function [new_F_struc,K] = fix1Dqcone(F_struc,K); 
 
 new_F_struc = F_struc(1:(K.l+K.f),:);

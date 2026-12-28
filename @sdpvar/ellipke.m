@@ -22,6 +22,11 @@ end
 
 function d = derivative(m)
 % K'(m) = (E(m)/(1-m)-K(m))/(2*m). Avoid cancellation near zero.
+if isa(m,'sdpvar')
+    % The small-argument series is selected at evaluation time.
+    d = blackbox(m,@derivative);
+    return
+end
 d = zeros(size(m));
 small = abs(m)<1e-5;
 d(small) = pi/8 + m(small).*(9*pi/64 + m(small)*(75*pi/512));

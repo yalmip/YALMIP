@@ -42,7 +42,7 @@ for i = 1:length(all_f)
     active = any(E,2);
     constant = ci;
     constant(active) = 0;
-    di = all_f(i) + min(constant,0)'*upper + max(constant,0)'*lower;
+    useUpper = ci<0;
     if any(active)
         E = E(active,:);
         d = ci(active);
@@ -55,14 +55,22 @@ for i = 1:length(all_f)
         if any(known)
             endpoint = lo;
             endpoint(negative) = hi(negative);
-            bi = bi + E(known,:)'*endpoint(known);
-            di = di + d(known)'*endpoint(known);
+            bi = stableAffineRows(bi,E(known,:)',endpoint(known));
+            indices = find(active);
+            constant(indices(known)) = d(known);
+            useUpper(indices(known)) = negative(known);
             E = E(~known,:);
             d = d(~known);
             lo = lo(~known);
             hi = hi(~known);
         end
     end
+
+    % Combine fixed contributions in one sum. A known-sign term can
+    % cancel a much larger constant term from another coordinate.
+    point = lower;
+    point(useUpper) = upper(useUpper);
+    di = linearObjectiveValue(all_f(i),constant,point);
 
     if ~nnz(E)
         if nnz(Q_xx{i})

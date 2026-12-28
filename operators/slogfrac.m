@@ -46,6 +46,10 @@ else
 end
 
 function df = derivative(x)
+if isa(x,'sdpvar')
+    df = blackbox(x,@derivative);
+    return
+end
 a = x(1);
 b = x(2);
 s = a+b;

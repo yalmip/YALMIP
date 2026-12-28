@@ -23,7 +23,8 @@ end
 function df = derivative(x)
 
 if isa(x,'sdpvar')
-    df = [x(2);-x(1)]./(x(1)^2+x(2)^2);
+    % Keep scaling in the numerical evaluator even for symbolic Jacobians.
+    df = blackbox(x,@derivative,'derivative',@secondDerivative);
     return
 end
 % Scale before squaring to avoid overflow and underflow. The callback
@@ -37,3 +38,9 @@ else
     z = x(2)/scale;
     df = ([z;-y]/(y*y+z*z))/scale;
 end
+
+function H = secondDerivative(x)
+g = derivative(x);
+a = 2*g(1)*g(2);
+b = g(2)^2-g(1)^2;
+H = [a b;b -a];

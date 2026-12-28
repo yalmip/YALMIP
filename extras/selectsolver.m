@@ -52,7 +52,7 @@ if length(options.solver)>0 && isempty(strfind(options.solver,'*'))
         index2 = [];
         for i = 1:length(names)
             index1 = [index1 find(strcmpi({solvers.tag},names{i}))];
-            index2 = [index1 find(strcmpi({temp.tag},names{i}))];
+            index2 = [index2 find(strcmpi({temp.tag},names{i}))];
         end
         if isempty(index1) && isempty(index2)
             % Specified solver not found among available solvers
@@ -60,7 +60,7 @@ if length(options.solver)>0 && isempty(strfind(options.solver,'*'))
             temp = expandSolverName(allsolvers);
             for i = 1:length(names)
                 index1 = [index1 find(strcmp(lower({allsolvers.tag}),names{i}))];
-                index2 = [index1 find(strcmp(lower({temp.tag}),names{i}))];
+                index2 = [index2 find(strcmp(lower({temp.tag}),names{i}))];
             end
             if isempty(index1) && isempty(index2)
                 problem = -9;

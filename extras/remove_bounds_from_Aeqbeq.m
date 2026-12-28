@@ -13,14 +13,10 @@ if size(A,1)>0
         lb(cols) = max(lb(cols),accumarray(group,values,[],@max));
         ub(cols) = min(ub(cols),accumarray(group,values,[],@min));
     end
+    if any(lb>ub)
+        [lb,ub] = reconcileSingletonBounds(lb,ub,lbin,ubin,A,b,size(A,1));
+    end
     A(cand_rows_lp,:) = [];
     b(cand_rows_lp,:) = [];
-end
-% Equivalent scaled equations can differ by roundoff in the division.
-j = find(lb>ub & lbin<=ubin);
-if ~isempty(j)
-    j = j(lb(j)-ub(j)<=4*eps(max(abs(lb(j)),abs(ub(j)))));
-    lb(j) = max(lbin(j),ub(j));
-    ub(j) = lb(j);
 end
 infeasible = any(lb>ub);

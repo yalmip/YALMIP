@@ -58,7 +58,8 @@ if is(X,'linear')
     idx = loc(isw);
     switch norm_p
         case 'inf-norm'
-            offset = B(:,1) + min(C,0)*Zmodel.ub(idx) + max(C,0)*Zmodel.lb(idx);
+            endpoints = [Zmodel.ub(idx(:));Zmodel.lb(idx(:))];
+            offset = stableAffineRows(B(:,1),[min(C,0) max(C,0)],endpoints);
         case {'1-norm','2-norm'}
             scale = full(max(abs(C),[],2));
             support = Zmodel.r*scale;

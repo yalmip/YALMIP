@@ -1,4 +1,4 @@
-function [interfacedata,recoverdata,solver,diagnostic,F,Fremoved,ForiginalQuadratics] = compileinterfacedata(F,aux_obsolete,logdetStruct,h,options,findallsolvers,parametric,solvers_from_solvesdp)
+function [interfacedata,recoverdata,solver,diagnostic,F,Fremoved,ForiginalQuadratics] = compileinterfacedata(F,aux_obsolete,logdetStruct,h,options,findallsolvers,parametric,solvers_from_solvesdp,registry)
 
 persistent CACHED_SOLVERS
 persistent allsolvers
@@ -201,8 +201,13 @@ if ((options.cachesolvers==0) | isempty(CACHED_SOLVERS)) & isempty(solvers_from_
 elseif isempty(solvers_from_solvesdp)
     solvers = CACHED_SOLVERS;
 else
-	solvers = solvers_from_solvesdp;
-	allsolvers = definesolvers;
+    solvers = solvers_from_solvesdp;
+    if nargin>=9
+        % Discovery in solvesdp already built the complete registry.
+        allsolvers = registry;
+    else
+        allsolvers = definesolvers;
+    end
 end
 
 % *************************************************************************
@@ -582,52 +587,13 @@ if ~isempty(logdetStruct)
         can_solve_expcone = solver.exponentialcone;
     end
     if ~can_solve_maxdet
-        if isempty(h)
-            h = 0;       
+        [F,h,ok] = logdetFallback(F,h,logdetStruct,can_solve_expcone);
+        if ~ok
+            diagnostic.solvertime = 0;
+            diagnostic.problem = -4;
+            diagnostic.info = yalmiperror(-4,[solver.tag ' cannot represent this logdet objective']);
+            return
         end
-        if 0%can_solve_expcone
-            for i = 1:length(logdetStruct.P)
-                [vi,Modeli] = eigv(logdetStruct.P{i});
-                F = [F, Modeli, logdetStruct.P{i} >= 0];
-                log_vi = log(vi);
-                h = h + logdetStruct.gain(i)*sum(log_vi);
-                evalVariables = union(evalVariables,getvariables( log_vi));
-            end
-        else
-        t = sdpvar(1,1);
-        Ptemp = [];
-        for i = 1:length(logdetStruct.P)
-            Ptemp = blkdiag(Ptemp,logdetStruct.P{i});
-        end
-        P = {Ptemp};
-        if length(F)>0
-            if isequal(P,sdpvar(F(end)))
-                F = F(1:end-1);
-            end
-        end
-        F = F + detset(t,P{1});
-        if isempty(h)
-            h = -t;
-            if length(logdetStruct.P) > 1 && options.verbose>0 && options.warning>0
-                disp(' ')
-                disp('Objective -sum logdet(P_i) has been changed to -sum det(P_i)^(1/(2^ceil(log2(length(P_i))))).')
-                disp('This is not an equivalent transformation. You should use SDPT3 which supports MAXDET terms')
-                disp('See the MAXDET section in the manual for details.')
-                disp(' ')
-            end
-        else
-            h = h-t;
-            % Warn about logdet -> det^1/m
-            if options.verbose>0 & options.warning>0
-                disp(' ')
-                disp('Objective c''x-sum logdet(P_i) has been changed to c''x-sum det(P_i)^(1/(2^ceil(log2(length(P_i))))).')
-                disp('This is not an equivalent transformation. You should use SDPT3 which supports MAXDET terms')
-                disp('See the MAXDET section in the manual for details.')
-                disp(' ')
-            end
-        end
-        end
-        P = [];
         logdetStruct = [];
     end
 end

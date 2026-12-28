@@ -2,6 +2,56 @@ function tests = test_bmibnb_branching_and_scaling
 tests = functiontests(localfunctions);
 end
 
+function testLastNodeCertificate(testCase)
+x = sdpvar(2,1);
+ops = settings;
+ops.bmibnb.maxiter = 1;
+d = optimize([0<=x(1)<=1],-x(1),ops);
+assertEqual(testCase,d.problem,0,d.info);
+verifyEqual(testCase,d.solveroutput.nodes,1);
+verifyEqual(testCase,d.solveroutput.lower,-1,'AbsTol',1e-8);
+% A strict relaxation gap still requires another node.
+ops.bmibnb.diagonalize = 0;
+d = optimize([0<=x<=1,sum(x)<=1],-prod(x),ops);
+verifyEqual(testCase,d.problem,3,d.info);
+verifyLessThan(testCase,d.solveroutput.lower,-.25);
+end
+
+function testConflictingScaledBounds(testCase)
+x = sdpvar(1);
+d = optimize([1e16*x==1e16,1e16*x==1e16+8],x,settings);
+verifyEqual(testCase,d.problem,1,d.info);
+% The upper quotient rounds down, but only x=3 meets both original rows.
+F = [.1*x<=.3,1e16*x>=3e16];
+d = optimize(F,x,settings);
+assertEqual(testCase,d.problem,0,d.info);
+verifyGreaterThanOrEqual(testCase,min(check(F)),-1e-12);
+end
+
+function testSparseQuadraticBall(testCase)
+% The equality, mixed rows, negative RHS and wrong signs must be skipped.
+p.K.f = 1;
+p.K.l = 6;
+p.variabletype = [0 2 2 2];
+p.lb = [-5;-1;1;-2];
+p.ub = [9;10;3;5];
+p.F_struc = sparse([0 0 -1 0 0;8 0 -2 -1 0;3 0 -1 -2 0; ...
+    1 1 -10 0 0;1 0 1 -5 -1;-1 0 0 0 -1;0 0 0 0 0]);
+for transposeTypes = [false true]
+    if transposeTypes
+        p.variabletype = p.variabletype';
+    end
+    r = propagate_bounds_from_convex_quadratic_ball(p);
+    verifyEqual(testCase,r.lb,[-5;0;1;-2]);
+    verifyEqual(testCase,r.ub,[9;3;1.5;5]);
+end
+p.K.f = 0;
+p.K.l = 1;
+p.F_struc = p.F_struc(2,:);
+r = propagate_bounds_from_convex_quadratic_ball(p);
+verifyEqual(testCase,r.ub,[9;4;3;5]);
+end
+
 function testRotatedCone(testCase)
 x = sdpvar(1);
 F = [0<=x<=2,rcone(1,x,.5)];

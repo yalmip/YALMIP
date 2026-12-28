@@ -53,3 +53,22 @@ ops.saveduals = 0;
 [sol,~,~,sos] = solvemoment(F,x^2,ops,1);
 assertEqual(testCase,sol.problem,0,sol.info);
 verifyEmpty(testCase,sos);
+
+function testMatrixLocalizerCertificate(testCase)
+x = sdpvar(1);
+G = [x 1;1 1];
+ops = sdpsettings('solver','sedumi','verbose',0);
+for k = 1:2
+    [sol,~,~,sos,R] = solvemoment([G>=0,4-x^2>=0],x,ops,k);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    assertTrue(testCase,isstruct(sos));
+    verifyEqual(testCase,sos.Qmatrix{1},dual(R(end)));
+    verifySize(testCase,sos.vmatrix{1},[2*k 2]);
+    verifyEqual(testCase,sos.t,1,'AbsTol',1e-5);
+    % Test away from the optimizer, where the certificate is nonzero.
+    assign(x,1.5);
+    P = value(sos.pmatrix{1});
+    verifyEqual(testCase,value(sos.matrixTerm{1}),trace(P*value(G)),'AbsTol',1e-7);
+    rhs = sos.p0+sos.pi{1}*(4-x^2)+sos.matrixTerm{1};
+    verifyEqual(testCase,value(rhs),1.5-sos.t,'AbsTol',1e-4);
+end

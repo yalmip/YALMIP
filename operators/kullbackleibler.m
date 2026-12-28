@@ -68,8 +68,11 @@ function df = derivative(x)
 z = reshape(x,[],2);
 x = z(:,1);
 y = z(:,2);
-% At the origin, x-y supports the closed perspective.
-origin = x==0 & y==0;
-x(origin) = 1;
-y(origin) = 1;
+if isnumeric(z)
+    % At the origin, x-y supports the closed perspective. Keep logical
+    % indexing out of the symbolic derivative on the positive domain.
+    origin = x==0 & y==0;
+    x(origin) = 1;
+    y(origin) = 1;
+end
 df = [1+(log(x)-log(y));-x./y];

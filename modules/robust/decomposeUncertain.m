@@ -15,6 +15,9 @@ end
 % as simple uncertain variables. It might also create a new objective
 % function in order to have all uncertainty in the constraints
 F = unstackUncertainCones(lmi(F),w);
+% Classification and vertex enumeration both use ordinary Lorentz cones.
+% Convert before separating the uncertainty set from the robust rows.
+F = convertlorentz(F);
 F_original = F;
 [VariableType,F_x,F_w,F_xw,h] = robust_classify_variables_newest(F,h,ops,w);
 

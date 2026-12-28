@@ -19,6 +19,11 @@ switch class(varargin{1})
 end
 
 function d = derivative(x)
+if isa(x,'sdpvar')
+    % Use the same tail expansion when a symbolic Jacobian is evaluated.
+    d = blackbox(x,@derivative);
+    return
+end
 d = 2*x.*erfcx(x)-2/sqrt(pi);
 % The two terms cancel for large positive x. Differentiate the
 % asymptotic expansion there instead.

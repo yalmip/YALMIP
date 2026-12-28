@@ -224,7 +224,7 @@ end
 % *************************************************************************
 if (options.cachesolvers==0) | isempty(CACHED_SOLVERS)
     getsolvertime = clock;
-    solvers = getavailablesolvers(0,options);
+    [solvers,~,allsolvers] = getavailablesolvers(0,options);
     getsolvertime = etime(clock,getsolvertime);
     % CODE TO INFORM USERS ABOUT SLOW NETWORKS!
     if isempty(EXISTTIME)
@@ -271,7 +271,9 @@ if ~isempty(F)
         end
     end
 end
-if options.dualize == 1
+% The linear/conic dualizer only receives h. A separate logdet term
+% would disappear, so let the selected solver or its conic model handle it.
+if options.dualize == 1 && isempty(logdetStruct)
     try
         [Fd,objd,aux1,aux2,aux3,complexInfo] = dualize(F,h,[],[],[],options,complexsolver);
     catch err
@@ -290,6 +292,18 @@ if options.dualize == 1
     saveDuals = options.saveduals;
     options.saveduals = 1;
     diagnostic = solvesdp(Fd,-objd,options);
+    if diagnostic.problem==0
+        % Some adapters return no multipliers even on success. A solution
+        % of the dual alone leaves the original variables unassigned (or
+        % at their previous values). Solve the primal in that case.
+        ids = getlmiid(Fd);
+        if isempty(ids) || isempty(yalmip('dual',ids(1)))
+            options.saveduals = saveDuals;
+            varargin{3} = options;
+            diagnostic = solvesdp(varargin{:});
+            return
+        end
+    end
     if ~saveDuals
         yalmip('setdual',[],{});
     end
@@ -322,7 +336,7 @@ end
 % ******************************************
 % COMPILE IN GENERALIZED YALMIP FORMAT
 % ******************************************
-[interfacedata,recoverdata,solver,diagnostic,F,Fremoved,ForiginalQuadratics] = compileinterfacedata(F,[],logdetStruct,h,options,0,solving_parametric,solvers);
+[interfacedata,recoverdata,solver,diagnostic,F,Fremoved,ForiginalQuadratics] = compileinterfacedata(F,[],logdetStruct,h,options,0,solving_parametric,solvers,allsolvers);
 
 % ******************************************
 % FAILURE?

@@ -113,6 +113,25 @@ for scale = [1 1e-18 1e12]
 end
 end
 
+function testCancellingParameters(testCase)
+p = sdpvar(3,1);
+x = sdpvar(1);
+delta = 1e16*(p(1)-p(3));
+data = [1 1;1 0;1 1];
+% At the supplied point the large terms cancel exactly. Keep the
+% residual contribution in both constant rows and live LP bounds.
+for row = {delta>=1,delta==1,delta>=p(2)}
+    P = optimizer([x>=0,row{1}],x,lpOptions(),p,x);
+    [v,s] = P{data(:,1)};
+    verifyEqual(testCase,s,1);
+    verifyTrue(testCase,isnan(v));
+end
+P = optimizer([x>=0,x>=delta+p(2)],x,lpOptions(),p,x);
+[v,s] = P{data};
+verifyEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[1 0],'AbsTol',1e-7);
+end
+
 function testConstantSingularPSD(testCase)
 sdpvar x a
 P = optimizer([x>=0,[a 1;1 a]>=0],x,sdpsettings('solver','sedumi'),a,x);

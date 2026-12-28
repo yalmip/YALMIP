@@ -26,9 +26,23 @@ switch class(varargin{1})
             varargout{1} = max(x) + log1p(exp(-abs(x(1)-x(2))));
             return
         end
-        shift = max(x);
-        shift(~isfinite(shift)) = 0;
-        varargout{1} = shift + log(sum(exp(bsxfun(@minus,x,shift))));
+        if isreal(x) && ismatrix(x)
+            % Remove one maximum before summing. The other terms may
+            % be too small to affect 1 + sum(exp(x-shift)).
+            if isrow(x)
+                x = x(:);
+            end
+            [shift,k] = max(x,[],1);
+            z = exp(bsxfun(@minus,x,shift));
+            z(k+size(x,1)*(0:size(x,2)-1)) = 0;
+            y = shift + log1p(sum(z,1));
+            y(isinf(shift)) = shift(isinf(shift));
+            varargout{1} = y;
+        else
+            shift = max(x);
+            shift(~isfinite(shift)) = 0;
+            varargout{1} = shift + log(sum(exp(bsxfun(@minus,x,shift))));
+        end
         
     case 'sdpvar'
 

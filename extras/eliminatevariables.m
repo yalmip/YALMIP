@@ -145,9 +145,10 @@ if ~isempty(model.F_struc)
         limits = value(infinite);
         value(infinite) = 0;
         delta = sparse(rows,1,coeffs(:).*limits(cols(:)),numel(b),1);
-        shifted = b+B*value+delta;
+        [shifted,scale] = stableAffineRows(b,B,value);
+        shifted = shifted+delta;
     else
-        shifted = b+B*value;
+        [shifted,scale] = stableAffineRows(b,B,value);
     end
     bad = find(isinf(shifted) | isnan(shifted));
     if ~isempty(bad)
@@ -183,10 +184,8 @@ if model.K.f + model.K.l
         if any(bad)
             % Compare residuals with the roundoff of their own dot products.
             rows = candidates(bad);
-            terms = B(rows,:);
-            scale = abs(b(rows))+abs(terms)*abs(value);
-            tol = (sum(spones(terms),2)+1).*eps.*scale;
-            if any(~isfinite(r(bad)) | ~isfinite(scale) | abs(r(bad))>tol)
+            tol = (sum(spones(B(rows,:)),2)+1).*eps.*scale(rows);
+            if any(~isfinite(r(bad)) | ~isfinite(scale(rows)) | abs(r(bad))>tol)
                 model.infeasible = 1;
                 return
             end

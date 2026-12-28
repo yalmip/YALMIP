@@ -1,20 +1,24 @@
 function p = propagate_bounds_from_convex_quadratic_ball(p)
-% Any elementwise constraints?
-if p.K.l >0
-    % Any quadratic terms in model?
-    if any(p.variabletype==2)
-        for i = 1:p.K.l
-            % Look for sum U >= sum(a_ix_i^2) where a_i>=0
-            % Use it for x_i^2 <= U/a_i
-            U = p.F_struc(p.K.f+i,1);
-            if U>=0
-                [aux,col,val] = find(p.F_struc(p.K.f+i,2:end));
-                col = col(:);
-                if all(p.variabletype(col)==2) & all(val<=0)
-                    p.ub(col) = min([p.ub(col) U./-val(:)],[],2);
-                    p.lb(col) = max([p.lb(col) 0*val(:)],[],2);
-                end
-            end
-        end
-    end
+% For sum(a_i*x_i^2) <= U with a_i>0, each square is in [0,U/a_i].
+if p.K.l==0 || ~any(p.variabletype==2)
+    return
+end
+% Collect all coefficients at once. Slicing a sparse matrix by row
+% repeatedly visits every column, even for two-term inequalities.
+rows = p.K.f+(1:p.K.l);
+U = full(p.F_struc(rows,1));
+[i,j,a] = find(p.F_struc(rows,2:end));
+i = i(:);
+j = j(:);
+a = a(:);
+type = p.variabletype(:);
+eligible = U>=0;
+eligible(i(a>0 | type(j)~=2)) = false;
+use = eligible(i);
+if any(use)
+    columns = j(use);
+    bounds = -U(i(use))./a(use);
+    p.ub = min(p.ub,accumarray(columns,bounds,size(p.ub),@min,inf));
+    p.lb(columns) = max(p.lb(columns),0);
+end
 end

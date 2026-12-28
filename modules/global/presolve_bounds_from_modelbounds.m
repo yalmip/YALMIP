@@ -11,8 +11,20 @@ if ~isempty(model.F_struc)
         discrete = [discrete;model.implied_integers(:)];
     end
     [L,U,cand_rows_eq,cand_rows_lp] = find_lp_bounds(model.F_struc,model.K,[],[],0,discrete);
-    model.lb = max([model.lb L],[],2);
-    model.ub = min([model.ub U],[],2);    
+    lb = max([model.lb L],[],2);
+    ub = min([model.ub U],[],2);
+    % Check for empty intersections before removing the rows and trying
+    % incumbents. Bound tolerances alone can hide a large row residual.
+    if any(lb>ub) && isfield(model,'feasible')
+        rows = [cand_rows_eq(:);model.K.f+cand_rows_lp(:)];
+        [lb,ub] = reconcileSingletonBounds(lb,ub,model.lb,model.ub, ...
+            -model.F_struc(rows,2:end),model.F_struc(rows,1),numel(cand_rows_eq));
+        if any(lb>ub)
+            model.feasible = 0;
+        end
+    end
+    model.lb = lb;
+    model.ub = ub;
     model.equalitypresolved = 1;
     if nargin > 1
         if remove

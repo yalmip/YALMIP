@@ -30,7 +30,7 @@ if any(model.K.q)
     z0 = model.F_struc*[1;xevaled];
     for i = 1:length(model.K.q)
         z = z0(top:top+model.K.q(i)-1);
-        g = [g;norm(full(z(2:end)))-z(1)];
+        g = [g;coneNorm(z(2:end),model.F_struc,top)-z(1)];
         top = top + model.K.q(i);
     end
 end
@@ -189,12 +189,22 @@ if model.options.debugplot && size(dg,1)==2
     1;
 end
 
-function direction = normDirection(v)
-% Use the exact derivative off the origin and a zero subgradient at it.
-direction = v(:);
-radius = norm(full(direction));
-if radius > 0
-    direction = direction./radius;
+function [radius,direction] = coneNorm(v,F,top)
+radius = norm(full(v));
+scale = radius;
+% A norm kink at the center of a ball can stall an interior-point line
+% search. For a positive constant radius R, replace the norm inside R/2
+% by ||v||^2/R + R/4. The value and slope match at R/2, and the original
+% constraint and derivative are unchanged near and outside the boundary.
+if nargin>1 && radius<F(top,1)/2 && ~nnz(F(top,2:end))
+    scale = full(F(top,1))/2;
+    radius = (scale + (radius/scale)*radius)/2;
+end
+if nargout>1
+    direction = v(:);
+    if scale>0
+        direction = direction./scale;
+    end
 end
 
 function conederiv = computeSOCPDeriv(model,z,dzdx)
@@ -206,7 +216,8 @@ if any(model.K.q)
         n = model.K.q(i);
         block = model.F_struc(top:top+n-1,:);
         e = block(2:end,:)*[1;z];
-        temp = normDirection(e)'*block(2:end,2:end)-block(1,2:end);
+        [~,direction] = coneNorm(e,block,1);
+        temp = direction'*block(2:end,2:end)-block(1,2:end);
         if nargin == 2
             conederiv = [conederiv temp(model.linearindicies)'];
         else
@@ -279,7 +290,8 @@ if any(model.K.p)
             a = alpha;
             b = 1-alpha;
         end
-        temp = [-a -b normDirection(x(3:end))']*block(:,2:end);
+        [~,direction] = coneNorm(x(3:end));
+        temp = [-a -b direction']*block(:,2:end);
         if nargin == 2
             conederiv = [conederiv temp(model.linearindicies)'];
         else

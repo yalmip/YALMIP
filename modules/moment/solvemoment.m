@@ -11,6 +11,9 @@ function [sol,x_extract,momentsstructure,sosout,Fnew,obj] = solvemoment(F,obj,op
 %   x          : Extracted global solutions
 %   moment     : Structure with moments, various variables needed to recover solution
 %   sos        : SOS decomposition {max t s.t h-t = p0+sum(pi*Fi), pi = vi'*Qi*vi}
+%                Each matrix inequality G >= 0 adds matrixTerm{i} =
+%                trace(pmatrix{i}*G), where pmatrix = vmatrix'*Qmatrix*vmatrix.
+%                Matrix multipliers follow the input matrix inequality order.
 %                For additional cones, Qcone contains their dual multipliers
 %                in the order of the leading blocks of Flinear.
 %                Empty when the solve fails or multipliers are unavailable.
@@ -88,7 +91,7 @@ if failure
     error('Could not expand model (rational functions, min/max etc). Avoid nonlinear operators in moment problems.');
 end
 
-[Fnew,obj,M,k,x,u,n,deg,linears,nonlinears,~,isinequality,ulong,momentRows] = momentmodel(F,obj,k,1);
+[Fnew,obj,M,k,x,u,n,deg,linears,nonlinears,~,isinequality,ulong,momentRows,sdpConstraints] = momentmodel(F,obj,k,1);
 
 % No objective, minimize trace on moment-matrix instead
 if isempty(obj)
@@ -104,7 +107,7 @@ end
 % Construct SOS decompositions if the user wants these
 sosout = [];
 if nargout >= 4 && sol.problem == 0 && options.saveduals
-    sosout = momentMultipliers(Fnew,obj,u{end},ulong{end},momentRows,isinequality);
+    sosout = momentMultipliers(Fnew,obj,u{end},ulong{end},momentRows,isinequality,sdpConstraints);
 end
 
 % Get the moment matrices
@@ -124,9 +127,9 @@ if nargout>=2 & ~(sol.problem == 1 | sol.problem == 2)
     x_extract = extractsolution(momentsstructure,options);
 end
 
-function sosout = momentMultipliers(Fnew,obj,u,ulong,rows,isinequality)
+function sosout = momentMultipliers(Fnew,obj,u,ulong,rows,isinequality,sdpConstraints)
 sosout = [];
-% Missing duals are represented by NaNs. Check all cone and scalar
+% Missing duals are represented by NaNs. Check all cone and localizer
 % constraint multipliers before constructing any polynomials.
 Q = cell(1,max(rows));
 for i = 1:numel(Q)
@@ -158,4 +161,16 @@ for i = 1:length(isinequality)
         sosout.vi{i} = ulong(1:length(sosout.Qi{i}));
         sosout.pi{i} = sosout.Qi{i}'*sosout.vi{i};
     end
+end
+for i = 1:numel(sdpConstraints)
+    % The primal localizer is kron(v*v',G), hence the polynomial matrix
+    % paired with G in the certificate is (v kron I)'*Q*(v kron I).
+    G = sdpConstraints{i};
+    n = size(G,1);
+    Qi = Q{rows(1+numel(isinequality)+i)};
+    V = kron(u(1:size(Qi,1)/n),speye(n));
+    sosout.Qmatrix{i} = Qi;
+    sosout.vmatrix{i} = V;
+    sosout.pmatrix{i} = V'*Qi*V;
+    sosout.matrixTerm{i} = trace(sosout.pmatrix{i}*G);
 end

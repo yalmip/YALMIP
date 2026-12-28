@@ -676,11 +676,15 @@ end
 
 stalled = ~any_nodes && terminalLower<upper && relgap_too_big && absgap_too_big && ...
     (isinf(upper) || (uppertarget_not_met && lowertarget_not_met));
+% Closing the last node or reaching the requested gap on the last
+% allowed iteration still certifies the result.
+limited = (~time_ok || ~iter_ok) && (any_nodes || stalled) && ...
+    relgap_too_big && absgap_too_big && uppertarget_not_met && lowertarget_not_met;
 if options.bmibnb.verbose>0
     fprintf(['* Finished.  Cost: ' num2str(upper) ' (lower bound: ' num2str(lower) ', relative gap ' num2str(relgap) '%%)\n']);
-    if ~time_ok
-        fprintf(['* Termination due to time limit \n']);
-    elseif ~iter_ok
+    if limited && ~time_ok
+        fprintf('* Termination due to time limit \n');
+    elseif limited
         fprintf(['* Termination due to iteration limit \n']);
     elseif stalled
         fprintf('* Termination with unresolved node bounds\n');
@@ -689,17 +693,15 @@ if options.bmibnb.verbose>0
     elseif ~relgap_too_big
         fprintf(['* Termination with relative gap satisfied \n']);
     elseif ~absgap_too_big
-        fprintf(['* Termination with relative gap satisfied \n']);
-    elseif uppertarget_not_met
-        fprintf(['* Termination with upper bound limit reached \n']);
-    elseif uppertarget_not_met
-        fprintf(['* Termination with upper bound target reached \n']);
-    elseif lowertarget_not_met
-        fprintf(['* Termination with lower bound target reached \n']);
+        fprintf('* Termination with absolute gap satisfied \n');
+    elseif ~uppertarget_not_met
+        fprintf('* Termination with upper bound target reached \n');
+    elseif ~lowertarget_not_met
+        fprintf('* Termination with lower bound target reached \n');
     end
 end
 
-if ~time_ok || ~iter_ok
+if limited
     problem = 3;
 elseif stalled
     problem = 5;

@@ -1,6 +1,21 @@
 function tests = test_bnb_presolve_domains
 tests = functiontests(localfunctions);
 
+function test_conflicting_scaled_singletons(testCase)
+x = sdpvar(1);
+b = binvar(1);
+ops = sdpsettings('solver','bnb','bnb.solver','linprog','verbose',0);
+for scale = [1e7 1e16]
+    rhs = scale + max(1,4*eps(scale));
+    for F = {[scale*x>=rhs,scale*x<=scale],[scale*x==rhs,scale*x==scale]}
+        d = optimize([F{1},x>=b],x+b,ops);
+        testCase.verifyEqual(d.problem,1,d.info);
+    end
+end
+d = optimize([.1*x==.3,1e16*x==3e16,x>=b],x+b,ops);
+testCase.assertEqual(d.problem,0,d.info);
+testCase.verifyEqual(value(x),3);
+
 function test_mixed_row_scale(testCase)
 % Dividing this row by its GCD makes the violation at (0,0) only 1e-8.
 t = sdpvar(1);

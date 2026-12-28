@@ -178,8 +178,18 @@ end
 
 lb_old = lb;
 ub_old = ub;
-[lb,ub,A,b] = remove_bounds_from_Ab(A,b,lb,ub);
-[lb,ub,Aeq,beq] = remove_bounds_from_Aeqbeq(Aeq,beq,lb,ub);
+[lb,ub,Anew,bnew] = remove_bounds_from_Ab(A,b,lb,ub);
+[lb,ub,Aeqnew,beqnew] = remove_bounds_from_Aeqbeq(Aeq,beq,lb,ub);
+if ~isempty(A) && any(lb>ub)
+    % Equality-only reconciliation cannot see the scale of a singleton
+    % inequality that supplied the other endpoint.
+    [lb,ub] = reconcileSingletonBounds(lb,ub,lb_old,ub_old, ...
+        [Aeq;A],[beq;b],size(Aeq,1));
+end
+A = Anew;
+b = bnew;
+Aeq = Aeqnew;
+beq = beqnew;
 
 if any(model.variabletype == 4)
     problematic = find(any(model.monomtable(:,linearindicies)~=fix(model.monomtable(:,linearindicies)) ,1));
@@ -240,7 +250,13 @@ end
 x0 = initial;
 if any(model.variabletype == 4)
     inverse = any(model.monomtable(:,linearindicies)<0,1)';
-    x0(inverse & x0==0 & ub>=1) = 1;
+    % A symmetric interval around an inverse power's pole may be much
+    % smaller than [-1,1]. Pick a nonzero feasible start on the wider side.
+    move = inverse & x0==0;
+    positive = move & ub>=-lb;
+    negative = move & ub < -lb;
+    x0(positive) = min(1,ub(positive));
+    x0(negative) = max(-1,lb(negative));
 end
 
 % A box can leave just one of the two real branches. Tighten before

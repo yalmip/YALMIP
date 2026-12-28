@@ -203,6 +203,25 @@ assertEqual(testCase,s.problem,0,s.info);
 verifyEqual(testCase,value(x),[7;13;-1],'AbsTol',1e-7);
 end
 
+function testCancellingEndpoints(testCase)
+w = sdpvar(2,1);
+sdpvar t x
+U = [0<=w(1)<=1,1<=w(2)<=2,uncertain(w)];
+% The adverse corner [1;1] leaves the unit offset intact.
+checkWorstCase(testCase,U,t,1+1e16*(w(1)-w(2)),1);
+% A decision-dependent term takes the quadratic decomposition path.
+checkWorstCase(testCase,[U,0<=x<=1],t,1+1e16*(w(1)-w(2))+x*w(1),1);
+end
+
+function testRotatedCone(testCase)
+sdpvar w t
+ops = sdpsettings('solver','sedumi','verbose',0);
+F = [-1<=w<=1,uncertain(w),rcone(w,t,.5)];
+s = optimize(F,t,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(t),1,'AbsTol',1e-5);
+end
+
 function checkWorstCase(testCase,U,t,q,expected)
 ops = sdpsettings('solver','linprog','robust.polya',1,'verbose',0);
 s = optimize([U,t>=q],t,ops);

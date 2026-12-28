@@ -5,7 +5,7 @@ tempF = model.F_struc;
 tempK = model.K;
 tempx0 = model.x0;
 model = yalmip2nonlinearsolver(model);
-if model.hasForbidden && any(model.lb>model.ub)
+if any(model.lb>model.ub)
     output = createOutputStructure(nan(numel(model.c),1),[],[],1,model.solver.tag,[],[],0);
     return
 end

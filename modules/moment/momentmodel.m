@@ -1,4 +1,4 @@
-function [Fnew, obj, M,k,x,u,n,deg,linears,nonlinears,vecConstraints,isinequality,ulong,momentRows] = momentmodel(F,obj,k,keepnonlinears)
+function [Fnew, obj, M,k,x,u,n,deg,linears,nonlinears,vecConstraints,isinequality,ulong,momentRows,sdpConstraints] = momentmodel(F,obj,k,keepnonlinears)
 
 if nargin < 2
     obj = [];
@@ -93,7 +93,7 @@ end
 % Lasserres relaxation (Lasserre, SIAM J. OPTIM, 11(3) 796-817)
 % Cones precede the moment blocks. Record the actual row of each
 % localizer, leaving a zero for any redundant constant we skip.
-momentRows = zeros(1,1+length(vecConstraints));
+momentRows = zeros(1,1+length(vecConstraints)+length(sdpConstraints));
 momentRows(1) = length(Fnew)+1;
 Fmoments = (M{k+1}>=0);
 for i = 1:length(vecConstraints)   
@@ -124,6 +124,7 @@ end
 for i = 1:length(sdpConstraints)
     v_k = floor((degree(sdpConstraints{i})+1)/2);
     Fmoments = Fmoments+(kron(M{k-v_k+1},sdpConstraints{i})>=0);
+    momentRows(1+length(vecConstraints)+i) = length(Fnew)+length(Fmoments);
 end
 
 % Add them all
