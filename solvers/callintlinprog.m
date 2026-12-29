@@ -21,16 +21,13 @@ try
             problem = 2;
         otherwise
             problem = 9;
+            if conflictingSingletonBounds(interfacedata)
+                problem = 1;
+            end
     end
 catch err
-    % Some releases fail internally on contradictory scaled bounds. Only
-    % classify this as infeasible with an independent singleton-row proof.
-    if ~strcmp(err.identifier,'optim:intlinprog:UnknownError') || isempty(interfacedata.F_struc)
-        rethrow(err)
-    end
-    [lo,hi] = find_lp_bounds(interfacedata.F_struc,interfacedata.K);
-    scale = max(abs(lo),abs(hi));
-    if ~any(isfinite(scale) & lo-hi>8*eps(scale))
+    if ~strcmp(err.identifier,'optim:intlinprog:UnknownError') || ...
+            ~conflictingSingletonBounds(interfacedata)
         rethrow(err)
     end
     problem = 1;
@@ -40,7 +37,6 @@ catch err
     output = struct('message',err.message,'identifier',err.identifier);
 end
 solvertime = toc(solvertime);
-infostr = yalmiperror(problem,'INTLINPROG');       
 
 % Save all data sent to solver?
 if options.savesolverinput
@@ -65,4 +61,15 @@ end
 if isempty(x)
     x = nan(length(model.c),1);
 end
-output = createOutputStructure(x(:),[],[],problem,infostr,solverinput,solveroutput,solvertime);
+output = createOutputStructure(x(:),[],[],problem,'INTLINPROG',solverinput,solveroutput,solvertime);
+
+function conflict = conflictingSingletonBounds(data)
+% INTLINPROG can return an unknown flag or throw on contradictory
+% scaled rows. Require an independent proof in either case, allowing
+% for roundoff in the division used to extract each bound.
+conflict = false;
+if ~isempty(data.F_struc)
+    [lo,hi] = find_lp_bounds(data.F_struc,data.K);
+    scale = max(abs(lo),abs(hi));
+    conflict = any(isfinite(scale) & lo-hi>8*eps(scale));
+end

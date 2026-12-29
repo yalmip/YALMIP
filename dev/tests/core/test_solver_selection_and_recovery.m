@@ -86,6 +86,49 @@ d = optimize(F,x+b,ops);
 verifyEqual(tc,d.problem,1,d.info);
 end
 
+function testIntlinprogFailureDiagnostics(tc)
+% Releases differ in whether an internal failure throws or returns a flag.
+% Exercise both responses independently of the installed MATLAB version.
+folder = tc.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+fid = fopen(fullfile(folder.Folder,'intlinprog.m'),'w');
+fprintf(fid,'%s\n', ...
+    'function [x,fval,flag,out] = intlinprog(varargin)', ...
+    'flag = varargin{end}.flag;', ...
+    'if isempty(flag), error(''optim:intlinprog:UnknownError'',''Internal failure''); end', ...
+    'x = []; fval = []; out.message = ''Test response'';');
+fclose(fid);
+tc.applyFixture(matlab.unittest.fixtures.PathFixture(folder.Folder));
+
+p = emptyNumericalModel;
+p.options = struct('verbose',0,'showprogress',0,'savedebug',0, ...
+    'savesolverinput',0,'savesolveroutput',1);
+p.c = [1;1];
+p.Q = sparse(2,2);
+p.binary_variables = 2;
+p.integer_variables = [];
+p.lb = [-inf;0];
+p.ub = [inf;1];
+p.K.l = 2;
+p.F_struc = sparse([-1e7-1 1e7 0;1e7 -1e7 0]);
+for flag = {-9,[]}
+    p.options.intlinprog.flag = flag{1};
+    out = callintlinprog(p);
+    verifyEqual(tc,out.problem,1,out.infostr);
+    verifyEqual(tc,out.solveroutput.exitflag,flag{1});
+    verifyTrue(tc,all(isnan(out.Primal)));
+end
+
+% Adjacent rounded endpoints are insufficient evidence of infeasibility.
+p.F_struc = sparse([-3 1 0;.3 -.1 0]);
+verifyError(tc,@()callintlinprog(p),'optim:intlinprog:UnknownError');
+for pair = [-9 1 -2 -3;9 0 1 2]
+    p.options.intlinprog.flag = pair(1);
+    out = callintlinprog(p);
+    verifyEqual(tc,out.problem,pair(2),out.infostr);
+    verifyEqual(tc,out.solveroutput.exitflag,pair(1));
+end
+end
+
 function testInverseStartWithinBounds(testCase)
 x = sdpvar(1);
 ops = sdpsettings('solver','fmincon-standard','verbose',0);
