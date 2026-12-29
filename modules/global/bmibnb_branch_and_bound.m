@@ -453,7 +453,8 @@ while go_on
                         end
                         if ~isequal(p.solver.uppersolver.tag,'none') & ~p.options.bmibnb.onlyrunupperinroot
                             if upper > p.options.bmibnb.target
-                                if options.bmibnb.lowertarget > lower
+                                if options.bmibnb.lowertarget > lower || ...
+                                        (options.bmibnb.lowertarget==-inf && isinf(upper))
                                     [upper,x_min,info_text,numGlobalSolutions,timing,p_upper] = solve_upper_in_node(p,p_upper,x,upper,x_min,uppersolver,info_text,numGlobalSolutions,timing,p.options.bmibnb.uppersdprelax);
                                     p.counter.uppersolved = p.counter.uppersolved + 1;
                                     if size(History.solutions,1)>1
@@ -669,13 +670,15 @@ while go_on
     relgap_too_big = (isinf(lower) | isnan(relgap) | relgap>100*options.bmibnb.relgaptol);
     absgap_too_big = (isinf(lower) | isnan(absgap) | absgap>options.bmibnb.absgaptol);
     uppertarget_not_met = upper > options.bmibnb.target;
-    lowertarget_not_met = lower < options.bmibnb.lowertarget;
+    % A target of -Inf requests the first feasible solution.
+    lowertarget_not_met = lower < options.bmibnb.lowertarget || ...
+        (options.bmibnb.lowertarget==-inf && isinf(upper));
     go_on = uppertarget_not_met & lowertarget_not_met & time_ok & any_nodes & iter_ok & relgap_too_big & absgap_too_big;   
     lastUpper = upper;
 end
 
 stalled = ~any_nodes && terminalLower<upper && relgap_too_big && absgap_too_big && ...
-    (isinf(upper) || (uppertarget_not_met && lowertarget_not_met));
+    uppertarget_not_met && lowertarget_not_met;
 % Closing the last node or reaching the requested gap on the last
 % allowed iteration still certifies the result.
 limited = (~time_ok || ~iter_ok) && (any_nodes || stalled) && ...
@@ -688,6 +691,8 @@ if options.bmibnb.verbose>0
         fprintf(['* Termination due to iteration limit \n']);
     elseif stalled
         fprintf('* Termination with unresolved node bounds\n');
+    elseif ~lowertarget_not_met && isinf(upper) && isfinite(lower)
+        fprintf('* Termination with lower bound target reached (no incumbent)\n');
     elseif ~any_nodes
         fprintf(['* Termination with all nodes pruned \n']);
     elseif ~relgap_too_big

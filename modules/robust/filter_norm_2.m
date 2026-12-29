@@ -15,20 +15,26 @@ for i = 1:length(all_f)
     if (nnz(ci_basis(:,i))==0) & nnz(Bi)==0
         F = F + (X(i)>=0);
         % This constraint row is constant
+    elseif ~nnz(Bi)
+        % Even in a mixed block, sum each numeric support together with
+        % the center shift. Rounding them separately can lose the offset.
+        ci = ci_basis(:,i);
+        di = linearObjectiveValue(all_f(i),[ci;-norm(full(ci))],[center;r]);
+        F = F + (x'*Q_xx{i}*x + bi'*x + di >= 0);
     else
         ci = ci_basis(:,i);
         di = all_f(i);
         % Shift |w-center|, wtilde = w-center i.e. w=wtilde+center
-        di = di + ci'*center;
-        bi = bi + Bi*center;
+        if any(center)
+            di = linearObjectiveValue(di,ci,center);
+            bi = stableAffineRows(bi,Bi,center);
+        end
         % Cache the entire norm, including the scale of a scalar factor.
         % A sign change leaves the norm invariant, but changes the shift.
         Bici = [Bi' ci];
         if ~isequal(lastBici,Bici) && ~isequal(lastBici,-Bici)
             used = find(any(Bici,2));
-            if nnz(Bi)==0
-                support = norm(full(ci(used)));
-            elseif numel(used)==1
+            if numel(used)==1
                 support = sdpvar(1,1);
                 F = F + (-support<=Bi(:,used)'*x+ci(used)<=support);
             else

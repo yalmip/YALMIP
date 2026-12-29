@@ -67,8 +67,9 @@ for i = 1:count
     model.f = full(h_base(i,1));
     if reduced
         model.oldc = costs(:,i);
-        model.f = model.f + model.oldc'*model.recoverdata.x_equ;
-        model.c = model.recoverdata.H'*model.oldc;
+        model.f = linearObjectiveValue(model.f,model.oldc,model.recoverdata.x_equ);
+        H = model.recoverdata.H;
+        model.c = stableAffineRows(zeros(size(H,2),1),H',model.oldc);
     else
         model.c = costs(:,i);
     end

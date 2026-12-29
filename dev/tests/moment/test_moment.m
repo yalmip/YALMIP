@@ -20,6 +20,15 @@ testCase.assertTrue(abs(value(obj)--6) <= 1e-3)
 testCase.assertTrue(abs(value(obj)--4) <= 1e-3)
 testCase.assertTrue(norm(x{1}-[0.5;0;3]) <= 1e-2)
 
+function testInapplicableSolver(testCase)
+sdpvar x
+ops = sdpsettings('solver','linprog','verbose',0);
+[sol,X,data,sos] = solvemoment(x>=0,x^2,ops,1);
+verifyEqual(testCase,sol.problem,-4);
+verifyEmpty(testCase,X);
+verifyEmpty(testCase,data);
+verifyEmpty(testCase,sos);
+
 function testBinaryLocalizerAfterCone(testCase)
 b = binvar(1);
 F = (b^2 >= 1);

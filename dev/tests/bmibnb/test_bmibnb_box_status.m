@@ -27,6 +27,46 @@ d = optimize([x>=0,y>=1,y<=0],-x,settings);
 testCase.verifyEqual(d.problem,1,d.info);
 end
 
+function testCoupledLinearRay(testCase)
+x = sdpvar(2,1);
+F = [x>=0,x(1)<=x(2)];
+d = optimize(F,-sum(x),settings);
+testCase.assertEqual(d.problem,2,d.info);
+testCase.verifyEqual(d.solveroutput.lower,-inf);
+% Keeping the coupling row is essential when the second variable is bounded.
+d = optimize([F,x(2)<=1],-sum(x),settings);
+testCase.assertEqual(d.problem,0,d.info);
+testCase.verifyEqual(value(x),[1;1],'AbsTol',1e-7);
+end
+
+function testLowerTargetWithoutIncumbent(testCase)
+x = sdpvar(2,1);
+F = [0<=x<=1,sum(x.^2)==1,sum(x)>=1.25];
+ops = settings;
+ops.bmibnb.roottight = 0;
+ops.bmibnb.lpreduce = 0;
+ops.bmibnb.numglobal = 0;
+ops.bmibnb.lowertarget = -1.5;
+d = optimize(F,-sum(x),ops);
+testCase.assertEqual(d.problem,8,d.info);
+testCase.verifyGreaterThanOrEqual(d.solveroutput.lower,ops.bmibnb.lowertarget);
+testCase.verifyLessThanOrEqual(d.solveroutput.lower,-sqrt(2)+1e-7);
+testCase.verifyEmpty(d.solveroutput.history.solutions);
+testCase.verifyTrue(all(isnan(value(x))));
+% With a feasible seed the same early stop should return the incumbent.
+ops.warmstart = 1;
+assign(x,[.6;.8]);
+d = optimize(F,-sum(x),ops);
+testCase.assertEqual(d.problem,0,d.info);
+testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-7);
+% With -Inf the first feasible point is the target, so keep searching.
+ops.warmstart = 0;
+ops.bmibnb.lowertarget = -inf;
+ops.bmibnb.maxiter = 1;
+d = optimize(F,-sum(x),ops);
+testCase.verifyEqual(d.problem,3,d.info);
+end
+
 function testQuadraticBox(testCase)
 sdpvar x y
 % The linear improving direction is independent of the square.

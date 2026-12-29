@@ -13,6 +13,58 @@ testCase.assertEqual(d.problem,0,d.info);
 testCase.verifyEqual(value(b),1,'AbsTol',1e-8);
 end
 
+function testImpliedIntegerChain(testCase)
+p = emptyNumericalModel;
+p.feasible = 1;
+p.integer_variables = [];
+p.binary_variables = 3;
+% z=2*y, y=2*b and w=z+y imply z, y and w integral. Other rows have a
+% nonunit pivot, fractional coefficient or fractional constant.
+E = sparse([0  1 -2  0 0 0 0  0; ...
+            0  0  1 -2 0 0 0  0; ...
+            0  1  1  0 2 0 0  0; ...
+            0 .5  0  0 0 1 0  0; ...
+           .5  1  0  0 0 0 1  0; ...
+            0  1  1  0 0 0 0 -1]);
+p.K.f = size(E,1);
+for rows = {1:6,6:-1:1,[3 6 2 5 1 4]}
+    p.F_struc = E(rows{1},:);
+    q = presolve_impliedintegers_from_equalities(p);
+    testCase.verifyEqual(q.implied_integers,[1 2 7]);
+end
+% Long chain in reverse dependency order, with duplicate seeds.
+n = 500;
+p.K.f = n+1;
+p.binary_variables = n+1;
+p.F_struc = [sparse(n,1) speye(n) sparse(n,1)] - [sparse(n,2) speye(n)];
+p.F_struc(end+1,:) = p.F_struc(end,:);
+q = presolve_impliedintegers_from_equalities(p);
+testCase.verifyEqual(q.implied_integers,1:n);
+p.binary_variables = [];
+q = presolve_impliedintegers_from_equalities(p);
+testCase.verifyEmpty(q.implied_integers);
+end
+
+function testDiagonalBoundsAcrossBlocks(testCase)
+p = emptyNumericalModel;
+p.K.f = 1;
+p.K.l = 1;
+p.K.q = 2;
+p.K.s = [2 3 2];
+p.lb = [-inf;1;-inf];
+p.ub = [8;inf;inf];
+p.F_struc = sparse(21,4);
+p.F_struc([5 8 9 13 17 18 21],:) = [2 1 0 0;20 0 -2 0; ...
+    -6 3 0 0;5 0 -1 0;-100 1 0 1;2 0 0 0;9 -1 0 0];
+% Off-diagonal entries are not bounds.
+p.F_struc([6 7],:) = repmat([-5 0 0 1],2,1);
+q = bounds_from_cones_to_lp(p);
+testCase.verifyEqual(q.lb,[2;1;-inf]);
+testCase.verifyEqual(q.ub,[8;5;inf]);
+testCase.verifyEqual(q.F_struc,p.F_struc);
+testCase.verifyEqual(q.K,p.K);
+end
+
 function testFixedOffsets(testCase)
 p = emptyNumericalModel;
 p.K.l = 2;

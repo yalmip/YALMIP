@@ -132,6 +132,9 @@ D_struc = [];
 % Check, currently not exhaustive...
 if flag==0
     problem = 3;
+elseif flag==-1
+    % The output function stopped the run, irrespective of objective scale.
+    problem = 16;
 else
     if flag>0
         problem = 0;

@@ -16,30 +16,29 @@ if any(p.K.p)
 end
 
 if any(p.K.s)
-    % Diagonals are non-negative
+    % Collect all diagonal rows before slicing the sparse constraint matrix.
     top = startofSDPCone(p.K);
-    newInequalities = [];
-    for i = 1:length(p.K.s)
+    rows = zeros(sum(p.K.s),1);
+    offset = 0;
+    for i = 1:numel(p.K.s)
         n = p.K.s(i);
-        index = top + find(speye(n))-1;        
-        row = p.F_struc(index,:);
-        for k = 1:n
-            if nnz(row(k,2:end))> 1
-                % newInequalities = [newInequalities;row];        
-            elseif nnz(row(k,2:end)) == 1
-                % This is just a bound
-                idx = find(row(k,2:end));
-                if row(k,idx+1)>0
-                    p.lb(idx) = max(p.lb(idx),-row(k,1)/row(k,idx+1));
-                else
-                    p.ub(idx) = min(p.ub(idx),row(k,1)/(-row(k,idx+1)));
-                end
-            end
-        end
+        rows(offset+(1:n)) = top + (0:n-1)*(n+1);
         top = top + n^2;
+        offset = offset + n;
     end
-    newInequalities = unique(newInequalities,'rows');
-    relevant = any(newInequalities(:,2:end),2);
-    newInequalities = newInequalities(relevant,:);
-    p = addInequality(p,newInequalities);
+    D = p.F_struc(rows,:);
+    D = D(sum(spones(D(:,2:end)),2)==1,:);
+    if ~isempty(D)
+        % Several blocks can impose different bounds on the same variable.
+        [r,j,a] = find(D(:,2:end));
+        b = -full(D(r,1))./a;
+        pos = a>0;
+        dims = [size(D,2)-1 1];
+        if any(pos)
+            p.lb(:) = max(p.lb(:),accumarray(j(pos),b(pos),dims,@max,-inf));
+        end
+        if any(~pos)
+            p.ub(:) = min(p.ub(:),accumarray(j(~pos),b(~pos),dims,@min,inf));
+        end
+    end
 end

@@ -46,7 +46,20 @@ switch name
         d = 1+tan(z)^2;
     case 'tanh'
         d = 1-tanh(z)^2;
-    case {'asin','acos','asinh','acosh','atan','atanh','log'}
+    case 'cot'
+        d = -csc(z)^2;
+    case 'csc'
+        d = -csc(z)*cot(z);
+    case 'sec'
+        d = sec(z)*tan(z);
+    case 'coth'
+        d = -csch(z)^2;
+    case 'csch'
+        d = -csch(z)*coth(z);
+    case 'sech'
+        d = -sech(z)*tanh(z);
+    case {'asin','acos','asinh','acosh','atan','atanh','log', ...
+            'acot','acsc','asec','acoth','acsch','asech'}
         % Differentiate the inverse on its own branch. This also avoids
         % taking a complex square root of an SDPVAR expression.
         switch name
@@ -60,8 +73,18 @@ switch name
                 den = sinh(acosh(z));
             case 'atan'
                 den = 1+z^2;
-            case 'atanh'
+            case 'acot'
+                den = -(1+z^2);
+            case {'atanh','acoth'}
                 den = 1-z^2;
+            case 'acsc'
+                den = -z*cot(acsc(z));
+            case 'asec'
+                den = z*tan(asec(z));
+            case 'acsch'
+                den = -z*coth(acsch(z));
+            case 'asech'
+                den = -z*tanh(asech(z));
             case 'log'
                 den = z;
         end

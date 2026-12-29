@@ -17,16 +17,19 @@ end
 
 xres = inf;
 sres = inf;
+if ~isfield(K,'r')
+    K.r = [];
+end
 
 % Not officially defined in DIMACS
 if K.f>0
-    sres = -min(norm(s(1:K.f),inf));
+    sres = -norm(s(1:K.f),inf);
 end
 
 % Errors in linear cone
 if K.l>0
     xres = min(x(1+K.f:K.f+K.l));
-    sres = min(s(1+K.f:K.f+K.l));
+    sres = min(sres,min(s(1+K.f:K.f+K.l)));
 end
 
 % Errors in quadratic cone
@@ -43,7 +46,7 @@ end
 
 % Errors in semidefinite cone
 if any(K.s)
-    top = K.f+K.l+K.q+K.r;
+    top = K.f+K.l+sum(K.q)+sum(K.r);
     for i = 1:length(K.s)
         X = reshape(x(1+top:top+K.s(i)^2),K.s(i),K.s(i));
         S = reshape(s(1+top:top+K.s(i)^2),K.s(i),K.s(i));
@@ -82,11 +85,10 @@ if K.f + K.l>0
 end
 
 top = 1+K.f+K.l;
-if any(K.q)
-    for i = 1:length(K.q)
-        t = t + norm(s(top:top+K.q(i)-1));
-        top  = top + K.q(i);
-    end
+sizes = [K.q(:);K.r(:)];
+for i = 1:numel(sizes)
+    t = t + norm(s(top:top+sizes(i)-1));
+    top = top + sizes(i);
 end
 
 if any(K.s)

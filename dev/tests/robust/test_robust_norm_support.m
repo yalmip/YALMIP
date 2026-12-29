@@ -84,6 +84,21 @@ for U = {norm(w-[0;1])<=2,norm(w-[0;1],inf)<=2,-1<=w<=[2;3]}
 end
 end
 
+function testMixedRowsAtBallBoundary(testCase)
+w = sdpvar(2,1);
+sdpvar t y
+ops = sdpsettings('solver','linprog','verbose',0);
+for p = [1 2]
+    % The ball has min w(1)=0. The independent bilinear row must
+    % leave the same unit offset as in the purely affine case.
+    F = [norm(w-[1;0],p)<=1,uncertain(w),-2<=t<=2,0<=y<=1, ...
+        t>=1-1e16*w(1),y>=y*w(2)];
+    sol = optimize(F,t,ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(t),1,'AbsTol',1e-7);
+end
+end
+
 function testRepeatedDirection(testCase)
 % The support of [3 4] over the unit ball is 5, in either direction.
 sdpvar x

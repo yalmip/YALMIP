@@ -152,10 +152,15 @@ end
 function g = selectDerivative(J,i,n)
 if isvector(J) && numel(J)==n
     % Elementwise derivative supplied as the diagonal of the Jacobian.
-    g = zeros(n,1);
-    g(i) = J(i);
+    if isa(J,'sdpvar')
+        % Assigning into a double array would evaluate J at the current point.
+        g = [zeros(i-1,1);J(i);zeros(n-i,1)];
+    else
+        g = zeros(n,1);
+        g(i) = J(i);
+    end
 else
-    g = J(i,:)';
+    g = J(i,:).';
 end
 
 function [Ax,Ay,b,K] = secantCuts(L,U,f,bounds,direction)

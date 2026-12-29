@@ -33,9 +33,7 @@ elseif isequal(subs.type,'{}')
         aux = {};
         for i = 1:length(subs.subs)
             if isa(subs.subs{i},'cell')
-                for j = 1:length(subs.subs{i});
-                    aux = {aux{:},subs.subs{i}{j}};
-                end
+                aux = [aux reshape(subs.subs{i},1,[])];
             else
                 aux = {aux{:},subs.subs{i}};
             end
@@ -115,15 +113,15 @@ elseif isequal(subs.type,'{}')
         for i = 1:length(subs.subs)
             if numel(subs.subs{i})==prod(self.diminOrig{i}) && any(isnan(subs.subs{i}(:))) && ...
                     ~NoSolve && ~any(cellfun('isempty',subs.subs))
-                sol = cell(1,length(self.dimoutOrig));
-                for j = 1:length(sol)
+                sol = cell(size(self.dimoutOrig));
+                for j = 1:numel(sol)
                     dims = self.dimoutOrig{j};
                     if self.complexOutput(j)
                         dims(1) = dims(1)/2;
                     end
                     sol{j} = nan(dims);
                 end
-                if length(sol)==1
+                if isscalar(sol)
                     sol = sol{1};
                 end
                 varargout{1} = sol;
@@ -405,15 +403,15 @@ elseif isequal(subs.type,'{}')
             start = start + self.dimin(2);
         end
     end
-    if length(self.dimoutOrig)==1 && ~self.complexOutput(1) && ...
+    if isscalar(self.dimoutOrig) && ~self.complexOutput(1) && ...
             length(self.dimoutOrig{1})==2 && self.dimoutOrig{1}(2)==1
         varargout{1} = u;
     else
         % Each sample adds columns to every requested output, including
         % a single real matrix. For N-D arrays preserve the trailing pages.
-        allu = cell(1, length(self.dimoutOrig));
+        allu = cell(size(self.dimoutOrig));
         top = 1;
-        for i = 1:length(self.dimoutOrig)
+        for i = 1:numel(self.dimoutOrig)
             dims = self.dimoutOrig{i};
             n = prod(dims);
             block = u(top:top+n-1,:);
@@ -429,7 +427,7 @@ elseif isequal(subs.type,'{}')
             allu{i} = reshape(block,dims);
             top = top+n;
         end
-        if length(self.dimoutOrig)>1
+        if numel(self.dimoutOrig)>1
             varargout{1} = allu;
         else
             varargout{1} = allu{1};

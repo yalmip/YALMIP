@@ -14,7 +14,7 @@ end
 % Standard interface 
 output.Primal      = Primal;
 output.Dual        = Dual;
-output.Slack       = [];
+output.Slack       = Slack;
 output.problem     = problem;
 output.infostr     = yalmiperror(problem,infostr);
 output.solverinput = solverinput;

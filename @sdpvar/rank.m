@@ -1,5 +1,7 @@
 function varargout=rank(varargin)
 %RANK (overloaded)
+% RANK(X,tol) counts singular values above a fixed numerical threshold.
+% Use RANK(X) for exact rank constraints.
 
 % *************************************************************************
 % This file defines a nonlinear operator for YALMIP
@@ -12,7 +14,18 @@ switch class(varargin{1})
         error('Overloaded SDPVAR/RANK CALLED WITH DOUBLE. Report error')
 
     case 'sdpvar' 
-        varargout{1} = yalmip('define',mfilename,varargin{1});
+        if nargin==1
+            varargout{1} = yalmip('define',mfilename,varargin{1});
+        else
+            tol = varargin{2};
+            if nargin~=2 || ~isnumeric(tol) || ~isreal(tol) || ...
+                    ~isscalar(tol) || ~isfinite(tol) || tol<0
+                error('YALMIP:rank:InvalidTolerance','RANK tolerance must be a nonnegative finite scalar.');
+            end
+            % Thresholding singular values is distinct from the exact
+            % rank constraints recognized by the SDP conversion.
+            varargout{1} = blackbox(varargin{1},@(X)rank(X,tol));
+        end
 
     case 'char'
         varargout{1} = lmi([]);

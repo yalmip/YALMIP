@@ -296,16 +296,39 @@ B = rowRatios(model.F_struc(rows,:));
 keys = B*sin((1:size(B,2))');
 [copies,first] = findDuplicateRows(B,keys,1,numel(rows));
 paired = unique(-first(first<0));
-if isempty(paired)
+% A cycle of comparisons implies equality on every edge. Use only
+% exact multiples of w(i)-w(j), so a thin but nonzero gap cannot be
+% mistaken for a lower-dimensional uncertainty set.
+cycles = comparisonCycles(model.F_struc(rows,:));
+if isempty(paired) && isempty(cycles)
     return
 end
-equalities = rows(paired);
 remove = rows(copies(ismember(abs(first),paired)));
+equalities = setdiff(rows([paired(:);cycles(:)]),remove);
 keep = true(size(model.F_struc,1),1);
 keep([1:nf equalities' remove']) = false;
 model.F_struc = [model.F_struc(1:nf,:);model.F_struc(equalities,:);model.F_struc(keep,:)];
 model.K.f = nf+numel(equalities);
 model.K.l = nl-numel(equalities)-numel(remove);
+
+function cycles = comparisonCycles(A)
+cycles = [];
+E = A(:,2:end);
+rows = find(A(:,1)==0 & sum(spones(E),2)==2 & sum(E,2)==0);
+if numel(rows)<3
+    return
+end
+% dmperm on a graph with a structural diagonal partitions the variables
+% into strongly connected components. Each row has one edge.
+E = E(rows,:)';
+[from,~] = find(E<0);
+[to,~] = find(E>0);
+n = size(E,1);
+[order,~,starts] = dmperm(sparse(from,to,1,n,n)+speye(n));
+component = zeros(n,1);
+component(starts(1:end-1)) = 1;
+component(order) = cumsum(component);
+cycles = rows(component(from)==component(to));
 
 function B = rowRatios(A)
 % Represent each nonzero relative to the magnitude of the last nonzero

@@ -132,29 +132,23 @@ m = X.dim(2);
 
 [monomtable,variabletype] = yalmip('monomtable');
 if all(variabletype(x_lmi_variables)==0) % is(X,'linear')
-    Z = X.basis(:,1);
-    %v = [];
-    v1 = [];
-    v2 = [];
-    i1 = [];
-    i2 = [];
-    for i = 1:length(x_lmi_variables)
-        j = find(x_lmi_variables(i) == y_lmi_variables);        
-        if isempty(j)
-          %  v = [v ;recover(x_lmi_variables(i))];
-            v1 = [v1 x_lmi_variables(i)];
-            i1 = [i1 i];
-            %Z = Z + recover(x_lmi_variables(i))*X.basis(:,i+1);
-        else
-          %  v = [v ;feas_var(j)];
-            v2 = [v2 j];
-            i2 = [i2 i];
-            %Z = Z + feas_var(j)*X.basis(:,i+1);
-        end
+    [fixed,loc] = ismember(x_lmi_variables,y_lmi_variables);
+    if ~any(fixed)
+        Z = X;
+        return
     end
-    v = sparse(i1,ones(length(i1),1),recover(v1),length(x_lmi_variables),1);
-    v = v + sparse(i2,ones(length(i2),1),feas_var(v2),length(x_lmi_variables),1);
-    Z = Z + X.basis(:,2:end)*v;
+    % Sum the fixed contributions together with the original offset.
+    % A sparse product alone can lose a small term between large ones.
+    C = X.basis(:,1+find(fixed));
+    values = reshape(feas_var(loc(fixed)),[],1);
+    if isreal(X.basis) && isreal(values) && (numel(values)>1 || nnz(X.basis(:,1)))
+        Z = stableAffineRows(X.basis(:,1),C,values);
+    else
+        Z = X.basis(:,1) + C*values;
+    end
+    if any(~fixed)
+        Z = Z + X.basis(:,1+find(~fixed))*recover(x_lmi_variables(~fixed));
+    end
 else
     % A\b gives the underlying variables in Y's basis order, including
     % when the supplied values are for shifted or scaled expressions.

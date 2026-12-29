@@ -26,7 +26,7 @@ function y = digamma(x)
 % MATLAB's psi requires nonnegative inputs. Reflect negative arguments
 % and use sinpi to avoid argument reduction errors near integer poles.
 if isa(x,'sdpvar')
-    y = blackbox(x,@digamma);
+    y = blackbox(x,@digamma,'derivative',@trigamma);
     return
 end
 y = psi(abs(x));
@@ -34,6 +34,18 @@ neg = x<0;
 if any(neg(:))
     t = x(neg);
     y(neg) = psi(1-t) - pi*cospi(t)./sinpi(t);
+end
+
+function y = trigamma(x)
+if isa(x,'sdpvar')
+    y = blackbox(x,@trigamma);
+    return
+end
+y = psi(1,abs(x));
+neg = x<0;
+if any(neg(:))
+    t = x(neg);
+    y(neg) = (pi./sinpi(t)).^2 - psi(1,1-t);
 end
 
 function pole = interiorPole(xL,xU)

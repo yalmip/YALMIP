@@ -50,6 +50,45 @@ for mode = 1:2
 end
 end
 
+function testScaledFixedInequalities(testCase)
+sdpvar x
+for mode = 1:2
+    ops = sdpsettings('solver','linprog','verbose',0,'removeequalities',mode);
+    for a = [1 1e-10]
+        sol = optimize([x==1,[x;a*x]>=[0;2*a]],[],ops);
+        verifyEqual(testCase,sol.problem,1);
+        sol = optimize([x==1,[x;a*x]>=[0;a]],[],ops);
+        verifyEqual(testCase,sol.problem,0);
+    end
+end
+end
+
+function testCancellationInReduction(testCase)
+x = sdpvar(3,1);
+t = sdpvar(1);
+h = [1e16 1 -1e16]*x;
+for mode = 1:2
+    ops = sdpsettings('solver','linprog','verbose',0,'removeequalities',mode);
+    sol = optimize([x==1,t>=h],t,ops);
+    assertEqual(testCase,sol.problem,0);
+    verifyEqual(testCase,value(t),1,'AbsTol',1e-8);
+    [~,~,~,model] = export([x==1,0<=t<=1],h+t,ops);
+    verifyEqual(testCase,full(model.f),1,'AbsTol',1e-8);
+    % The two projected costs have opposite signs. QR roundoff in
+    % nominally equal variables must not overwhelm the small terms.
+    F = [x==t,0<=t<=1];
+    sol = optimize(F,[h-.5*t,h-2*x(2)+.5*t],ops);
+    assertEqual(testCase,sol.problem,[0 0]);
+    verifyEqual(testCase,value(t,1),0,'AbsTol',1e-8);
+    verifyEqual(testCase,value(t,2),1,'AbsTol',1e-8);
+    % The same cancellation can occur in a remaining inequality.
+    z = sdpvar(1);
+    sol = optimize([F,z>=h],z-.5*t,ops);
+    assertEqual(testCase,sol.problem,0);
+    verifyEqual(testCase,value([t;z]),[0;0],'AbsTol',1e-8);
+end
+end
+
 function testSmallCoefficient(testCase)
 sdpvar x y
 for mode = 1:2

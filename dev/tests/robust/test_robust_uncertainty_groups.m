@@ -162,6 +162,37 @@ assertEqual(testCase,s.problem,0,s.info);
 verifyEqual(testCase,value(t),-1,'AbsTol',1e-7);
 end
 
+function testCyclicComparisons(testCase)
+w = sdpvar(3,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+F = [-1<=w<=1,uncertain(w),-1<=t<=1,w(1)<=w(2), ...
+    3*w(2)<=3*w(3),t*(w(1)-w(3))==0];
+% Closing the cycle makes the robust equality an identity.
+for mode = {'enumeration','duality'}
+    ops.robust.lplp = mode{1};
+    s = optimize([F,w(3)<=w(1)],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),-1,'AbsTol',1e-7);
+    % Any positive gap restores full dimension.
+    s = optimize([F,w(3)<=w(1)+eps],t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),0,'AbsTol',1e-7);
+end
+end
+
+function testCancellingFixedCoordinates(testCase)
+w = sdpvar(3,1);
+t = sdpvar(1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for U = {1<=w<=1,w==1,norm(w-ones(3,1))<=0}
+    F = [U{1},uncertain(w),t>=1e16*(w(1)-w(3))+w(2)];
+    s = optimize(F,t,ops);
+    assertEqual(testCase,s.problem,0,s.info);
+    verifyEqual(testCase,value(t),1,'AbsTol',1e-7);
+end
+end
+
 function testThinTranslatedSimplex(testCase)
 w = sdpvar(2,1);
 t = sdpvar(1);

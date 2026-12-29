@@ -62,7 +62,7 @@ if ~isa(x,'cell')
 end
 if isa(x,'cell')
     xvec = [];
-  for i = 1:length(x)
+  for i = 1:numel(x)
       if ~(isa(x{i},'sdpvar') | isa(x{i},'ndsdpvar'))
           error(['The parameters must be SDPVAR objects. Parameter #' num2str(i) ' is a ' upper(class(x{i}))]);
       end
@@ -102,7 +102,11 @@ end
 
 if isa(u,'cell')
     uvec = []; 
-    for i = 1:length(u)        
+    % Keep the cell layout when a matrix of output blocks is requested.
+    if ~isvector(u)
+        sizeOrigOut = cell(size(u));
+    end
+    for i = 1:numel(u)
         if is(u{i},'complex')
             complexOutput(i) = 1;
             u{i} = [real(u{i});imag(u{i})];

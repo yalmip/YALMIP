@@ -78,6 +78,17 @@ used = find(~isnan(fixed));
 if ~isempty(used)
     UncertainModel.F_xw = replace(UncertainModel.F_xw,w(used),fixed(used),0);
 end
+% The polynomial filters classify terms by total degree. A reciprocal
+% can otherwise cancel the degree of another factor, or reach the final
+% model as a free variable instead of being eliminated for all w.
+if ~isempty(UncertainModel.F_xw)
+    mt = yalmip('monomtable');
+    powers = nonzeros(mt(getvariables(UncertainModel.F_xw),getvariables(w)));
+    if any(powers<0 | powers~=fix(powers))
+        error('YALMIP:robustify:NonPolynomialUncertainty', ...
+            'Negative or fractional powers of uncertain variables are unsupported.');
+    end
+end
 if isempty(VariableType.aux_with_w_dependence) && ~isempty(UncertainModel.F_xw)
     UncertainModel.F_xw = convertquadratics(UncertainModel.F_xw);
 end

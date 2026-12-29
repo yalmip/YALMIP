@@ -934,6 +934,7 @@ if (K.f>0)
             isempty(intersect(used_variables,nonlinearvariables))
         showprogress('Solving equalities',options.showprogress);
         [x_equ,H,A_equ,b_equ,factors] = solveequalities(F_struc,K,options.removeequalities==1);
+        [x_equ,H] = alignEqualVariables(x_equ,H,A_equ,b_equ);
         % Test consistency in each equation's own units.
         residual = abs(A_equ*x_equ-b_equ);
         scale = max(max(abs(A_equ),[],2),abs(b_equ));
@@ -966,8 +967,20 @@ if (K.f>0)
             solution.variables = used_variables(:);
             solution.optvar = x_equ;
             yalmip('setsolution',solution);
-            p = check(F);
-            if any(isnan(p)) || any(p < -1e-8)
+            % A scalar check on the minimum slack of an entire block
+            % loses the scale of its individual LP rows.
+            feasible = true;
+            if K.l
+                L = F_struc(1:K.l,:);
+                [slack,activity] = stableAffineRows(L(:,1),L(:,2:end),x_equ);
+                tol = 1e-8*min(1,max(abs(L),[],2)) + 32*eps*activity;
+                feasible = all(isfinite(slack) & slack>=-tol);
+            end
+            if feasible && size(F_struc,1)>K.l
+                p = check(F(~is(F,'elementwise')));
+                feasible = all(~isnan(p) & p>=-1e-8);
+            end
+            if ~feasible
                 diagnostic.info = yalmiperror(1,'YALMIP');
                 diagnostic.problem = 1;
             elseif options.saveduals && ~isfield(options,'pureexport')
@@ -986,12 +999,21 @@ if (K.f>0)
         end
         showprogress('Converting problem to new basis',options.showprogress)
 
-        % objective in new basis
-        f = f + c'*x_equ + x_equ'*Q*x_equ;
-        c = H'*c + 2*H'*Q*x_equ;
-        Q = H'*Q*H;Q=((Q+Q')/2);
-        % LMI in new basis
-        F_struc = [F_struc*[1;x_equ] F_struc(:,2:end)*H];
+        % Preserve small objective coefficients and offsets when the
+        % change of basis cancels much larger terms.
+        projected = stableAffineRows(zeros(size(H,2),1),H',c);
+        if nnz(Q)
+            Qx = Q*x_equ;
+            f = linearObjectiveValue(f,[c;Qx],[x_equ;x_equ]);
+            c = stableAffineRows(projected,H',2*Qx);
+            Q = H'*Q*H;Q=((Q+Q')/2);
+        else
+            f = linearObjectiveValue(f,c,x_equ);
+            c = projected;
+            Q = sparse(size(H,2),size(H,2));
+        end
+        A = F_struc(:,2:end);
+        F_struc = [stableAffineRows(F_struc(:,1),A,x_equ) projectRows(A,H)];
     else      
         % Solver does not support equality constraints and user specifies
         % double-sided inequalitis to remove them, or solver is used from
@@ -1217,6 +1239,11 @@ if ~isempty(evalVariables)
         % Find all variables used in the arguments of these functions
         hidden = [];
         for i = 1:length(evalMap)
+            % A multi-output callback writes every output even when only
+            % one component is used in the objective or constraints.
+            if numel(evalMap{i}.computes)>1
+                hidden = [hidden evalMap{i}.computes(:)'];
+            end
             % Find main main argument (typically first argument, but this
             % could be different in a user-specified sdpfun object) 
             for aux = 1:length(evalMap{i}.arg)-1
@@ -1291,6 +1318,52 @@ else
     evalMap = [];
 end
 
+
+function [x,H] = alignEqualVariables(x,H,A,b)
+% QR can give x(i) and x(j) slightly different coordinates even for
+% x(i)==x(j). Large opposite coefficients then amplify this roundoff.
+rows = find(b==0 & sum(spones(A),2)==2 & sum(A,2)==0);
+if isempty(rows)
+    return
+end
+[vars,~] = find(A(rows,:)');
+n = size(A,2);
+edges = sparse(vars(1:2:end),vars(2:2:end),1,n,n);
+[order,~,start] = dmperm(edges+edges'+speye(n));
+group = zeros(1,n);
+group(start(1:end-1)) = 1;
+source = order(start(cumsum(group)));
+copy = order~=source;
+x(order(copy)) = x(source(copy));
+if ~isempty(H)
+    H(order(copy),:) = H(source(copy),:);
+end
+
+function B = projectRows(A,H)
+% A change of basis can cancel coefficients in a constraint as well as
+% its constant term. Only overlapping columns need a second look.
+B = A*H;
+if isempty(B)
+    return
+end
+rows = find(sum(A~=0,2)>1);
+if isempty(rows)
+    return
+end
+cols = find(sum(H~=0,1)>1);
+if isempty(cols)
+    return
+end
+T = A(rows,:)';
+scale = abs(T)'*abs(H(:,cols));
+[i,j] = find(abs(B(rows,cols)) < sqrt(eps)*scale);
+if ~isempty(i)
+    correction = zeros(numel(i),1);
+    for k = 1:numel(i)
+        correction(k) = linearObjectiveValue(0,T(:,i(k)),H(:,cols(j(k))));
+    end
+    B(sub2ind(size(B),reshape(rows(i),[],1),reshape(cols(j),[],1))) = correction;
+end
 
 function empty = emptyLogdetDomain(blocks,F_struc,K)
 % The closed determinant-root model permits a zero root. A nonpositive

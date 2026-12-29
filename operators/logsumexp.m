@@ -76,7 +76,13 @@ end
 
 function df=derivative(x)
 
-z = exp(bsxfun(@minus,x,max(x)));
+if isa(x,'sdpvar')
+    % A symbolic max introduces a kink into an otherwise smooth gradient.
+    % Normalize again in case a large common shift hides the log of the sum.
+    z = exp(x-logsumexp(x));
+else
+    z = exp(bsxfun(@minus,x,max(x)));
+end
 df = bsxfun(@rdivide,z,sum(z));
 function [L, U] = bounds(xL,xU)
 

@@ -2,10 +2,11 @@ function tests = test_operator_numeric_consistency
 tests = functiontests(localfunctions);
 end
 
-function testComplexInverseFunctions(testCase)
+function testComplexElementaryFunctions(testCase)
 x = sdpvar(2,1);
 z = x(1)+1i*x(2);
-for fun = {@asin,@acos,@asinh,@acosh,@atanh}
+for fun = {@asin,@acos,@asinh,@acosh,@atanh, ...
+        @cot,@csc,@sec,@coth,@csch,@sech,@acot,@acsc,@asec,@acoth,@acsch,@asech}
     f = fun{1}(z);
     J = jacobian(f,x);
     for z0 = [.4+.7i,-.6-.3i]
@@ -26,6 +27,60 @@ for fun = {@asin,@acos,@asinh,@acosh,@atanh}
     Z = [z 1i;1i*x(1) -z];
     verifyEqual(testCase,value(fun{1}(Z)'),fun{1}(value(Z))','AbsTol',1e-12);
 end
+end
+
+function testMatrixOperatorArguments(testCase)
+x = sdpvar(1);
+A = diag([x;6]);
+d = eig(A,diag([2 3]));
+assign(x,2);
+verifyEqual(testCase,value(d),[1;2],'AbsTol',1e-12);
+B = [2 1i;-1i 3];
+verifyEqual(testCase,value(eig(A,B)),sort(eig(value(A),B)),'AbsTol',1e-12);
+verifyError(testCase,@()eig(A,diag([1 0])),'YALMIP:eig:InvalidMetric');
+verifyError(testCase,@()eig(A,A),'YALMIP:eig:InvalidMetric');
+verifyError(testCase,@()eig(eye(2),A),'YALMIP:eig:InvalidMetric');
+verifyError(testCase,@()eig(A,eye(3)),'YALMIP:eig:InvalidMetric');
+r = [rank(A);rank(A,.5);rank(A,.1)];
+assign(x,.2);
+verifyEqual(testCase,value(r),[2;1;2]);
+assign(x,.5);
+verifyEqual(testCase,value(r),[2;1;2]);
+assign(x,1);
+verifyEqual(testCase,value(r),[2;2;2]);
+verifyError(testCase,@()rank(A,x),'YALMIP:rank:InvalidTolerance');
+end
+
+function testVectorBlackboxJacobian(testCase)
+x = sdpvar(2,1);
+f = blackbox(x,@(z)z.^2,'derivative',@(z)2*z);
+J = jacobian(f,x);
+assign(x,[1;2]);
+verifyEqual(testCase,value(J),diag([2 4]));
+J = jacobian(f,x);
+assign(x,[3;4]);
+verifyEqual(testCase,value(J),diag([6 8]));
+end
+
+function testSmoothSecondDerivatives(testCase)
+x = sdpvar(1);
+assign(x,1);
+verifyEqual(testCase,value(jacobian((2*x+1)^(-1),x)),-2/9,'AbsTol',1e-12);
+H = jacobian(softplus(x),x,2);
+for t = [-1 0 1]
+    assign(x,t);
+    verifyEqual(testCase,value(H),exp(t)/(1+exp(t))^2,'AbsTol',1e-12);
+end
+z = sdpvar(2,1);
+J = jacobian(logsumexp(z),z);
+assign(z,1e30*[1;1]);
+verifyEqual(testCase,value(J),[.5 .5],'AbsTol',1e-12);
+H = jacobian(gamma(x),x,2);
+assign(x,2);
+verifyEqual(testCase,value(H),psi(1,2)+psi(2)^2,'AbsTol',1e-12);
+assign(x,-.5);
+expected = gamma(-.5)*(pi^2-psi(1,1.5)+psi(1.5)^2);
+verifyEqual(testCase,value(H),expected,'AbsTol',1e-12);
 end
 
 function testPairedSpecialFunctions(testCase)

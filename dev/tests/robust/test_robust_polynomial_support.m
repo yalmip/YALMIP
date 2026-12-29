@@ -74,3 +74,19 @@ sol = optimize([U,t>=u^2*w(2)],t,ops);
 assertEqual(testCase,sol.problem,0,sol.info);
 verifyEqual(testCase,value(t),4,'AbsTol',1e-7);
 end
+
+function testNonPolynomialPowers(testCase)
+sdpvar u v t
+ops = sdpsettings('solver','linprog','verbose',0);
+% Neither a reciprocal nor a ratio is affine in the uncertainty,
+% even when the sum of the exponents is nonpositive.
+for F = {[1<=u<=2,uncertain(u),t==u^(-1)], ...
+        [1<=u<=2,1<=v<=2,uncertain([u;v]),t>=v*u^(-1)]}
+    verifyError(testCase,@() robustify(F{1},t,ops), ...
+        'YALMIP:robustify:NonPolynomialUncertainty');
+end
+% A denominator fixed by the uncertainty set is safe to substitute.
+s = optimize([2<=u<=2,uncertain(u),t==u^(-1)],t,ops);
+assertEqual(testCase,s.problem,0,s.info);
+verifyEqual(testCase,value(t),.5,'AbsTol',1e-7);
+end

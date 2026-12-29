@@ -100,12 +100,26 @@ end
 
 % Solve
 sol = solvesdp(Fnew,obj,sdpsettings(options,'relax',1));
+x_extract = {};
+momentsstructure = [];
+sosout = [];
+% Preserve finite iterates from interrupted or numerically marginal solves.
+% A solver selection or model failure can leave stale values in the session.
+if ~ismember(sol.problem,[0 3 4 5])
+    return
+end
 if ~isempty(nonlinears)
-    assign(nonlinears,value(linears));
+    values = value(linears);
+    if any(~isfinite(values(:)))
+        return
+    end
+    assign(nonlinears,values);
+end
+if nargout<2
+    return
 end
 
 % Construct SOS decompositions if the user wants these
-sosout = [];
 if nargout >= 4 && sol.problem == 0 && options.saveduals
     sosout = momentMultipliers(Fnew,obj,u{end},ulong{end},momentRows,isinequality,sdpConstraints);
 end
@@ -114,18 +128,18 @@ end
 % M{end} = M_original;
 for i = 1:k+1
     moments{i} = relaxdouble(M{i});
+    if any(~isfinite(moments{i}(:)))
+        return
+    end
 end
 
-% Extract solutions if possible (at-least fesible and unbounded)
+% Extract solutions from the moment matrices.
 momentsstructure.moment  = moments;
 momentsstructure.x       = x;
 momentsstructure.monomials = u{k};
 momentsstructure.n       = n;
 momentsstructure.d       = max(1,ceil(max(deg)/2));
-x_extract = {};
-if nargout>=2 & ~(sol.problem == 1 | sol.problem == 2)
-    x_extract = extractsolution(momentsstructure,options);
-end
+x_extract = extractsolution(momentsstructure,options);
 
 function sosout = momentMultipliers(Fnew,obj,u,ulong,rows,isinequality,sdpConstraints)
 sosout = [];

@@ -19,6 +19,9 @@ function output = bmibnb(p)
 %
 % bmibnb.target         - Exit if upper bound<=target [double (-inf)]
 % bmibnb.lowertarget    - Exit if lower bound>=target [double ( inf)]
+%                         A finite target can be reached without finding
+%                         a feasible point (code 8). Use -inf to stop at
+%                         the first feasible point.
 %
 % bmibnb.branchmethod   - Node selection ['maxvol' | 'best-estimate' | 'best' ('best')]
 % bmibnb.branchrule     - Branch position ['omega' | 'bisect' ('omega')]
@@ -159,6 +162,17 @@ p.counter.heuristics = 0;
 % Extend partially specified initials
 % *************************************************************************
 p = completeInitial(p);
+
+% Keep the original continuous LP to confirm unboundedness if the search
+% stalls. A lower solver can see a relaxation with rows removed later.
+originalLP = [];
+if ~any(p.variabletype) && isempty(p.evalMap) && ~nnz(p.Q) && ...
+        isempty(p.binary_variables) && isempty(p.integer_variables) && ...
+        isempty(p.semicont_variables) && isempty(p.K.sos.type) && ...
+        isequal(p.K.m,0) && size(p.F_struc,1)==p.K.f+p.K.l && ...
+        (isempty(p.lb) || any((p.c>0 & p.lb==-inf) | (p.c<0 & p.ub==inf)))
+    originalLP = p;
+end
 
 % *************************************************************************
 % Some preprocessing to put the model in a better format
@@ -581,8 +595,12 @@ if p.feasible
         % ********************************
         % ADJUST DIAGNOSTICS
         % ********************************
-        if isinf(upper) && problem == 0
-            problem = 1;
+        if isinf(upper) && lower~=inf && problem==0
+            % Reaching the lower target with live nodes does not prove
+            % infeasibility. No primal point is available to return.
+            problem = 8;
+            x_min(:) = nan;
+            History.solutions = [];
         end
         % A target can stop the search with an unbounded relaxation.
         % Only a certified ray in the original problem warrants code 2.
@@ -592,6 +610,18 @@ if p.feasible
         end
         if isinf(lower) & (lower>0) && problem == 0
             problem = 1;
+        end
+        if problem==5 && lower==-inf && ~isempty(originalLP) && ...
+                toc(timing.total)<p.options.bmibnb.maxtime
+            originalLP.solver = originalLP.solver.lowersolver;
+            originalLP = adjustMaxTime(originalLP,p.options.bmibnb.maxtime,toc(timing.total));
+            tstart = tic;
+            check = feval(originalLP.solver.call,originalLP);
+            timing.lowersolve = timing.lowersolve + toc(tstart);
+            counter.lowersolved = counter.lowersolved+1;
+            if check.problem==2
+                problem = 2;
+            end
         end
     end
 else

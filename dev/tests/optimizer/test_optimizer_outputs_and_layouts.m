@@ -136,6 +136,22 @@ P = optimizer(x==a,x,lpOptions(),a,reshape(x*(1:8),[2 2 2]));
 verifyEqual(testCase,P{[1 2]},[M 2*M]);
 end
 
+function testCellMatrix(testCase)
+p = sdpvar(4,1);
+z = sdpvar(1);
+P = optimizer([-1<=p<=1,z==sum(p)],z,lpOptions(), ...
+    {p(1) p(3);p(2) p(4)},{z p(3);p(2) p(4)});
+[v,s] = P({1 1;1 1});
+assertEqual(testCase,s,0);
+verifyEqual(testCase,cell2mat(v),[4 1;1 1],'AbsTol',1e-8);
+[v,s] = P({1 -1;0 .5});
+assertEqual(testCase,s,0);
+verifyEqual(testCase,cell2mat(v),[.5 -1;0 .5],'AbsTol',1e-8);
+[v,s] = P({1 1;1 NaN});
+verifyEqual(testCase,s,-10);
+verifyEqual(testCase,cell2mat(v),nan(2));
+end
+
 function ops = lpOptions()
 ops = sdpsettings('solver','linprog','verbose',0);
 end
