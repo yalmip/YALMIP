@@ -80,6 +80,68 @@ for field = {'gaptol','prunetol'}
 end
 end
 
+function testLowerTarget(testCase)
+b = binvar(1);
+sdpvar t
+F = [0<=t,t<=.4+.1*b,t<=b];
+obj = .2*b-t;
+ops = settings();
+ops.bnb.maxiter = 1;
+ops.bnb.lowertarget = -.36;
+sol = optimize(F,obj,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(sol.solveroutput.solved_nodes,1);
+testCase.verifyEqual(sol.solveroutput.lower,-16/45,'AbsTol',1e-9);
+testCase.verifyEqual(sol.solveroutput.upper,value(obj),'AbsTol',1e-9);
+ops.bnb.lowertarget = -.35;
+sol = optimize(F,obj,ops);
+testCase.verifyEqual(sol.problem,3,sol.info);
+% The zero seed already supplies a feasible solution.
+ops.bnb.lowertarget = -inf;
+sol = optimize(F,obj,ops);
+testCase.assertEqual(sol.problem,0,sol.info);
+testCase.verifyEqual(sol.solveroutput.solved_nodes,0);
+testCase.verifyGreaterThanOrEqual(min(check(F)),-1e-9);
+end
+
+function testLowerTargetWithoutIncumbent(testCase)
+% A bound on the relaxation gives no information about the existence of
+% an integer-feasible point. The odd cycle needs branching to rule it out.
+b = binvar(3,1);
+F = [b(1)+b(2)==1,b(2)+b(3)==1,b(1)+b(3)==1];
+ops = settings();
+ops.bnb.maxiter = 1;
+ops.bnb.lowertarget = 1;
+sol = optimize(F,sum(b),ops);
+testCase.assertEqual(sol.problem,8,sol.info);
+testCase.verifyGreaterThanOrEqual(sol.solveroutput.lower,1);
+testCase.verifyEqual(sol.solveroutput.upper,inf);
+testCase.verifyTrue(all(isnan(value(b))));
+ops.bnb.lowertarget = -inf;
+sol = optimize(F,sum(b),ops);
+testCase.verifyEqual(sol.problem,3,sol.info);
+ops.bnb.maxiter = 10;
+sol = optimize(F,sum(b),ops);
+testCase.verifyEqual(sol.problem,1,sol.info);
+end
+
+function testZeroGapWithObjectiveOffset(testCase)
+% The best packing is items 2, 4 and 8. The default stack tolerance
+% must not override an explicit zero gap on a shifted objective.
+x = binvar(8,1);
+F = [3 6 8 10 13 14 17 20]*x<=36;
+obj = -[5 9 10 14 18 21 24 31]*x/2;
+ops = settings();
+ops.bnb.gaptol = 0;
+for offset = [0 1e8 -1e8]
+    sol = optimize(F,offset+obj,ops);
+    testCase.assertEqual(sol.problem,0,sol.info);
+    testCase.verifyEqual(value(obj),-27,'AbsTol',1e-8);
+    testCase.verifyEqual(sol.solveroutput.lower,offset-27,'AbsTol',1e-8);
+    testCase.verifyEqual(sol.solveroutput.upper,offset-27,'AbsTol',1e-8);
+end
+end
+
 function testRoundingChangesObjective(testCase)
 % Rounding the root assignment from 0.9999994 to 1 is feasible, but
 % raises the objective from about -0.6 to 0. The best integer cost is -0.5.

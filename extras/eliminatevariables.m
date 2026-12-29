@@ -31,6 +31,10 @@ if ~isempty(model.semicont_variables)
     end
 end
 
+% A new objective in reduced coordinates starts a new accumulation.
+if isfield(model,'scenarioResidual')
+    model = rmfield(model,'scenarioResidual');
+end
 rmvmonoms = model.rmvmonoms;
 newmonomtable = model.newmonomtable;
 
@@ -554,7 +558,15 @@ for i = 1:numel(model.evalMap)
             p = value(loc(:));
         end
         if isfield(map,'parameterBasis')
-            p = map.parameterBasis*[1;p];
+            B = map.parameterBasis;
+            if isfield(map,'parameterFixed')
+                p = [p(:);map.parameterFixed];
+            end
+            if isreal(B) && isreal(p)
+                p = stableAffineRows(B(:,1),B(:,2:end),p);
+            else
+                p = B*[1;p];
+            end
         end
         if isscalar(p) && numel(map.arg)==2
             result = feval(map.fcn,p);
@@ -597,9 +609,17 @@ for i = 1:numel(model.evalMap)
             B(:,2:end) = B(:,2:end)*spdiags(gain,0,numel(gain),numel(gain));
             map.parameterPowers(:,fixed) = [];
         else
+            % Move fixed columns to the tail. Folding them into a single
+            % constant now can lose a residual exposed on a later call.
             cols = 1+find(fixed);
-            B(:,1) = B(:,1)+B(:,cols)*value(loc(fixed));
+            known = value(loc(fixed));
+            if isfield(map,'parameterFixed')
+                known = [map.parameterFixed;known(:)];
+            end
+            map.parameterFixed = known(:);
+            assigned = B(:,cols);
             B(:,cols) = [];
+            B = [B assigned];
         end
         map.variableIndex(fixed) = [];
         map.parameterBasis = B;

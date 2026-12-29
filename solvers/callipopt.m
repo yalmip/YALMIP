@@ -63,10 +63,7 @@ if ~isempty(model.lb)
 end
 
 global sdpLayer
-sdpLayer.nullVectors = cell(length(model.K.s),1);
 sdpLayer.eigenVectors = cell(length(model.K.s),1);
-sdpLayer.oldGradient = cell(length(model.K.s),1);
-sdpLayer.reordering  = cell(length(model.K.s),1);
 
 sdpLayer.n = sdpConstraintCount;
 

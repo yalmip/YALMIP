@@ -56,6 +56,35 @@ verifyEqual(testCase,s,[0 -10 -10 0]);
 verifyEqual(testCase,v,[1 nan nan cos(log(2))],'AbsTol',1e-7);
 end
 
+function testMultiOutputParameterCallback(testCase)
+sdpvar p q t
+ops = sdpsettings('solver','linprog','verbose',0);
+d = eig(diag([p;2;3;4]));
+P = optimizer(t>=d,t,ops,p,t);
+[v,s] = P{[1 5]};
+verifyEqual(testCase,s,[0 0]);
+verifyEqual(testCase,v,[4 5],'AbsTol',1e-7);
+% A partial assignment leaves the whole callback pending.
+d = eig(diag([p;q]));
+P = optimizer(t>=d,t,ops,{p,q},t);
+R = P{[],3};
+verifyEqual(testCase,[P{2,3} R{2} R{4}],[3 3 4],'AbsTol',1e-7);
+end
+
+function testParameterCallbackCancellation(testCase)
+p = sdpvar(3,1);
+sdpvar q x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer(x==sin([1e16 1 -1e16]*p+q),x,ops,{p,q},x);
+R = P{ones(3,1),[]};
+verifyEqual(testCase,[P{ones(3,1),0} R{0}],sin([1 1]),'AbsTol',1e-7);
+P = optimizer(x==sin(sum(p)),x,ops,{p(1),p(2),p(3)},x);
+R = P{1e16,1,[]};
+S = P{1e16,[],[]};
+T = S{1,[]};
+verifyEqual(testCase,[R{-1e16} T{-1e16}],sin([1 1]),'AbsTol',1e-7);
+end
+
 function testNestedParameterProducts(testCase)
 sdpvar a b x
 ops = sdpsettings('solver','linprog','verbose',0);
@@ -429,6 +458,43 @@ for group = {left,right}
     verifyEqual(testCase,actual.f,expected.f,'AbsTol',1e-10);
     verifyEqual(testCase,actual.c,expected.c,'AbsTol',1e-10);
     verifyEqual(testCase,actual.Q,expected.Q,'AbsTol',1e-10);
+end
+end
+
+function testCancellingScenarioMeans(testCase)
+sdpvar p x
+ops = sdpsettings('solver','linprog','verbose',0);
+P = optimizer(0<=x<=1,p*x+p,ops,p,x);
+A = P{1e16,'nosolve'};
+B = P{-1,'nosolve'};
+C = P{-1e16,'nosolve'};
+D = P{.5,'nosolve'};
+for group = {[A B C D],[A C B D],[[A B] [C D]]}
+    R = group{1};
+    m = R.model;
+    verifyEqual(testCase,m.f,-.125);
+    verifyEqual(testCase,full(m.c),-.125);
+    verifyEqual(testCase,R{[]},1,'AbsTol',1e-7);
+end
+sdpvar q
+P = optimizer([0<=x,x<=q],p*x,ops,{p,q},x);
+AB = [P{1e16,[]} P{-1,[]}];
+R = [AB{1,'nosolve'} P{-1e16,1,'nosolve'} P{.5,1,'nosolve'}];
+verifyEqual(testCase,R{[]},1,'AbsTol',1e-7);
+end
+
+function testSparseQuadraticScenarioMeans(testCase)
+x = sdpvar(5,1);
+p = sdpvar(1);
+P = optimizer(0<=x<=1,p*(x'*x),sdpsettings('solver','quadprog','verbose',0),p,x);
+A = P{1e16,'nosolve'};
+B = P{1,'nosolve'};
+C = P{-1e16,'nosolve'};
+D = P{-.5,'nosolve'};
+for group = {[A B C D],[[A B] [C D]]}
+    m = group{1}.model;
+    verifyTrue(testCase,issparse(m.Q));
+    verifyEqual(testCase,m.Q,.125*speye(5));
 end
 end
 

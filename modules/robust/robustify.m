@@ -166,8 +166,14 @@ if (all(strcmp(Uncertainty.uncertaintyTypes,'2-norm')) | all(strcmp(Uncertainty.
     F_robust = F_robust + F_sprocedure;
 end
 
-% There might still be nonlinearities left in the model. These have to be
-% removed. We remove all terms with w-degree larger than 1
+% Match polynomial identities on the affine hull before eliminating
+% higher powers. For example, w1^2 and w2^2 coincide when w1 = w2.
+if Uncertainty.Zmodel.K.f && ~isempty(UncertainModel.F_xw) && any(is(UncertainModel.F_xw,'equality'))
+    [UncertainModel.F_xw,F_match] = filter_affine_identities(UncertainModel.F_xw,w,Uncertainty.Zmodel);
+    F_robust = F_robust + F_match;
+end
+
+% Remove remaining terms with w-degree larger than 1.
 [UncertainModel.F_xw,F_elimination] = filter_eliminatation(UncertainModel.F_xw,w,1,ops);
 F_robust = F_robust + F_elimination;
 

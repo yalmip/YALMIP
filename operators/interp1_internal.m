@@ -35,6 +35,9 @@ switch class(varargin{1})
             method = 'linear';
         elseif any(strcmpi(method,{'milp','sos2'}))
             method = 'linear';
+        elseif nargin>=5 && ~isempty(varargin{5})
+            varargout{1} = interp1(xi,yi,x,method,varargin{5});
+            return
         end
         varargout{1} = interp1(xi,yi,x,method);
         
@@ -106,9 +109,15 @@ switch class(varargin{1})
                 Model = [];
                 operator = [];
             else
-                Model = [min(xi) <= varargin{3} <= max(xi)];
                 operator = struct('convexity','none','monotonicity','none','definiteness','none','model','callback');
-                operator.bounds = interpolationBounds(xi,yi,method);
+                % Explicit extrapolation extends the domain beyond the
+                % knots, where the interpolation bounds no longer apply.
+                if isempty(dyi) || isequaln(dyi,NaN)
+                    Model = [min(xi) <= x <= max(xi)];
+                    operator.bounds = interpolationBounds(xi,yi,method);
+                else
+                    Model = [];
+                end
             end
         end
         

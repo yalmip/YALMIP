@@ -184,7 +184,10 @@ profile.objectiveCounts = struct('entries',0,'init_seconds',0,'seconds',0, ...
 profile.objectiveSpectrum = struct('entries',0,'classes',0,'init_seconds',0, ...
     'lifts',0,'closed',0,'seconds',0,'max_lift',0,'reason','not attempted');
 
-while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(node) && (etime(clock,bnbsolvertime) < p.options.bnb.maxtime) && (solved_nodes < p.options.bnb.maxiter) && (isinf(lower) || gap>p.options.bnb.gaptol)
+targetMet = meetsTarget(upper,lower,p.options.bnb);
+while ~targetMet && unknownErrorCount < 10 && ~isempty(node) && ...
+        etime(clock,bnbsolvertime) < p.options.bnb.maxtime && ...
+        solved_nodes < p.options.bnb.maxiter && (~isfinite(gap) || gap>p.options.bnb.gaptol)
          
     % ********************************************
     % ASSUME THAT WE WON'T FATHOME
@@ -558,9 +561,8 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             accept = isreal(trial) && all(isfinite(trial)) && checkfeasiblefast(p,trial,p.options.bnb.feastol);
             if accept && ~unboundedRelaxation
                 incumbentCost = computecost(p.f,p.c,p.Q,trial,p);
-                scale = 1e-3 + abs(cost) + abs(incumbentCost);
                 accept = isfinite(incumbentCost) && ...
-                    abs(incumbentCost-cost) <= p.options.bnb.gaptol*scale;
+                    bnbRelativeGap(incumbentCost,cost) <= p.options.bnb.gaptol;
             end
             if accept
                 if p.options.bnb.round
@@ -829,6 +831,7 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     % Round only the relaxation lower bound, after extracting any integer
     % incumbent. A small cached superset of discrete costs accounts for
     % repeated real coefficients without modifying the model or its costs.
+    lifted = false;
     if keep_digging && output.problem == 0 && isfinite(upper) && isfinite(cost)
         if ~objectiveSpectrumAttempted
             [objectiveSpectrum,spectrumInfo] = bnbInitObjectiveSpectrum(objectiveSpectrumModel,upper);
@@ -853,15 +856,19 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
             profile.objectiveSpectrum.seconds = profile.objectiveSpectrum.seconds+toc(spectrumTimer);
             profile.objectiveSpectrum.lifts = profile.objectiveSpectrum.lifts+(cost>oldCost+1e-8);
             profile.objectiveSpectrum.max_lift = max(profile.objectiveSpectrum.max_lift,cost-oldCost);
-            profile.objectiveSpectrum.closed = profile.objectiveSpectrum.closed+ ...
-                (oldCost<=upper*(1-p.options.bnb.gaptol) && cost>upper*(1-p.options.bnb.gaptol));
+            lifted = cost>oldCost;
         end
     end
     % Stop digging if it won't give sufficient improvement anyway
     % **************************************
-    if cost>upper*(1-p.options.bnb.gaptol) || p.feasible == 0
-        if keep_digging && p.feasible && cost < upper
+    boundMet = isfinite(upper) && (cost>=upper || ...
+        (isfinite(cost) && bnbRelativeGap(upper,cost)<=p.options.bnb.gaptol));
+    if keep_digging && (~p.feasible || boundMet)
+        if p.feasible && cost < upper
             prunedLower = min(prunedLower,cost);
+        end
+        if lifted && p.feasible && oldCost<upper && bnbRelativeGap(upper,oldCost)>p.options.bnb.gaptol
+            profile.objectiveSpectrum.closed = profile.objectiveSpectrum.closed+1;
         end
         keep_digging = 0;
         if output.problem ~=1
@@ -955,13 +962,11 @@ while ~(upper <= p.options.bnb.target) && unknownErrorCount < 10 && ~isempty(nod
     end
     
     % Close current and proceed to next if gap large
-    gap = abs((upper-lower)/(1e-3+abs(upper)+abs(lower)));
+    gap = bnbRelativeGap(upper,lower);
+    targetMet = meetsTarget(upper,lower,p.options.bnb);
     [node,stack,NodeSelector] = pull(stack,p.options.bnb.method,x_min,upper,NodeSelector);
     if ~isempty(node)
         p = copyNode(p,node);
-    end
-    if isnan(gap)
-        gap = inf;
     end
     History.lower = [History.lower  lower];
     History.upper = [History.upper upper];
@@ -1023,10 +1028,19 @@ elseif isempty(node)
     if isinf(upper)
         diagnostics = 1;
     end
-elseif upper > p.options.bnb.target && gap > p.options.bnb.gaptol
-    % A live node remains and neither stopping criterion has been met.
+elseif targetMet && isinf(upper)
+    % A finite lower target with live nodes does not certify feasibility.
+    diagnostics = 8;
+    x_min = nan(size(p.c));
+elseif ~targetMet && (~isfinite(gap) || gap > p.options.bnb.gaptol)
+    % A live node remains and no stopping criterion has been met.
     diagnostics = 3;
 end
+
+function met = meetsTarget(upper,lower,options)
+% As in BMIBNB, -Inf requests the first feasible solution.
+met = (isfinite(upper) && (upper<=options.target || options.lowertarget==-inf)) || ...
+    (isfinite(lower) && isfinite(options.lowertarget) && lower>=options.lowertarget);
 
 function problem = confirmUnbounded(lowersolver,relaxed,p,x)
 % An integer-feasible point and an improving LP ray suffice for a MILP:

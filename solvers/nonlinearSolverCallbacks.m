@@ -1,7 +1,7 @@
 function [obj,con,cl,cu] = nonlinearSolverCallbacks(model)
 % BARON and SCIP-NL trace scalar MATLAB operations on their own variables.
 % Expand the same expression for the objective and each nonlinear row.
-terms = expressionTable(model);
+[terms,callbacks] = expressionTable(model);
 parts = linearTerms(model.c,terms);
 if nnz(model.Q)
     [i,j,q] = find(triu(model.Q) + tril(model.Q,-1).');
@@ -22,7 +22,7 @@ end
 if isempty(parts)
     obj = [];
 else
-    obj = str2func(['@(x)' strjoin(parts,'+')]);
+    obj = makeCallback(strjoin(parts,'+'),callbacks);
 end
 
 cu = full([model.bnonlinineq;model.bnonlineq]);
@@ -44,11 +44,22 @@ else
             rows{k} = strjoin(parts,'+');
         end
     end
-    con = str2func(['@(x)[' strjoin(rows,';') ']']);
+    con = makeCallback(['[' strjoin(rows,';') ']'],callbacks);
 end
 end
 
-function terms = expressionTable(model)
+function fun = makeCallback(expression,callbacks)
+if isempty(callbacks)
+    fun = str2func(['@(x)' expression]);
+else
+    % Keep function handles (and captured data) out of the expression text.
+    evaluate = str2func(['@(x,ops)' expression]);
+    fun = @(x)evaluate(x,callbacks);
+end
+end
+
+function [terms,callbacks] = expressionTable(model)
+callbacks = {};
 % Follow the dependency order, including multi-output batches of unary
 % operators. A single output with several arguments is a vector reduction.
 terms = cell(1,numel(model.c));
@@ -93,6 +104,10 @@ for level = 1:numel(model.evaluation_scheme)
             end
         else
             map = model.evalMap{k};
+            if numel(map.computes)>1 && numel(map.variableIndex)~=numel(map.computes)
+                error('YALMIP:nonlinearSolverCallbacks:UnsupportedOperator', ...
+                    'Cannot trace the multiple outputs of %s in BARON or SCIP-NL.',map.fcn);
+            end
             for t = 1:numel(map.computes)
                 out = map.computes(t);
                 idx = map.variableIndex;
@@ -104,7 +119,10 @@ for level = 1:numel(model.evaluation_scheme)
                 else
                     args = box(idx,:);
                 end
-                terms{out} = operatorExpression(map,terms(idx),args);
+                [terms{out},handler] = operatorExpression(map,terms(idx),args,k);
+                if ~isempty(handler)
+                    callbacks{k} = handler;
+                end
                 if needed(out)
                     ranges(out,:) = operatorRange(map,ranges(idx,:));
                 end
@@ -139,7 +157,8 @@ catch
 end
 end
 
-function s = operatorExpression(map,a,box)
+function [s,handler] = operatorExpression(map,a,box,k)
+handler = [];
 switch map.fcn
     case 'complex_elementwise_internal'
         % Packing the two real inputs alone would discard the elementary
@@ -209,10 +228,26 @@ switch map.fcn
         s = ['sqrt(' a{1} ')'];
     case 'cabs'
         s = ['abs(' a{1} ')'];
-    case 'slog'
-        s = ['log(1+' a{1} ')'];
-    case 'slogfrac'
-        s = ['log(1+' a{1} '/' a{2} ')'];
+    case {'slog','slogfrac'}
+        handler = @shiftedLog;
+        s = sprintf('ops{%d}(%s)',k,strjoin(a,','));
+    case {'gammainc_a','gammainc_x'}
+        fixed = map.arg{2};
+        if strcmp(map.fcn,'gammainc_a')
+            handler = @(v)gammainc(fixed,v);
+        else
+            handler = @(v)gammainc(v,fixed);
+        end
+        s = sprintf('ops{%d}(%s)',k,a{1});
+    case 'blackbox'
+        handler = map.arg{2};
+        s = sprintf('ops{%d}([%s])',k,strjoin(a,';'));
+    case 'quadratic_over_affine_expanded'
+        pieces = cell(1,numel(a)-1);
+        for j = 1:numel(pieces)
+            pieces{j} = ['(' a{j} ')^2'];
+        end
+        s = ['((' strjoin(pieces,'+') ')/(' a{end} '))'];
     case 'pexp'
         if all(box(1,:)==0) && box(2,2)<=0
             s = '0';
@@ -228,12 +263,33 @@ switch map.fcn
     case 'atan2_internal'
         s = ['atan2(' a{1} ',' a{2} ')'];
     otherwise
+        if numel(map.arg)>2
+            error('YALMIP:nonlinearSolverCallbacks:UnsupportedOperator', ...
+                'Cannot trace the additional arguments of %s in BARON or SCIP-NL.',map.fcn);
+        end
         if numel(a)>1
             arg = ['[' strjoin(a,';') ']'];
         else
             arg = a{1};
         end
         s = [map.fcn '(' arg ')'];
+end
+end
+
+function y = shiftedLog(x,b)
+% Solver tracing objects implement log and elementary arithmetic. At
+% numerical evaluation use the stable kernels, even for tiny ratios.
+if nargin==2
+    if isnumeric(x) && isnumeric(b)
+        y = slogfrac([x;b]);
+        return
+    end
+    x = x/b;
+end
+if isnumeric(x) || ismethod(x,'log1p')
+    y = log1p(x);
+else
+    y = log(1+x);
 end
 end
 

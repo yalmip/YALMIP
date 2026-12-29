@@ -5,7 +5,11 @@ switch class(varargin{1})
     case 'sdpvar'
         narginchk(1,2);
         if nargin==1
-            varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+            if isreal(varargin{1})
+                varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+            else
+                varargout{1} = exp(log(2)*varargin{1});
+            end
         else
             varargout{1} = scaleByExponent(varargin{1},varargin{2});
         end

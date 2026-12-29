@@ -373,6 +373,13 @@ while any(pending)
     before = count;
     for i = find(pending)
         map = maps{i};
+        % Multi-output operators have a map per result, each computing
+        % the whole group. Schedule the group only once for substitution.
+        % Decision-dependent maps stay in the solver's original format.
+        if ~isempty(map.computes) && all(known(map.computes))
+            pending(i) = false;
+            continue
+        end
         if ~all(known(map.variableIndex))
             arg = map.arg{map.argumentIndex};
             [found,indices] = ismember(getvariables(arg),model.used_variables);

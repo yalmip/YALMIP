@@ -36,7 +36,10 @@ p = varargin{2};
 % Backwards compatibility (this should really be done in another command)
 % This code is probably only used in solvemoment
 if isa(x,'double')
-    varargout{1} = any(full(p.basis(:,1)));
+    % A numeric value can only match a constant entry. The offset in
+    % an affine expression such as x+1 is not an entry of its own.
+    constant = ~any(p.basis(:,2:end),2);
+    varargout{1} = ismember(x,full(p.basis(constant,1)));
     return
 end
 
@@ -44,9 +47,9 @@ if isa(x,'sdpvar') & isa(p,'sdpvar')
     if numel(x) > 1
         d = size(x);
         x = reshape(x,[],1);
-        YESNO = [];
+        YESNO = false(numel(x),1);
         for i = 1:length(x)
-            YESNO = [YESNO;ismember(subsref(x,struct('type','()','subs',{{i}})),p)];
+            YESNO(i) = ismember(extsubsref(x,i),p);
         end
         varargout{1} = reshape(YESNO,d);        
     else

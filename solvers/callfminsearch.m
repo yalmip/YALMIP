@@ -23,11 +23,11 @@ end
 
 switch options.verbose
     case 0
-        options.fmincon.Display = 'off';
+        options.fminsearch.Display = 'off';
     case 1
-        options.fmincon.Display = 'final';
+        options.fminsearch.Display = 'final';
     otherwise
-        options.fmincon.Display = 'iter';
+        options.fminsearch.Display = 'iter';
 end
 
 % Do some pre-calc to be used in calls from fmincon
@@ -65,14 +65,9 @@ showprogress('Calling FMINSEARCH',options.showprogress);
 
 % Precalc for the callbacks
 model = setup_fmincon_params(model);
-if (model.SimpleQuadraticObjective | model.SimpleNonlinearObjective) & isempty(model.evalMap)
-    options.fmincon.GradObj = 'on';    
-end
-
-fun = @(x,m)fmincon_fun(x,m);
 
 solvertime = tic;
-[xout,fmin,flag,output] = fminsearch(@(x)fun(x,model),x0,options.fminsearch);
+[xout,fmin,flag,output] = fminsearch(@(x)fmincon_fun(x,model),x0,options.fminsearch);
 solvertime = toc(solvertime);
 
 if isempty(nonlinearindicies)
@@ -85,16 +80,15 @@ else
     x = x(1:length(c));
 end
 
-problem = 0;
-
-% Internal format for duals
 D_struc = [];
-
-% Check, currently not exhaustive...
-if flag==0
-    problem = 3;
-else
+if flag>0
     problem = 0;
+elseif flag==0
+    problem = 3;
+elseif flag==-1
+    problem = 16;
+else
+    problem = 5;
 end
 
 % Save all data sent to solver?
@@ -113,7 +107,6 @@ if options.savesolveroutput
     solveroutput.fmin = fmin;
     solveroutput.flag = flag;
     solveroutput.output=output;
-    solveroutput.lambda=lambda;
 else
     solveroutput = [];
 end

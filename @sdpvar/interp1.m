@@ -1,13 +1,13 @@
 function varargout = interp1(varargin)
 
+if nargin < 4
+    varargin{4} = 'linear';
+end
+
 switch class(varargin{3})
 
     case 'sdpvar'   
                 
-        if nargin < 4
-            varargin{4} = 'linear';
-        end
-        
         if nargin < 5
             varargin{5} = [];
         end        
@@ -108,50 +108,25 @@ switch class(varargin{3})
         varargout{1} = yalmip('define','interp1_internal',varargin{[3 1 2 4 5]});   
      
     case 'double'
-        if isa(varargin{1},'double') && isa(varargin{2},'sdpvar')             
-            % User is trying to do nonlinear programming where the knot
-            % function values in an interpolant are free variables
-            zi = varargin{3};
-            [n,m] = size(zi);
-            if n*m == 1
-                varargout{1} = yalmip('define','interp1_nonlinear',varargin{1},varargin{2},varargin{3},varargin{4});
-            else
-                out = [];
-                zi = reshape(zi,1,n*m);
-                for i = 1:n*m
-                    Y.type = '()';
-                    Y.subs{1} = 1;
-                    Y.subs{2} = i;
-                    zij = subsref(zi,Y);
-                    out = [out  yalmip('define','interp1_nonlinear',varargin{1},varargin{2},zij,varargin{4})];
-                end
-                varargout{1} = reshape(out,n,m);
-            end
-
-                            
-        elseif isa(varargin{1},'sdpvar') && isa(varargin{2},'sdpvar') 
-            % User is trying to do nonlinear programming where the knot
-            % function values and locations in an interpolant are free variables
-            
-            zi = varargin{3};
-            [n,m] = size(zi);
-            if n*m == 1
-                varargout{1} = yalmip('define','interp1_nonlinear',[varargin{1},varargin{2}],[],varargin{3},varargin{4});
-            else
-                out = [];
-                zi = reshape(zi,1,n*m);
-                for i = 1:n*m
-                    Y.type = '()';
-                    Y.subs{1} = 1;
-                    Y.subs{2} = i;
-                    zij = subsref(zi,Y);
-                    out = [out   yalmip('define','interp1_nonlinear',[varargin{1},varargin{2}],[],zij,varargin{4})];
-                end
-                varargout{1} = reshape(out,n,m);
-            end            
-        else
-            error('SDPVAR/INTERP1 called with strange arguments!');    
+        % Fixed queries with symbolic knot values or locations. Pack
+        % both vectors in a single callback input when locations vary.
+        if min(size(varargin{1}))~=1 || min(size(varargin{2}))~=1 || numel(varargin{1})~=numel(varargin{2})
+            error('YALMIP:interp1:InvalidGrid','Supply one value per interpolation knot.');
         end
+        % Matching orientations also keep the normalization equality
+        % conformable when fixed knots have affine symbolic values.
+        varargin{1} = reshape(varargin{1},[],1);
+        varargin{2} = reshape(varargin{2},[],1);
+        if isa(varargin{1},'sdpvar')
+            varargin{1} = [varargin{1};varargin{2}];
+            varargin{2} = [];
+        end
+        zi = varargin{3};
+        out = cell(numel(zi),1);
+        for i = 1:numel(zi)
+            out{i} = yalmip('define','interp1_nonlinear',varargin{1},varargin{2},zi(i),varargin{4:end});
+        end
+        varargout{1} = reshape(vertcat(out{:}),size(zi));
         
     otherwise
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);

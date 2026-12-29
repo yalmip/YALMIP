@@ -48,11 +48,12 @@ switch class(varargin{1})
 
         if min(size(varargin{1}))>1
             x = varargin{1};
-            y = [];
+            y = cell(1,size(x,2));
             for i = 1:size(x,2)
-                y = [y yalmip('define',mfilename,x(:,i))];
+                % A constant column has no variable for a callback.
+                y{i} = logsumexp(x(:,i));
             end
-            varargout{1} = y;   
+            varargout{1} = horzcat(y{:});
         elseif max(size(varargin{1}))==1
             varargout{1} = varargin{1};
         else

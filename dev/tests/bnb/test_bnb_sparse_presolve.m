@@ -45,6 +45,40 @@ q = presolve_impliedintegers_from_equalities(p);
 testCase.verifyEmpty(q.implied_integers);
 end
 
+function testBinaryForcingRows(testCase)
+p = emptyNumericalModel;
+p.feasible = 1;
+p.K.f = 1;
+p.K.l = 7;
+p.K.q = 2;
+p.binary_variables = [1 2 4 5];
+% Ignore equality and cone rows, nonzero constants, nonunit coefficients,
+% and rows involving the continuous variable 3. Row 7 matches both signs.
+p.F_struc = sparse([0  1 -1  0  0  0; ...
+                    0 -1  1  0  1  0; ...
+                    0  0 -1  0  1 -1; ...
+                    1  1 -1  0  0  0; ...
+                    0  1 -2  0  0  0; ...
+                    0  0  1 -1  0  0; ...
+                    0  0  0  0 -1  1; ...
+                    0  1  0  0  0  0; ...
+                    0  0  1  0 -1  0; ...
+                    0 -1  1  0  0  0]);
+q = presolve_upforce(presolve_downforce(p));
+testCase.verifyEqual(q.upForce,{struct('forcing',1,'forced',[2 4]), ...
+    struct('forcing',4,'forced',5)});
+testCase.verifyEqual(q.downForce,{struct('forcing',4,'forced',[2 5]), ...
+    struct('forcing',5,'forced',4),struct('forcing',1,'forced',zeros(1,0))});
+p.K.l = 1;
+q = presolve_upforce(presolve_downforce(p));
+testCase.verifyEqual(q.upForce,{struct('forcing',1,'forced',[2 4])});
+testCase.verifyEmpty(q.downForce);
+p.binary_variables = 1;
+q = presolve_upforce(presolve_downforce(p));
+testCase.verifyEmpty(q.upForce);
+testCase.verifyEmpty(q.downForce);
+end
+
 function testDiagonalBoundsAcrossBlocks(testCase)
 p = emptyNumericalModel;
 p.K.f = 1;

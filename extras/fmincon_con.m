@@ -66,6 +66,7 @@ end
 if any(model.K.s)
     top = startofSDPCone(model.K);
     invariantSpectralAlgorithm = isInvariantSpectralAlgorithm(model.options.slayer.algorithm);
+    spectra = cell(length(model.K.s),2);
     for i = 1:length(model.K.s)
         n = model.K.s(i);
         X = model.F_struc(top:top+n^2-1,:)*[1;xevaled];
@@ -74,12 +75,14 @@ if any(model.K.s)
             blockg = sdpLayerProjectorOracle(X,[],model.options.slayer.algorithm,sdpLayer.n(i),model.options.slayer.clustertol,model.options.slayer.p);
             g = [g;blockg];
         else
-            [eigenvectors,eigenvalues] = eig(X);
-            eigenvalues = diag(eigenvalues);
+            % Values and gradients must refer to the same eigensystem.
+            [spectra{i,1},D] = eig(X);
+            eigenvalues = diag(D);
+            spectra{i,2} = eigenvalues;
             if strcmpi(model.options.slayer.algorithm,'convex') || isequal(model.options.slayer.algorithm,1)
                 eigenvalues = cumsum(eigenvalues);
             end
-            % These will reordered later
+            % Keep eigenvalue order for both value and Jacobian calls.
             g = [g;-eigenvalues(1:sdpLayer.n(i))];
         end
         top = top + n^2;
@@ -92,7 +95,7 @@ if model.nonlinearequalities
 end
 
 % Now Jacobians...
-if nargout == 2 || ~model.derivative_available
+if nargout<=2 || ~model.derivative_available
     return
 elseif isempty(model.evalMap) && (model.nonlinearinequalities==0) && (model.nonlinearequalities==0) && (model.nonlinearcones==0) && anyCones(model.K)
     % Linear SOCP
@@ -103,9 +106,8 @@ elseif isempty(model.evalMap) && (model.nonlinearinequalities==0) && (model.nonl
     dg_POW = computePOWDeriv(model,xevaled);
     dg = [dg_SOCP;dg_EXP;dg_POW];
     if any(model.K.s)
-        dg_SDP = computeSDPDeriv(model,xevaled,1);
+        dg_SDP = computeSDPDeriv(model,xevaled,1,spectra);
         dg = [dg;dg_SDP(:,model.linearindicies)];
-        g = reorderEigenvalueG(g,model);
     end
     
 elseif isempty(model.evalMap) & (model.nonlinearinequalities || model.nonlinearequalities || model.nonlinearcones) 
@@ -129,9 +131,8 @@ elseif isempty(model.evalMap) & (model.nonlinearinequalities || model.nonlineare
         dg = [dg;computePOWDeriv(model,xevaled,newdxx)];
     end      
     if any(model.K.s)
-        dg_SDP = computeSDPDeriv(model,xevaled,newdxx);               
+        dg_SDP = computeSDPDeriv(model,xevaled,newdxx,spectra);
         dg = [dg;dg_SDP]; 
-        g = reorderEigenvalueG(g,model);       
     end
 else  
     % Completely general case with monomials and functions
@@ -153,9 +154,8 @@ else
         dg = [dg;computePOWDeriv(model,xevaled,dx)];
     end     
     if any(model.K.s)
-        dg_SDP = computeSDPDeriv(model,xevaled,dx);                       
+        dg_SDP = computeSDPDeriv(model,xevaled,dx,spectra);
         dg = [dg;dg_SDP];
-        g = reorderEigenvalueG(g,model);       
     end
 end
 
@@ -302,137 +302,41 @@ if any(model.K.p)
 end
 conederiv = conederiv';
 
-function [dg,reordering] = computeSDPDeriv(model,xevaled,newdxx)
+function dg = computeSDPDeriv(model,xevaled,newdxx,spectra)
 top = startofSDPCone(model.K);
-newF = [];newcuts = 1;
+newF = [];
 B=model.F_struc(:,2:end)*newdxx;
 global sdpLayer
-reordering = [];
 
 for i = 1:length(model.K.s)
     n = model.K.s(i);
-    X = model.F_struc(top:top+n^2-1,:)*[1;xevaled];
-    X = full(reshape(X,n,n));
+    block = B(top:top+n^2-1,:);
     if isInvariantSpectralAlgorithm(model.options.slayer.algorithm)
-        [~,blockdg] = sdpLayerProjectorOracle(X,B(top:top+n^2-1,:),model.options.slayer.algorithm,sdpLayer.n(i),model.options.slayer.clustertol,model.options.slayer.p);
-        sdpLayer.oldGradient{i} = [];
-        sdpLayer.reordering{i} = [];
+        X = model.F_struc(top:top+n^2-1,:)*[1;xevaled];
+        X = full(reshape(X,n,n));
+        [~,blockdg] = sdpLayerProjectorOracle(X,block,model.options.slayer.algorithm,sdpLayer.n(i),model.options.slayer.clustertol,model.options.slayer.p);
         newF = [newF;-blockdg];
         top = top + n^2;
         continue
     end
-    [eigenvectors,eigenvalues] = eig(X);
-    eigenvalues = diag(eigenvalues);
-   
+    eigenvectors = spectra{i,1};
     if model.options.slayer.stabilize
-        if ~isempty(sdpLayer.eigenVectors{i})                    
-            C = determineClusters(eigenvalues, 1e-7);
-            if length(C) < n
-                dnew = [];
-                for j = 1:length(C)
-                    if length(C{j})==1
-                        dnew = [dnew eigenvectors(:,C{j})];
-                    else
-                        m = length(C{j});
-                        % All other
-                        therest = [C{setdiff(j:length(C),j)}];                      
-                        for k = C{j}
-                            V = [eigenvectors(:,therest) dnew];
-                            q = rand(n,1);
-                            A = [V';X-eigenvalues(k)*eye(n);q'];
-                            old = sdpLayer.eigenVectors{i}(:,k);
-                            xl = ([eye(n) A';
-                                A zeros(size(A,1))]+1e-10*eye(n+size(A,1)))\[old(:);zeros(size(A,1)-1,1);sign(q'*old)];
-                            z = xl(1:n);
-                            dnew = [dnew z/norm(z)];
-                        end
-                    end
-                end               
-                eigenvectors = dnew;
-            end
+        old = sdpLayer.eigenVectors{i};
+        if isequal(size(old),[n n])
+            eigenvectors = alignRepeatedEigenvectors(eigenvectors,spectra{i,2},old);
         end
         sdpLayer.eigenVectors{i} = eigenvectors;
-    else
-        if ~isempty(sdpLayer.eigenVectors)
-            use = zeros(1,n);
-            used = zeros(1,size(sdpLayer.eigenVectors{i},2));
-            for j = 1:n
-                if ~isempty(sdpLayer.eigenVectors{i})
-                    Xv = X*sdpLayer.eigenVectors{i};
-                end
-                for k = 1:size(sdpLayer.eigenVectors{i},2)
-                    s = norm(Xv(:,k)-eigenvalues(j)*sdpLayer.eigenVectors{i}(:,k));
-                    if s <= 1e-12
-                        if ~used(k) && ~use(j)
-                            use(j) = k;
-                            used(k) = 1;
-                        end
-                    end
-                end
-            end
-            sdpLayer.eigenVectors{i} = [sdpLayer.eigenVectors{i} eigenvectors];
-            if size(sdpLayer.eigenVectors{i},2) > 10*size(sdpLayer.eigenVectors{i},1)
-                sdpLayer.eigenVectors{i} = sdpLayer.eigenVectors{i}(:,end-10*size(sdpLayer.eigenVectors{i},1):end);
-            end
-        else
-            sdpLayer.eigenVectors{i} = eigenvectors;
-        end
-        eigenvectors(:,find(use)) = sdpLayer.eigenVectors{i}(:,use(find(use)));
     end
-    newSDPblock = [];
-    nZeroVectors = length(find(abs(eigenvalues)<=1e-8));
-    try
-        if any(nZeroVectors)
-            if ~isempty(sdpLayer.nullVectors{i})
-                tt = [];
-                for ee = 1:size(sdpLayer.nullVectors{i},2)
-                    tt = [tt sdpLayer.nullVectors{i}(:,ee)'*X*sdpLayer.nullVectors{i}(:,ee)];
-                end
-                notok = find(tt >= 2e-6);
-                if any(notok)
-                   % 'Prune'
-                    sdpLayer.nullVectors{i}(:,find(notok))=[];
-                end
-            end
-            if isempty(sdpLayer.nullVectors{i})
-                sdpLayer.nullVectors{i} = eigenvectors(:,1:nZeroVectors);
-                %'New batch'
-            elseif  nZeroVectors > size(sdpLayer.nullVectors{i},2)
-                %'Expanding'
-                S = [sdpLayer.nullVectors{i} eigenvectors(:,nZeroVectors+1:end)];
-                S = null(S');
-                %S = null(sdpLayer.nullVectors{i}');
-                sdpLayer.nullVectors{i} = [sdpLayer.nullVectors{i} S(:,1:(nZeroVectors-size(sdpLayer.nullVectors{i},2)))];
-            elseif nZeroVectors < size(sdpLayer.nullVectors{i},2)
-                %'Contracting'
-            end
-            %  'Using'
-            eigenvectors(:,1:nZeroVectors) = sdpLayer.nullVectors{i}(:,1:nZeroVectors);
-        end
-    catch
-        %  'Fail'
-    end 
-    %pre_reordering = 1:min(sdpLayer.n,model.K.s(i));
-    pre_reordering = 1:sdpLayer.n(i);
-    for m = 1:sdpLayer.n(i)%min(sdpLayer.n,model.K.s(i))
-        newrow = [];
-        newrow = oneSDPGradient(eigenvectors(:,m),B(top:top+n^2-1,:));
-        newSDPblock = [newSDPblock;newrow];
-        newcuts = newcuts + 1;
+    % d'*reshape(B(:,j),n,n)*d for every variable j at once.
+    newSDPblock = zeros(sdpLayer.n(i),size(block,2));
+    for m = 1:sdpLayer.n(i)
+        d = eigenvectors(:,m);
+        P = d*d';
+        newSDPblock(m,:) = P(:)'*block;
     end
     if strcmpi(model.options.slayer.algorithm,'convex') || isequal(model.options.slayer.algorithm,1)
-        % Each row represents a fixed number of smallest eigenvalues.
-        % Matching rows to past gradients can exchange different sums and
-        % make the constraints depend on the evaluation history.
         newSDPblock = cumsum(newSDPblock,1);
-    elseif ~isempty(sdpLayer.oldGradient{i})
-        [reordering] = matchGradientRows(newSDPblock,sdpLayer.oldGradient{i});
-        newSDPblock = newSDPblock(reordering,:);
-        reordering = reordering(pre_reordering);       
     end
-    %  newSDPblock
-    sdpLayer.oldGradient{i} = newSDPblock;
-    sdpLayer.reordering{i} = reordering;
     newF = [newF;newSDPblock];
     top = top + n^2;
 end
@@ -449,64 +353,20 @@ end
 newdxx = pattern.newdxx;
 newdxx(pattern.linear_in_newdxx) = pattern.c.*products;
 
-function r = matchGradientRows(X,Y)
-C = distanceMatrix(X,Y);
-[r,m,u] = matchpairs(C,1e12);
-r = r(:,1);
-
-function C = distanceMatrix(X,Y)
-C = zeros(size(X,1));
-for i = 1:size(X,1)
-    for j = 1:size(X,1)
-        C(i,j) = norm(X(i,:)-Y(j,:),1);               
-    end
-end
-
-function  g = reorderEigenvalueG(g,model)
-global sdpLayer
-if ~isempty(sdpLayer.reordering{1})
-    %g_nonsdp = g(1:end-sum(min(sdpLayer.n,model.K.s)));%FX
-    g_nonsdp = g(1:end-sum(sdpLayer.n));
-    %g_sdp = g(end-sum(min(sdpLayer.n,model.K.s))+1:end);FX
-    g_sdp = g(end-sum(sdpLayer.n)+1:end);
-    reordering = [];
-    top = 0;
-    for i = 1:length(model.K.s)
-        reordering = [reordering;top+sdpLayer.reordering{i}];
-        %top = top + min(sdpLayer.n,model.K.s(i));FX
-        top = top + sdpLayer.n(i);
-    end
-    g_sdp = g_sdp(reordering);
-    g = [g_nonsdp;g_sdp];
-end
-
-function newrow = oneSDPGradient(d,B)
-n = size(d,1);
-newrow = [];
-for j = 1:size(B,2)
-    newrow = [newrow d'*reshape(B(:,j),n,n)*d];
-end
-
-function [clusters] = determineClusters(vector, eps)
-% Cluster/detect muliple eigenvalues
-n = length(vector);
-if n == 0
-    clusters = [];
+function V = alignRepeatedEigenvectors(V,lambda,old)
+% A simple eigenvalue has a unique projector. Only a repeated root
+% permits a change of basis. Rotate within the *current* eigenspace
+% towards the previous basis without introducing any old directions.
+same = diff(lambda)==0;
+if ~any(same)
     return
 end
-% Initialize first cluster
-clusters = {1};
-current_cluster = 1;
-% Iterate through elements and add to existing or new cluster
-for i = 2:n
-    if abs(vector(i) - vector(i-1)) <= eps
-        % Add to current cluster
-        clusters{current_cluster} = [clusters{current_cluster}, i];
-    else
-        % Start new cluster
-        current_cluster = current_cluster + 1;
-        clusters{current_cluster} = [i];
-    end
+first = find(same & [true;~same(1:end-1)]);
+last = find(same & [~same(2:end);true])+1;
+for i = 1:numel(first)
+    j = first(i):last(i);
+    [U,~,W] = svd(V(:,j)'*old(:,j));
+    V(:,j) = V(:,j)*(U*W');
 end
 
 function yes = isInvariantSpectralAlgorithm(algorithm)

@@ -33,7 +33,8 @@ if isempty(cu)
 end
 
 global sdpLayer
-sdpLayer.n  = sdpConstraintCount;
+sdpLayer.n = sdpConstraintCount;
+sdpLayer.eigenVectors = cell(length(model.K.s),1);
 sdpLayer.f = @(x)((x>=0).*(1*x) + (x<0).*(3*x));
 sdpLayer.df = @(x)((x>=0)*1 + (x<0)*3);
 sdpLayer.f = @(x)(x);

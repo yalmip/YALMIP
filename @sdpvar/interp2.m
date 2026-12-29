@@ -32,7 +32,7 @@ if ~isequal(size(x),size(y))
         error('YALMIP:interp2:QuerySize','Supply matching query arrays or grid vectors.');
     end
 end
-data = varargin([1:3 6]);
+data = varargin([1:3 6:end]);
 if numel(x)==1
     varargout{1} = yalmip('define','interp2_internal',[x;y],data{:});
     return

@@ -68,10 +68,7 @@ if ~any(model.variabletype(usedinObjective)) & any(any(model.Q))
 end
 
 global sdpLayer
-sdpLayer.nullVectors = cell(length(model.K.s),1);
 sdpLayer.eigenVectors = cell(length(model.K.s),1);
-sdpLayer.oldGradient = cell(length(model.K.s),1);
-sdpLayer.reordering  = cell(length(model.K.s),1);
 sdpLayer.n = sdpLayerConstraintCount(model);
 
 showprogress('Calling KNITRO',model.options.showprogress);

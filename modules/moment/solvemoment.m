@@ -23,6 +23,8 @@ function [sol,x_extract,momentsstructure,sosout,Fnew,obj] = solvemoment(F,obj,op
 %   Input
 %      F       : SET object with polynomial inequalities and equalities.
 %      h       : SDPVAR object describing the polynomial h(x).
+%                Variables may be continuous or binary. Encode other
+%                finite domains explicitly with polynomial constraints.
 %      options : solver options from SDPSETTINGS.
 %      k       : Level of relaxation. If empty or not given, smallest possible applied.
 %
@@ -86,7 +88,7 @@ if isa(F,'constraint')
 end
 
 % Take care of rational expressions
-[F,failure] = expandmodel(F,obj);
+[F,failure] = expandmodel(F,obj,options);
 if failure
     error('Could not expand model (rational functions, min/max etc). Avoid nonlinear operators in moment problems.');
 end

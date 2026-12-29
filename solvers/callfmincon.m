@@ -68,9 +68,6 @@ end
 % model = compressLifted(model);
 
 global sdpLayer
-sdpLayer.oldGradient = cell(length(model.K.s),1);
-sdpLayer.reordering  = cell(length(model.K.s),1);
-sdpLayer.nullVectors = cell(length(model.K.s),1);
 sdpLayer.eigenVectors = cell(length(model.K.s),1);
 
 sdpLayer.n = sdpLayerConstraintCount(model);

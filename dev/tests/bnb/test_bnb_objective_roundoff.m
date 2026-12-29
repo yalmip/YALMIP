@@ -55,6 +55,27 @@ stack = bnbPruneStack(stack,upper,p,inf);
 testCase.verifyEqual(stack.nodeCount,1);
 end
 
+function testSymmetricStackTolerance(testCase)
+p = binaryModel(.5,-1000);
+p.options.bnb.prunetol = .001;
+for upper = [-100 100]
+    lower = upper-.1;
+    p.options.bnb.gaptol = .001;
+    [stack,~,pruned] = bnbPruneStack(oneNode(p,lower),upper,p,inf);
+    testCase.verifyEqual(stack.nodeCount,0);
+    testCase.verifyEqual(pruned,lower);
+    p.options.bnb.gaptol = 1e-5;
+    [stack,~,pruned] = bnbPruneStack(oneNode(p,lower),upper,p,inf);
+    testCase.verifyEqual(stack.nodeCount,1);
+    testCase.verifyEqual(pruned,inf);
+end
+end
+
+function testRelativeGapOverflow(testCase)
+testCase.verifyEqual(bnbRelativeGap(realmax,[realmax/2 -realmax -inf]), ...
+    [1/3 1 inf],'AbsTol',eps);
+end
+
 function testBinarySdpPruning(testCase)
 % This screening step runs for 80 or more binaries. The first two are
 % fixed to one. Setting the third to one and all others to zero gives -2^-20.

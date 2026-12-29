@@ -32,6 +32,13 @@ end
 data = cell(nargin,1);
 cones = cell(nargin,1);
 count = scenarioCount(model);
+if isfield(model,'scenarioResidual')
+    residual = model.scenarioResidual;
+else
+    % Adding even a scalar double zero can turn sparse matrices dense.
+    n = numel(model.c);
+    residual = struct('f',0,'c',sparse(n,1),'Q',sparse(n,n));
+end
 if count>1
     model.f = count*model.f;
     model.c = count*model.c;
@@ -105,9 +112,16 @@ for i = 1:nargin
         model.infeasible = any(crossed);
         weight = scenarioCount(other);
         count = count+weight;
-        model.f = model.f + weight*other.f;
-        model.c = model.c + weight*other.c;
-        model.Q = model.Q + weight*other.Q;
+        if isfield(other,'scenarioResidual')
+            residual.f = residual.f+other.scenarioResidual.f;
+            residual.c = residual.c+other.scenarioResidual.c;
+            residual.Q = residual.Q+other.scenarioResidual.Q;
+        end
+        [model.f,residual.f] = addCost(model.f,weight*other.f,residual.f);
+        [model.c,residual.c] = addCost(model.c,weight*other.c,residual.c);
+        if nnz(other.Q)
+            [model.Q,residual.Q] = addCost(model.Q,weight*other.Q,residual.Q);
+        end
         % Optimizers with different costs often share all constraints.
         if isequal(model.F_struc,other.F_struc) && isequal(model.K,other.K)
             continue
@@ -120,17 +134,27 @@ if model.infeasible
     P.model = model;
     return
 end
+% Give every scenario equal weight regardless of concatenation order.
+model.scenarioCount = count;
+[model.f,residual.f] = meanCost(model.f,residual.f,count);
+[model.c,residual.c] = meanCost(model.c,residual.c,count);
+if nnz(model.Q) || nnz(residual.Q)
+    [model.Q,residual.Q] = meanCost(model.Q,residual.Q,count);
+end
+if nnz(residual.f) || nnz(residual.c) || nnz(residual.Q)
+    model.scenarioResidual = residual;
+    % Substituting remaining parameters changes the objective columns.
+    % Recombine members after substitution so their low parts survive.
+    defer = defer || ~isempty(model.parameterIndex);
+elseif isfield(model,'scenarioResidual')
+    model = rmfield(model,'scenarioResidual');
+end
 if defer && nargin>1
     model.callbackModels = cell(1,nargin);
     for i = 1:nargin
         model.callbackModels{i} = varargin{i}.model;
     end
 end
-% Give every scenario equal weight regardless of concatenation order.
-model.scenarioCount = count;
-model.f = model.f/count;
-model.c = model.c/count;
-model.Q = model.Q/count;
 if all(cellfun('isempty',data(2:end)))
     checkMergedSolver(model);
     P.model = model;
@@ -141,6 +165,17 @@ model = mergeOptimizerRows(model,vertcat(data{:}),cones);
 checkMergedSolver(model);
 P.model = model;
 
+function [total,residual] = addCost(a,b,residual)
+% TwoSum works elementwise, including on sparse quadratic coefficients.
+total = a+b;
+z = total-a;
+residual = residual + ((a-(total-z))+(b-z));
+
+function [average,residual] = meanCost(total,residual,count)
+average = (total+residual)/count;
+% Preserve the low part if this group is concatenated again.
+residual = (total-count*average)+residual;
+
 function different = differentArguments(left,right)
 different = numel(left)~=numel(right);
 if ~different
@@ -149,7 +184,9 @@ if ~different
         b = right{i};
         if ~isequal(a.variableIndex,b.variableIndex) || ~isequal(a.computes,b.computes) || ...
                 isfield(a,'parameterBasis')~=isfield(b,'parameterBasis') || ...
-                (isfield(a,'parameterBasis') && ~isequal(a.parameterBasis,b.parameterBasis))
+                (isfield(a,'parameterBasis') && ~isequal(a.parameterBasis,b.parameterBasis)) || ...
+                isfield(a,'parameterFixed')~=isfield(b,'parameterFixed') || ...
+                (isfield(a,'parameterFixed') && ~isequal(a.parameterFixed,b.parameterFixed))
             different = true;
             return
         end

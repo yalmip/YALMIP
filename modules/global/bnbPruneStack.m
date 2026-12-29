@@ -9,7 +9,14 @@ if stack.nodeCount > 0 && isfinite(upper)
         % nodes that can still improve the incumbent by a full unit.
         tooLarge = find(isfinite(L) & L>=upper-0.999 & L>upper-1);
     else
-        tooLarge = find(isfinite(L) & L>=upper*(1-p.options.bnb.prunetol));
+        % Pruning the last open node must respect the requested gap,
+        % including when a large objective constant changes its scale.
+        discard = L>=upper;
+        if p.options.bnb.prunetol>0 && p.options.bnb.gaptol>0
+            tol = min(p.options.bnb.prunetol,p.options.bnb.gaptol);
+            discard = discard | bnbRelativeGap(upper,L)<=tol;
+        end
+        tooLarge = find(isfinite(L) & discard);
         if ~isempty(tooLarge)
             prunedLower = min(prunedLower,min(L(tooLarge)));
         end

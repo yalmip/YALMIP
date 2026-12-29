@@ -22,8 +22,11 @@ model.variabletype = [model.variabletype repmat(model.variabletype(local),1,m-1)
 model.used_variables = [model.used_variables zeros(1,width-n)];
 model.evaluation_scheme = [];
 model.x0 = [];
-model.c = zeros(width,1);
-model.f = 0;
+% The merged objective already contains the compensated means of the
+% constant and all shared coefficients. Only local columns need splitting.
+shared = true(n,1);
+shared(local) = false;
+model.c = [model.c;zeros(width-n,1)];
 model.lb = -inf(width,1);
 model.ub = inf(width,1);
 fields = {'aux_variables','extended_variables','binary_variables','integer_variables','semicont_variables','evalVariables'};
@@ -31,7 +34,10 @@ flags = false(numel(fields),width);
 maps = cell(1,m);
 cones = cell(m,1);
 F = cell(m,1);
-Q = cell(m,1);
+Q = cell(m+1,1);
+[r,c,v] = find(model.Q);
+keep = shared(r) & shared(c);
+Q{end} = [r(keep) c(keep) v(keep)];
 T = cell(m,1);
 offset = 0;
 for i = 1:m
@@ -40,8 +46,7 @@ for i = 1:m
     if i>1
         cols(local) = n+(i-2)*numel(local)+(1:numel(local));
     end
-    model.c(cols) = model.c(cols)+weights(i)*member.c;
-    model.f = model.f+weights(i)*member.f;
+    model.c(cols(local)) = weights(i)*member.c(local);
     model.lb(cols) = max(model.lb(cols),member.lb);
     model.ub(cols) = min(model.ub(cols),member.ub);
 
@@ -51,7 +56,8 @@ for i = 1:m
     F{i} = [offset+r(:) reshape(columns(c),[],1) v(:)];
     offset = offset+size(member.F_struc,1);
     [r,c,v] = find(member.Q);
-    Q{i} = [reshape(cols(r),[],1) reshape(cols(c),[],1) weights(i)*v(:)];
+    keep = ~shared(r) | ~shared(c);
+    Q{i} = [reshape(cols(r(keep)),[],1) reshape(cols(c(keep)),[],1) weights(i)*v(keep)];
     if i==1
         [r,c,v] = find(member.monomtable);
     else

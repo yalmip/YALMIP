@@ -38,6 +38,29 @@ checkObjectives(testCase,{ ...
     @(z) log(1+z(1)^2)+sin(z(2))});
 end
 
+function testShiftedLogAndFixedArguments(testCase)
+x = sdpvar(2,1);
+F = (0<=x<=2);
+factor = 3;
+for solver = {'baron','scip-nl'}
+    for z = {slog(x(1)),slogfrac(x)}
+        [obj,con] = callbacks(testCase,solver{1},[F,1e20*z{1}<=2],1e20*z{1});
+        verifyEqual(testCase,obj([1e-20;1]),1,'AbsTol',1e-14);
+        verifyEqual(testCase,con([1e-20;1]),1,'AbsTol',1e-14);
+        % A solver traces the callback on overloaded scalar variables.
+        traced = obj(x);
+        assign(x,[1e-20;1]);
+        verifyEqual(testCase,value(traced),1,'AbsTol',1e-14);
+    end
+    % Fixed arguments and closures must survive expression generation.
+    f = gammainc(x(1),2)+gammainc(3,x(2))+blackbox(x(1),@(v)factor*v.^2);
+    obj = callbacks(testCase,solver{1},F,f);
+    verifyEqual(testCase,obj([.5;1]),gammainc(.5,2)+gammainc(3,1)+.75,'AbsTol',1e-14);
+    obj = callbacks(testCase,solver{1},F,-quadratic_over_affine(x(1)^2,x(2)));
+    verifyEqual(testCase,obj([2;1.5]),-4/1.5,'AbsTol',1e-14);
+end
+end
+
 function testUnsupportedComplexOperators(testCase)
 sdpvar x y
 F = [.1<=x<=1,.1<=y<=1];

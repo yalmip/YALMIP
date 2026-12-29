@@ -30,7 +30,8 @@ options.fmincon.GradObj    = 'on';
 options.fmincon.GradConstr = 'on';
 solvertime = tic;
 if ~exist('OCTAVE_VERSION','builtin')
-    [xout,fmin,flag,output,lambda] = fmincon('fmincon_fungp',x0,[],[],[],[],lb,ub,'fmincon_congp',options.fmincon,prob);
+    % Keep solver data out of user callbacks such as OutputFcn.
+    [xout,fmin,flag,output,lambda] = fmincon(@(x)fmincon_fungp(x,prob),x0,[],[],[],[],lb,ub,@(x)fmincon_congp(x,prob),options.fmincon);
 else
     % The fmincon of Octave's optim package takes no extra parameters after the options,
     % and expects constraint Jacobians (a row per constraint), not gradients
@@ -41,27 +42,17 @@ solvertime = toc(solvertime);
 
 x = zeros(length(interfacedata.c),1);
 x(linear_variables) = exp(xout);
-problem = 0;
-% Check, currently not exhaustive...
-if flag==0
+if flag>0
+    problem = 0;
+elseif flag==0
     problem = 3;
+elseif flag==-1
+    problem = 16;
+elseif flag==-2
+    problem = 1;
 else
-    if flag>0
-        problem = 0;
-    else
-        if isempty(x)
-            x = repmat(nan,length(interfacedata.c),1);
-        end
-        if 0%any((A*x-b)>sqrt(eps)) | any( abs(Aeq*x-beq)>sqrt(eps))
-            problem = 1; % Likely to be infeasible
-        else
-            if interfacedata.c'*x<-1e10 % Likely unbounded
-                problem = 2;
-            else          % Probably convergence issues
-                problem = 5;
-            end
-        end
-    end
+    % Failure to converge in log coordinates does not certify unboundedness.
+    problem = 5;
 end
 
 % Internal format for duals (currently not supported in GP)

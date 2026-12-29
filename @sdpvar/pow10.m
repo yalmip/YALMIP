@@ -3,7 +3,11 @@ function varargout = pow10(varargin)
 switch class(varargin{1})
 
     case 'sdpvar'
-        varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+        if isreal(varargin{1})
+            varargout{1} = InstantiateElementWise(mfilename,varargin{:});
+        else
+            varargout{1} = exp(log(10)*varargin{1});
+        end
 
     case 'char'
         

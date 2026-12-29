@@ -31,7 +31,14 @@ function output = bnb(p)
 %
 % feastol          Tolerance for declaring constraints as feasible
 %
-% gaptol           Exit when (upper bound-lower bound)/(1e-3+abs(lower bound)) < gaptol
+% target           Exit when the incumbent cost is at most target
+%
+% lowertarget      Exit when the global lower bound reaches lowertarget.
+%                  Use -Inf to stop at the first feasible solution.
+%
+% gaptol           Exit when (upper-lower)/(1e-3+abs(upper)+abs(lower)) <= gaptol
+%
+% prunetol         Relative gap for pruning queued nodes, capped by gaptol
 %
 % round            Round variables smaller than bnb.inttol
 %

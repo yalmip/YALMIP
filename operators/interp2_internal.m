@@ -8,7 +8,7 @@ switch class(varargin{1})
             varargout{1} = triangleValue(varargin{1:4});
             return
         end
-        varargout{1} = interp2(varargin{2},varargin{3},varargin{4},varargin{1}(1),varargin{1}(2),varargin{5});
+        varargout{1} = interp2(varargin{2},varargin{3},varargin{4},varargin{1}(1),varargin{1}(2),varargin{5:end});
         
     case 'char'
         
@@ -93,11 +93,16 @@ switch class(varargin{1})
                 varargout{3} = varargin{3};
                 
             else
-                L = [min(varargin{4}(:));min(varargin{5}(:))];
-                U = [max(varargin{4}(:));max(varargin{5}(:))];
                 operator = struct('convexity','none','monotonicity','none','definiteness','none','model','callback');
-                operator.bounds = @bounds;
-                varargout{1} = [L <= varargin{3} <= U];
+                if nargin<8 || isempty(varargin{8}) || isequaln(varargin{8},NaN)
+                    L = [min(xi(:));min(yi(:))];
+                    U = [max(xi(:));max(yi(:))];
+                    operator.bounds = @bounds;
+                    varargout{1} = [L <= varargin{3} <= U];
+                else
+                    % The explicit fill value is valid outside the mesh.
+                    varargout{1} = [];
+                end
                 varargout{2} = operator;
                 varargout{3} = varargin{3};
             end
@@ -182,7 +187,7 @@ if q >= knots(1) && q <= knots(end)
     t = (q-knots(k))/(knots(k+1)-knots(k));
 end
 
-function [L,U] = bounds(xL,xU,x,y,z,method)
+function [L,U] = bounds(xL,xU,x,y,z,method,varargin)
 if ~isvector(x), x = x(1,:); end
 if ~isvector(y), y = y(:,1); end
 xL = max(xL(:),[min(x);min(y)]);

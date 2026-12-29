@@ -21,8 +21,7 @@ if nv ~= n*(n-1)/2 || ~all(p.isbinary) || ~all(ismember(1:nv,p.integral_variable
         any(~isfinite(p.c)) || numel(node.c) ~= nv
     return
 end
-if isfinite(upper) && isfinite(lower) && ...
-        abs(upper-lower) <= p.options.bnb.gaptol*(1e-3+abs(upper)+abs(lower))
+if isfinite(upper) && isfinite(lower) && bnbRelativeGap(upper,lower)<=p.options.bnb.gaptol
     return
 end
 if strcmp(method,'grambacktrack')

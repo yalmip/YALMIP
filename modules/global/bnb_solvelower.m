@@ -189,8 +189,7 @@ B = diag(sqrt(max(0,diag(D))))*V';
 bound = bnbCertifySDPDualLPBound(-p.F_struc(:,2:end),-p.c,p.F_struc(:,1), ...
     p.K,B,y(1:p.K.l),[],[],p.lb,p.ub);
 trial = p.c'*x;
-if isfinite(bound) && isfinite(trial) && ...
-        abs(trial-bound)<=p.options.bnb.gaptol*(1e-3+abs(trial)+abs(bound))
+if isfinite(bound) && isfinite(trial) && bnbRelativeGap(trial,bound)<=p.options.bnb.gaptol
     output.CertifiedLower = bound+p.f-8*eps(1)*max([1 abs(bound) abs(p.f)]);
     output.problem = 0;
 end

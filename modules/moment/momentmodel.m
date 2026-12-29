@@ -14,6 +14,7 @@ vecConstraints = [];
 sdpConstraints = [];
 isinequality = [];
 binaries = [];
+integers = [];
 xvars = [];
 Fnew = ([]);
 for i = 1:length(F)
@@ -34,7 +35,9 @@ for i = 1:length(F)
         sdpConstraints{end+1} = sdpvar(F(i));
         xvars = [xvars depends(F(i))];
     elseif is(F(i),'binary')
-        binaries = [binaries getvariables(F(i))];
+        binaries = [binaries depends(F(i))];
+    elseif is(F(i),'integer')
+        integers = [integers depends(F(i))];
     else
         Fnew = Fnew+F(i); % Should only be SOCP constraints
     end
@@ -52,6 +55,22 @@ n = length(x);
 binaries = union(binaries,yalmip('binvariables'));
 if ~isempty(binaries)
     binaries = intersect(binaries,getvariables(x));
+end
+% SOLVEMOMENT relaxes integrality in the SDP. Only binary powers have
+% a corresponding reduction in the moment and localizing matrices.
+integers = union(integers,yalmip('intvariables'));
+if ~isempty(integers) && ~isempty(setdiff(intersect(integers,getvariables(x)),binaries))
+    error('YALMIP:momentmodel:IntegerVariable', ...
+        'Moment relaxations support continuous and binary variables only. Encode other finite domains with polynomial constraints.');
+end
+
+% Total degree can hide negative or fractional exponents. Linearizing
+% such a term would introduce a free variable outside the moment matrix.
+mt = yalmip('monomtable');
+powers = nonzeros(mt([getvariables(F) getvariables(obj)],:));
+if any(powers<0 | powers~=fix(powers))
+    error('YALMIP:momentmodel:NonPolynomial', ...
+        'Moment relaxations require nonnegative integer powers in constraints and objective.');
 end
 
 % Check degrees of constraints

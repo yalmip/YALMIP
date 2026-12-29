@@ -45,4 +45,5 @@ else
     end
     q = R*x;
 end
-z = yalmip('define','quadratic_over_affine_expanded',q,t);
+% Solver callbacks substitute one symbolic argument at a time.
+z = yalmip('define','quadratic_over_affine_expanded',[q;t]);
