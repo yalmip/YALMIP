@@ -134,6 +134,14 @@ if any(isnan(value)) || any(~isfinite(monomgain)) || ...
     model.invalidParameters = true;
     return
 end
+
+% A mixed callback may retain an otherwise fixed input column. Merge
+% equal monomials before testing which constraints became constant.
+newmonomtable = newmonomtable(keepingthese,keepingthese);
+if ~isequal(newmonomtable,model.precalc.newmonomtable)
+    model.precalc = optimizerMonomialGroups(model.precalc,newmonomtable,model.hashCache);
+end
+skipped = model.precalc.skipped;
 if ~isempty(model.F_struc)
     b = model.F_struc(:,1);
     B = model.F_struc(:,1+removethese);
@@ -167,11 +175,15 @@ if ~isempty(model.F_struc)
     end
     model.F_struc(:,1) = shifted;
     model.F_struc(:,1+removethese) = [];
-    model.F_struc = model.F_struc*diag(sparse([1;monomgain]));
+    if isempty(skipped)
+        model.F_struc = model.F_struc*diag(sparse([1;monomgain]));
+    else
+        model.F_struc = mergeCoefficients(model.F_struc,[1;monomgain],model.precalc.blkOneS);
+    end
 else
     % A zero-row constraint matrix still has a constant column and one
     % column per surviving monomial, needed for objective-only QPs.
-    model.F_struc = sparse(0,1+numel(keepingthese));
+    model.F_struc = sparse(0,1+numel(keepingthese)-numel(skipped));
     value(infinite) = 0;
 end
 
@@ -266,11 +278,11 @@ if any(model.K.s)
     end
 end
 
-model.f = model.f + model.c(removethese)'*value;
+model.f = linearObjectiveValue(model.f,model.c(removethese),value);
 
 model.c(removethese)=[];
 if nnz(model.Q)>0
-    model.c = model.c + 2*model.Q(keepingthese,removethese)*value;
+    model.c = stableAffineRows(model.c,2*model.Q(keepingthese,removethese),value);
     model.f = model.f + value'*model.Q(removethese,removethese)*value;
 end
 
@@ -280,13 +292,17 @@ else
     model.Q(removethese,:) = [];
     model.Q(:,removethese) = [];
 end
-model.c = model.c.*monomgain;
+if isempty(skipped)
+    model.c = model.c.*monomgain;
+else
+    n = numel(model.c);
+    S = model.precalc.S*spdiags(model.c,0,n,n);
+    model.c = stableAffineRows(zeros(size(S,1),1),S,monomgain);
+end
 keptvariablesIndex(removethese) = [];
 
 model.lb(removethese)=[];
 model.ub(removethese)=[];
-
-newmonomtable = newmonomtable(keepingthese,keepingthese);
 
 if isempty(keptvariablesIndex)
     % Only constant complementarity and rotated cones may remain.
@@ -299,16 +315,7 @@ if isempty(keptvariablesIndex)
         model.K.c = 0;
         model.K.r = 0;
     end
-    skipped = [];
     model.c = zeros(0,1);
-else
-    % A mixed callback may retain an otherwise fixed input column.
-    if ~isequal(newmonomtable,model.precalc.newmonomtable)
-        model.precalc = optimizerMonomialGroups(model.precalc,newmonomtable,model.hashCache);
-    end
-    skipped = model.precalc.skipped;
-    model.c = model.precalc.S*model.c;
-    model.F_struc = model.F_struc*model.precalc.blkOneS;
 end
 
 model.lb(skipped) = [];
@@ -411,6 +418,27 @@ if ~model.solver.objective.signomial && any(model.variabletype == 4)
         model.monomtable(i,i) = 1;
     end
 end
+
+function C = mergeCoefficients(A,gain,groups)
+% Each source column contributes to one output monomial. Use a sparse
+% product normally, then revisit only entries with severe cancellation.
+n = numel(gain);
+W = spdiags(gain,0,n,n)*groups;
+C = A*W;
+[rows,cols] = find(abs(C) < sqrt(eps)*(abs(A)*abs(W)));
+if isempty(rows)
+    return
+end
+% Pack the original terms of each affected entry into a separate row.
+% Keeping the factors separate also recovers roundoff in their products.
+entry = sparse(rows,cols,1:numel(rows),size(C,1),size(C,2));
+[target,~] = find(groups');
+[i,j,a] = find(A);
+target = target(:);
+k = full(entry(sub2ind(size(C),i(:),target(j(:)))));
+keep = k>0;
+terms = sparse(k(keep),j(keep),a(keep),numel(rows),n);
+C(sub2ind(size(C),rows,cols)) = stableAffineRows(zeros(numel(rows),1),terms,gain);
 
 function model = substituteSOS(model,values)
 % Project each set onto its surviving members. Fixed zeros still separate

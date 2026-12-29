@@ -62,15 +62,30 @@ if is(X,'linear')
             offset = stableAffineRows(B(:,1),[min(C,0) max(C,0)],endpoints);
         case {'1-norm','2-norm'}
             scale = full(max(abs(C),[],2));
-            support = Zmodel.r*scale;
+            factor = 1;
             if strcmp(norm_p,'2-norm')
                 % Scale each nonzero row before squaring to avoid overflow
                 % and underflow even for highly disparate coefficients.
                 [row,~,a] = find(C);
                 a = a(:)./scale(row(:));
-                support = support.*sqrt(accumarray(row(:),a.^2,[size(C,1) 1]));
+                factor = sqrt(accumarray(row(:),a.^2,[size(C,1) 1]));
             end
-            offset = B(:,1) + C*Zmodel.center(idx(:)) - support;
+            center = Zmodel.center(idx(:));
+            if any(center)
+                % Keep the radius as a separate factor. At the boundary
+                % the translation and support products can cancel exactly,
+                % including their rounding errors.
+                magnitude = scale.*factor;
+                radius = Zmodel.r;
+                if any(isinf(magnitude))
+                    % The norm alone may overflow even for finite support.
+                    magnitude = (radius*scale).*factor;
+                    radius = 1;
+                end
+                offset = stableAffineRows(B(:,1),[C -sparse(magnitude)],[center(:);radius]);
+            else
+                offset = B(:,1) - (Zmodel.r*scale).*factor;
+            end
         otherwise
             error('The detected norm-ball has not been implemented yet')
     end

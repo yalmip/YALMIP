@@ -132,6 +132,35 @@ verifyEqual(testCase,s,[0 0]);
 verifyEqual(testCase,v,[1 0],'AbsTol',1e-7);
 end
 
+function testCancellingMonomialColumns(testCase)
+p = sdpvar(3,1);
+x = sdpvar(2,1);
+% Three distinct products become a single coefficient of each decision.
+% Keep the residual even if the sparse product first gives exact zero.
+P = optimizer([x>=0,x*sum(p)>=[2;4]],sum(x),lpOptions(),p,x);
+[v,s] = P{[1e16 1e16 1e16;1 2 -1;-1e16 -1e16 -1e16]};
+verifyEqual(testCase,s,[0 0 1]);
+verifyEqual(testCase,v,[2 1 nan;4 2 nan],'AbsTol',1e-7);
+% Multiplying each column first would round the coefficient to 2.
+P = optimizer(1e16*(p(1)-p(2))*x(1)>=1,x(1),lpOptions(),p(1:2),x(1));
+[v,s] = P{[1+eps;1]};
+verifyEqual(testCase,s,0);
+verifyEqual(testCase,v,1/(1e16*eps),'AbsTol',1e-7);
+end
+
+function testCancellingObjectiveColumns(testCase)
+p = sdpvar(3,1);
+x = sdpvar(1);
+% Bilinear terms may be stored in Q. Higher powers are stored as
+% monomials that become identical after parameter substitution.
+for degree = [1 3]
+    P = optimizer([0<=x<=3],x*sum(p.^degree),lpOptions(),p,x);
+    [v,s] = P{[1e16 1e16;1 -1;-1e16 -1e16]};
+    verifyEqual(testCase,s,[0 0]);
+    verifyEqual(testCase,v,[0 3],'AbsTol',1e-7);
+end
+end
+
 function testConstantSingularPSD(testCase)
 sdpvar x a
 P = optimizer([x>=0,[a 1;1 a]>=0],x,sdpsettings('solver','sedumi'),a,x);

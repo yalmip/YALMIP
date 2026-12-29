@@ -205,6 +205,9 @@ p = detect_quadratic_disjoints_generalized(p);
 p = detect_hiddendelayedconvex_sdp(p);
 p = presolve_bounds_from_domains(p);
 p = presolve_bounds_from_modelbounds(p,1,true);
+% Record this before later propagation can discard other constraints.
+boxOnly = isempty(p.F_struc) && ~p.originallyNonlinearConstraints && ...
+    isempty(p.K.sos.type) && isempty(p.semicont_variables);
 % Once singleton rows have become bounds, even a small fractional part
 % can represent a large row residual. Intersect with the discrete domain
 % before evaluating any candidate for the initial upper bound.
@@ -288,21 +291,15 @@ if ~isinf(upper)
     end
 end
 
-% A feasible box QP is unbounded along a free coordinate whose square
-% has a negative coefficient. Check this before a local solver can
-% return an arbitrarily large iterate as a finite incumbent.
-if isfinite(upper) && ~p.originallyNonlinearConstraints && isempty(p.F_struc) && ...
-        isempty(p.evalMap) && all(p.variabletype<=2) && ~nnz(p.Q) && ~isempty(p.bilinears)
-    z = p.bilinears(:,1);
-    x = p.bilinears(:,2);
-    y = p.bilinears(:,3);
-    ray = x==y & p.c(z)<0 & isinf(p.ub(z)) & (isinf(p.lb(x)) | isinf(p.ub(x)));
-    if any(ray) && ~isempty(setdiff(x(ray),[x(x~=y);y(x~=y)]))
-        timing.total = toc(timing.total);
-        history = struct('lower',-inf,'upper',upper,'solutions',solution_hist);
-        output = bmibnbOutput(p,n_in,x_min,2,0,-inf,history,timing,p.counter);
-        return
-    end
+% Certify a ray in the original feasible box before a local solver can
+% return an arbitrarily large iterate as a finite incumbent. An unbounded
+% relaxation alone cannot establish unboundedness of the original model.
+if boxOnly && isfinite(upper) && isempty(p.evalMap) && ...
+        all(p.variabletype<=2) && ~nnz(p.Q) && hasBoxRay(p)
+    timing.total = toc(timing.total);
+    history = struct('lower',-inf,'upper',upper,'solutions',solution_hist);
+    output = bmibnbOutput(p,n_in,x_min,2,0,-inf,history,timing,p.counter);
+    return
 end
 
 % *************************************************************************
@@ -587,8 +584,11 @@ if p.feasible
         if isinf(upper) && problem == 0
             problem = 1;
         end
-        if isinf(lower) & (lower<0) && problem == 0
-            problem = 2;
+        % A target can stop the search with an unbounded relaxation.
+        % Only a certified ray in the original problem warrants code 2.
+        if lower == -inf && problem == 0 && upper > p.options.bmibnb.target && ...
+                lower < p.options.bmibnb.lowertarget
+            problem = 5;
         end
         if isinf(lower) & (lower>0) && problem == 0
             problem = 1;
@@ -631,6 +631,22 @@ end
 
 x_min = dediagonalize(p,x_min);
 output = bmibnbOutput(p,n_in,x_min,problem,solved_nodes,lower,History,timing,counter);
+
+function yes = hasBoxRay(p)
+% A linear coefficient must improve towards its infinite endpoint.
+linear = (p.c>0 & p.lb==-inf) | (p.c<0 & p.ub==inf);
+if isempty(p.bilinears)
+    yes = any(linear);
+    return
+end
+% Lifted variables and their factors cannot be varied independently.
+% For an isolated concave square, either infinite direction suffices.
+z = p.bilinears(:,1);
+x = p.bilinears(:,2);
+y = p.bilinears(:,3);
+linear([z;x;y]) = false;
+square = x==y & p.c(z)<0 & p.ub(z)==inf & (p.lb(x)==-inf | p.ub(x)==inf);
+yes = any(linear) || (any(square) && ~isempty(setdiff(x(square),[x(x~=y);y(x~=y)])));
 
 function output = infeasibleAtRoot(p,n_in,timing)
 timing.total = toc(timing.total);

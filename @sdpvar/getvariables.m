@@ -15,23 +15,16 @@ switch nargin
     case 1
         varargout{1} = X.lmi_variables;
     case 2
-        [sqrList,CompressedList] = yalmip('nonlinearvariables');
-        used_variables = getvariables(X);
-        if isempty(sqrList)
-            LinearVariables = used_variables;
-            NonlinearVariables=[];
-        else
-            LinearVariables    = setdiff(used_variables,sqrList(:,1));
-            NonlinearVariables = setdiff(used_variables,LinearVariables);
-        end
+        types = yalmip('variabletype');
+        nonlinear = types(X.lmi_variables)~=0;
         switch whatvars
             case 'linear'
-                varargout{1} = LinearVariables;
+                varargout{1} = X.lmi_variables(~nonlinear);
             case 'nonlinear'
-                varargout{1} = NonlinearVariables;
+                varargout{1} = X.lmi_variables(nonlinear);
             case 'both'
-                varargout{1} = LinearVariables;
-                varargout{2} = NonlinearVariables;
+                varargout{1} = X.lmi_variables(~nonlinear);
+                varargout{2} = X.lmi_variables(nonlinear);
             otherwise
                 error
         end

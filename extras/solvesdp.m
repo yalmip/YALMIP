@@ -292,17 +292,24 @@ if options.dualize == 1 && isempty(logdetStruct)
     saveDuals = options.saveduals;
     options.saveduals = 1;
     diagnostic = solvesdp(Fd,-objd,options);
+    % This diagnostic describes the mathematical dual. Dual infeasibility
+    % alone does not distinguish an unbounded primal from an infeasible
+    % one. Ask the solver about the original model, with dualization off.
+    solveOriginal = any(diagnostic.problem == [1 2 12 15]);
     if diagnostic.problem==0
         % Some adapters return no multipliers even on success. A solution
-        % of the dual alone leaves the original variables unassigned (or
-        % at their previous values). Solve the primal in that case.
+        % of the dual alone leaves the original variables unassigned.
         ids = getlmiid(Fd);
-        if isempty(ids) || isempty(yalmip('dual',ids(1)))
-            options.saveduals = saveDuals;
-            varargin{3} = options;
-            diagnostic = solvesdp(varargin{:});
-            return
-        end
+        solveOriginal = isempty(ids) || isempty(yalmip('dual',ids(1)));
+    end
+    if solveOriginal
+        options.saveduals = saveDuals;
+        varargin{3} = options;
+        dualTime = diagnostic.solvertime;
+        diagnostic = solvesdp(varargin{:});
+        diagnostic.solvertime = diagnostic.solvertime + dualTime;
+        diagnostic.yalmiptime = etime(clock,yalmiptime)-diagnostic.solvertime;
+        return
     end
     if ~saveDuals
         yalmip('setdual',[],{});
@@ -503,6 +510,37 @@ end
 % ORIGINAL COORDINATES
 % ********************************
 output.Primal = recoverdata.x_equ+recoverdata.H*output.Primal;
+
+% A determinant-root optimum can lie on the boundary of the closed
+% PSD cone. An invalid recovered point alone does not prove that the
+% original logdet domain is empty.
+if ~isempty(logdetStruct) && output.problem == 0 && ~any(interfacedata.K.m)
+    for i = find(logdetStruct.gain(:)' < 0)
+        P = logdetStruct.P{i};
+        [~,idx] = ismember(getvariables(P),recoverdata.used_variables);
+        valid = all(idx > 0) && ~isempty(output.Primal);
+        if valid
+            A = reshape(getbase(P)*[1;output.Primal(idx,1)],size(P));
+            valid = all(isfinite(A(:)));
+            if valid
+                [R,flag] = chol(A);
+                valid = flag == 0;
+                % Equal rows can give a tiny positive Cholesky pivot
+                % from roundoff. Check for an exact zero pivot in LU
+                % before accepting such a block.
+                if valid && any(abs(diag(R)) <= sqrt(size(A,1)*eps)*sqrt(abs(diag(A))))
+                    [~,U] = lu(full(A));
+                    valid = all(diag(U)~=0);
+                end
+            end
+        end
+        if ~valid
+            output.problem = 4;
+            output.infostr = yalmiperror(4,[solver.tag ' logdet domain']);
+            break
+        end
+    end
+end
 
 % ********************************
 % OUTPUT

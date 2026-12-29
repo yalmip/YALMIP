@@ -33,7 +33,11 @@ testCase.assertTrue(abs(min(p2))<= 1e-4)
 
 function test2(testCase)
 
-A = randn(3,3);A = -A*A';
+% The Lyapunov inequality implies P >= P0 = -inv(A)/2. Here
+% trace(P0) = .45 and P0(1,2) = -.05, so trace(P-P0) >= 2*(t+.05).
+% The bound is attained at t=12, y=-5 with the rank-one increment
+% 12.05*v*v', since v=[1;1;0] is an eigenvector of A.
+A = -[4 1 1;1 4 -1;1 -1 4];
 P = sdpvar(3,3);
 t = sdpvar(1,1);
 y = sdpvar(1,1);
@@ -50,6 +54,8 @@ obj2 = value(obj);
 p2   = check(F);
 testCase.assertTrue(sol1.problem == 0);
 testCase.assertTrue(sol2.problem == 0);
+testCase.verifyEqual(obj1,19.55,'AbsTol',1e-5);
+testCase.verifyEqual(obj2,19.55,'AbsTol',1e-5);
 testCase.assertTrue(abs(obj1 - obj2) <= 1e-3);
 testCase.assertTrue(abs(min(p1))<= 1e-3)
 testCase.assertTrue(abs(min(p2))<= 1e-3)

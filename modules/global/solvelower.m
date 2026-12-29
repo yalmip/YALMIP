@@ -242,8 +242,9 @@ else
             pp = p_cut;
             removethese = fixed;
             if ~isempty(p_cut.F_struc)
-                p_cut.F_struc(:,1)=p_cut.F_struc(:,1)+p_cut.F_struc(:,1+find(fixed))*p_cut.lb(fixed);
-                p_cut.F_struc(:,1+find(fixed))=[];
+                columns = 1+find(fixed);
+                p_cut.F_struc(:,1) = stableAffineRows(p_cut.F_struc(:,1),p_cut.F_struc(:,columns),p_cut.lb(fixed));
+                p_cut.F_struc(:,columns)=[];
                 
                 rf = find(~any(p_cut.F_struc,2));
                 rf = rf(rf<=(p_cut.K.f + p_cut.K.l));

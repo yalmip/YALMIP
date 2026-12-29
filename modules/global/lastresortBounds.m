@@ -1,6 +1,11 @@
 function p = lastresortBounds(p,upper)
 
 p.boundGenerator.optimizer = [];
+% The radius certificate below needs at least one linear equality.
+% Presolve can leave a 0-by-0 constraint matrix on a box problem.
+if p.K.f==0
+    return
+end
 if p.options.bmibnb.sdpbounder && isempty(p.evalMap) && all(p.variabletype <=2)
     % Only do this if very badly bounded, or user really wants it
     if (all(isinf(p.ub)) || all(isinf(p.lb))) || p.options.bmibnb.sdpbounder>=1

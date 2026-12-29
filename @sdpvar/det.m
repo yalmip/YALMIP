@@ -23,6 +23,14 @@ switch class(varargin{1})
         if n==1
             varargout{1} = X;
             return
+        elseif ~isreal(X) && ~ishermitian(X,true)
+            % Each real component can be used on its own in a model. Keep
+            % the scalar DET_INTERNAL shortcut for Hermitian LOGDET.
+            z = reshape(X,[],1);
+            z = [real(z);imag(z)];
+            a = yalmip('define','complex_det_internal',z,1);
+            b = yalmip('define','complex_det_internal',z,2);
+            y = a + 1i*b;
         else
             y = yalmip('define','det_internal',reshape(X,[],1));
         end

@@ -40,14 +40,18 @@ for i = 1:length(F)
     end
 end
 
-% Recover the involved variables
+% The leading cones are linearized with the moment blocks. Include
+% their variables so a power used only in a cone is still a moment.
+if ~isempty(Fnew)
+    xvars = [xvars depends(Fnew)];
+end
 x = recover(unique([depends(obj) xvars]));
 n = length(x);
 % Unrelated binary variables in the workspace should not trigger a
 % reconstruction of every moment and localizing matrix.
 binaries = union(binaries,yalmip('binvariables'));
 if ~isempty(binaries)
-    binaries = intersect(binaries,[getvariables(x) depends(Fnew)]);
+    binaries = intersect(binaries,getvariables(x));
 end
 
 % Check degrees of constraints
@@ -57,6 +61,9 @@ for i = 1:length(vecConstraints)
 end
 for i = 1:length(sdpConstraints)
     deg(end+1) = degree(sdpConstraints{i});
+end
+for i = 1:length(Fnew)
+    deg(end+1) = degree(sdpvar(Fnew(i)));
 end
 if isempty(deg)
     deg = 0;

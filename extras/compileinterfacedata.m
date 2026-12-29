@@ -578,6 +578,7 @@ end
 %% CONVERT MAXDET TO SDP USING GEOMEAN?
 % *************************************************************************
 % MAXDET using geometric mean construction
+logdetBlocks = {};
 if ~isempty(logdetStruct)
     if isequal(solver.tag,'BNB')
         can_solve_maxdet = solver.lower.objective.maxdet.convex;
@@ -587,6 +588,7 @@ if ~isempty(logdetStruct)
         can_solve_expcone = solver.exponentialcone;
     end
     if ~can_solve_maxdet
+        logdetBlocks = logdetStruct.P(logdetStruct.gain<0);
         [F,h,ok] = logdetFallback(F,h,logdetStruct,can_solve_expcone);
         if ~ok
             diagnostic.solvertime = 0;
@@ -737,6 +739,12 @@ end
 showprogress('Processing constraints',options.showprogress);
 F = lmi(F);
 [F_struc,K,KCut,schur_funs,schur_data,schur_variables] = lmi2sedumistruct(F);
+if ~isempty(logdetBlocks) && emptyLogdetDomain(logdetBlocks,F_struc,K)
+    diagnostic.solvertime = 0;
+    diagnostic.problem = 1;
+    diagnostic.info = yalmiperror(1,'YALMIP logdet domain');
+    return
+end
 % We add a field to remember the dimension of the logarithmic cost.
 % Actually, the actually value is not interesting, we know that the
 % logarithmic cost corresponds to the last LP or SDP constraint anyway
@@ -1283,6 +1291,27 @@ else
     evalMap = [];
 end
 
+
+function empty = emptyLogdetDomain(blocks,F_struc,K)
+% The closed determinant-root model permits a zero root. A nonpositive
+% diagonal rules out positive definiteness. Use only signs of singleton
+% bounds, so neither division nor a tolerance can turn a positive bound
+% into zero. Only return true when every term in a diagonal is <= 0.
+linear = struct('f',K.f,'l',K.l);
+[lb,ub] = find_lp_bounds(sign(F_struc(1:K.f+K.l,:)),linear);
+empty = false;
+for i = 1:numel(blocks)
+    P = blocks{i};
+    B = getbase(P);
+    D = real(B(1:size(P,1)+1:end,:));
+    vars = getvariables(P);
+    positive = any(D(:,1+find(ub(vars)>0))>0,2);
+    negative = any(D(:,1+find(lb(vars)<0))<0,2);
+    if any(D(:,1)<=0 & ~positive & ~negative)
+        empty = true;
+        return
+    end
+end
 
 function evalVariables = determineEvaluationBased(operators)
 evalVariables = [];

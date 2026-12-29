@@ -1,23 +1,13 @@
-function pnew = degreduce(p,d)
-% DEGREDUCE Remove higher order terms
+function p = degreduce(p,d)
+%DEGREDUCE Remove monomials of total degree greater than d.
 
-if islinear(p)
-    pnew = p;
-else
-    [sqrList,CompressedList] = yalmip('nonlinearvariables');
-
-    base = getbase(p);
-    vars = getvariables(p);
-
-    for i = 1:length(vars)
-        v = vars(i);
-        if ismember(v,CompressedList(:,1))
-            j = find(CompressedList(:,1)==v);
-            if sum(any(CompressedList(j,2:end),1))>d
-                base(i+1)=0;
-            end
-        end
-    end
-    pnew = clean(sdpvar(1,1,[],vars,base));
-
+if islinear(p) && d>=1
+    return
+end
+mt = yalmip('monomtable');
+remove = find(sum(mt(p.lmi_variables,:),2)>d);
+if ~isempty(remove)
+    p.basis(:,1+remove) = 0;
+    p.conicinfo = [0 0];
+    p = clean(p);
 end

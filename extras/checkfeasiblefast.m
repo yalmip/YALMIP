@@ -11,7 +11,7 @@ if ~(all(x-p.ub <= tol) && all(p.lb-x <= tol))
 end
 
 if ~isempty(p.F_struc)
-    vecres = p.F_struc*[1;x];
+    vecres = constraintRowValues(p.F_struc,x);
 
     if any(p.K.f)
         if any(-abs(vecres(1:p.K.f)) < - tol)

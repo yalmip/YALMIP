@@ -5,14 +5,15 @@ if p.feasible && size(p.F_struc,2)>0
     r = find(p.lb == p.ub);
     if ~isempty(r)
         if ~isempty(p.F_struc)
-            p.F_struc(:,1) = p.F_struc(:,1) + p.F_struc(:,1+r)*p.lb(r);
+            % Keep small offsets when large fixed terms cancel.
+            p.F_struc(:,1) = stableAffineRows(p.F_struc(:,1),p.F_struc(:,1+r),p.lb(r));
         end
         if nargin == 1 || strcmp(action,'keep')
             p.F_struc(:,1+r) = 0;
         elseif strcmp(action,'reduce')
             % Not used, just testing
             p.F_struc(:,1+r) = [];
-            p.f = p.f + p.c(r)'*p.lb(r);
+            p.f = linearObjectiveValue(p.f,p.c(r),p.lb(r));
             p.c(r) = [];
             p.lb(r)=[];
             p.ub(r)=[];                         

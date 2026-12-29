@@ -219,20 +219,12 @@ switch property
     case 'nonlinear'
         YESNO = ~islinear(X);   
         
-    case 'homogeneous'    
-        [sqrList,CompressedList] = yalmip('nonlinearvariables');
-        [LinearTerms,NonlinearVariables] = getvariables(X,'both');
-        if isempty(NonlinearVariables)
-            YESNO = nnz(getbasematrix(X,0))==0;
-        else
-            % No linear terms
-            YESNO = isempty(LinearTerms);
-            % No constant terms
-            YESNO = YESNO && (nnz(getbasematrix(X,0))==0);
-            % Largest degree+1
-            maxdegree = sum(any(CompressedList(find(ismember(CompressedList,NonlinearVariables)),:),1));
-            % All same degree
-            YESNO = YESNO && all(all(CompressedList(find(ismember(CompressedList,NonlinearVariables)),2:maxdegree)>0));
+    case 'homogeneous'
+        YESNO = nnz(X.basis(:,1))==0;
+        if YESNO && ~islinear(X)
+            mt = yalmip('monomtable');
+            degrees = sum(mt(X.lmi_variables,:),2);
+            YESNO = all(degrees==degrees(1));
         end
         
     case 'sos'

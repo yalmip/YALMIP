@@ -55,6 +55,22 @@ for U = {cone(2*w-[0;2],4),cone(2*w([2 1])-[2;0],4), ...
 end
 end
 
+function testCancellationAtBallBoundary(testCase)
+w = sdpvar(2,1);
+t = sdpvar(2,1);
+ops = sdpsettings('solver','linprog','verbose',0);
+for p = [1 2]
+    for r = [1 .1]
+        % Both uncertainty sets have min w(1) = 0 and max w(2) = 0.
+        F = [norm(w-[r;-r],p)<=r,uncertain(w), ...
+            t>=[1-1e16*w(1);3+1e16*w(2)]];
+        sol = optimize(F,sum(t),ops);
+        assertEqual(testCase,sol.problem,0,sol.info);
+        verifyEqual(testCase,value(t),[1;3],'AbsTol',1e-7);
+    end
+end
+end
+
 function testIndependentBalls(testCase)
 w = sdpvar(2,1);
 z = sdpvar(2,1);

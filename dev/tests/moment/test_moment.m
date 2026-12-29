@@ -35,6 +35,24 @@ for model = {F,[cone([b;1],2),F]}
     verifyEqual(testCase,value(b),1,'AbsTol',1e-6);
 end
 
+function testMomentsForPowersInCones(testCase)
+sdpvar x t
+ops = sdpsettings('solver','sedumi','verbose',0);
+for order = 1:2
+    F = cone([1+x^(2*order);1],t);
+    [~,~,~,k,vars] = momentmodel(F);
+    verifyEqual(testCase,k,order);
+    verifyEqual(testCase,getvariables(vars),getvariables([x;t]));
+    [R,obj,M,k] = momentmodel(F,t);
+    verifyEqual(testCase,k,order);
+    n = nchoosek(2+order,order);
+    verifySize(testCase,M{end},[n n]);
+    % The even power is a diagonal moment, hence nonnegative.
+    sol = optimize(R,obj,ops);
+    assertEqual(testCase,sol.problem,0,sol.info);
+    verifyEqual(testCase,value(obj),sqrt(2),'AbsTol',1e-5);
+end
+
 function testMomentAndLocalizerDualsAfterCone(testCase)
 x = sdpvar(1);
 F = [cone([x;1],2),x>=.5];

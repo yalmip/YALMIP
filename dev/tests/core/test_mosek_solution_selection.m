@@ -6,13 +6,30 @@ function setupOnce(testCase)
 % Pass a canned result through the parameter argument at the MEX boundary.
 folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
 fid = fopen(fullfile(folder.Folder,'mosekopt.m'),'w');
-fprintf(fid,'function [r,res] = mosekopt(cmd,prob,res)\nr = res.rcode;\n');
+fprintf(fid,['function [r,res] = mosekopt(cmd,prob,res)\nr = res.rcode;\n' ...
+    'if isfield(res,''feasibility'') && ~any(prob.blc) && ~any(prob.buc)\n' ...
+    '    res.sol.itr.prosta = res.feasibility;\nend\n']);
 fclose(fid);
 % Force the exponential-cone path even if the legacy GP solver is installed.
 fid = fopen(fullfile(folder.Folder,'mskgpopt.m'),'w');
 fprintf(fid,'function res = mskgpopt(varargin)\nerror(''Legacy GP solver unavailable'');\n');
 fclose(fid);
 testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder.Folder));
+end
+
+function testDualFeasibilityCheck(testCase)
+m = model;
+m.options.mosek.sol.itr.prosta = 'PRIMAL_INFEASIBLE';
+names = {'PRIMAL_AND_DUAL_FEASIBLE','DUAL_INFEASIBLE','UNKNOWN'};
+expected = [2 1 12];
+for k = 1:numel(names)
+    m.options.mosek.feasibility = names{k};
+    [~,~,status,~,res,~,prob] = call_mosek_dual(m);
+    verifyEqual(testCase,status,expected(k));
+    verifyEqual(testCase,res.sol.itr.prosta,'PRIMAL_INFEASIBLE');
+    verifyEqual(testCase,prob.blc,-m.c);
+    verifyEqual(testCase,prob.buc,-m.c);
+end
 end
 
 function testBasicSolution(testCase)
@@ -63,8 +80,9 @@ end
 end
 
 function testStatusWithoutVectors(testCase)
-% An infeasibility status on the dual means the original is unbounded.
+% With a feasible origin the improving direction suffices.
 m = model;
+m.F_struc(1,1) = 0;
 m.options.mosek.sol.bas.prosta = 'PRIMAL_INFEASIBLE';
 [~,~,status] = call_mosek_dual(m);
 verifyEqual(testCase,status,2);
@@ -119,6 +137,7 @@ m.options.mosek.sol.itr.prosta = 'DUAL_INFEASIBLE';
 out = callmosek(m);
 verifyEqual(testCase,out.problem,1);
 m.options.mosek.sol.itr.prosta = 'PRIMAL_INFEASIBLE';
+m.options.mosek.feasibility = 'PRIMAL_AND_DUAL_FEASIBLE';
 out = callmosek(m);
 verifyEqual(testCase,out.problem,2);
 m.options.mosek = struct('rcode',100000,'rcodestr','MSK_RES_TRM_MAX_ITERATIONS');

@@ -13,7 +13,7 @@ switch class(varargin{1})
         operator = CreateBasicOperator('concave','increasing','callback');               
         operator.domain = [0 inf];  
         operator.range = [-inf inf];
-        operator.derivative = @(x)psi(1,x);       
+        operator.derivative = @(x)polygamma(1,x);
                 
         varargout{1} = [];
         varargout{2} = operator;
@@ -21,4 +21,13 @@ switch class(varargin{1})
 
     otherwise
         error(['SDPVAR/' upper(mfilename) ' called with weird argument']);
+end
+
+function d = polygamma(k,x)
+if isa(x,'sdpvar')
+    % MATLAB's order parameter precedes the argument. Differentiate by
+    % increasing the order, evaluating PSI only on numeric arguments.
+    d = blackbox(x,@(z)psi(k,z),'derivative',@(z)polygamma(k+1,z));
+else
+    d = psi(k,x);
 end

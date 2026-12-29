@@ -99,6 +99,31 @@ else
     problem = sedumiStatus(info,options,c,y_s);
 end
 
+% SeDuMi's pinf certifies infeasibility of the dual of the submitted
+% model. Its improving direction proves unboundedness only if there is
+% a feasible point. A zero constant column already gives one at y = 0.
+feasibilityinfo = [];
+if problem == 2 && ~isempty(F_struc) && any(F_struc(:,1))
+    feasibilityPars = pars;
+    feasibilityPars.fid = 0;
+    checktime = tic;
+    problem = 12;
+    try
+        [~,~,feasibilityinfo] = sedumi(-F_struc(:,2:end),zeros(size(c)),F_struc(:,1),K,feasibilityPars);
+        if isfield(feasibilityinfo,'dinf') && feasibilityinfo.numerr == 0
+            if feasibilityinfo.dinf
+                problem = 1;
+            elseif ~feasibilityinfo.pinf && feasibilityinfo.feasratio >= 0.98
+                problem = 2;
+            end
+        end
+    catch
+        % Keep the ambiguous status if the feasibility check failed.
+    end
+    warning(warnState);
+    solvertime = solvertime + toc(checktime);
+end
+
 % Save ALL data sent to solver
 if options.savesolverinput
     solverinput.A = -F_struc(:,2:end);
@@ -115,6 +140,9 @@ if options.savesolveroutput
     solveroutput.x = x_s;
     solveroutput.y = y_s;
     solveroutput.info = info;
+    if ~isempty(feasibilityinfo)
+        solveroutput.feasibilityinfo = feasibilityinfo;
+    end
 else
     solveroutput = [];
 end

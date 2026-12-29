@@ -9,7 +9,7 @@ detailed.p = [];
 detailed.s = [];
 detailed.b = [];
 if ~isempty(p.F_struc)
-    r = p.F_struc*[1;x];
+    r = constraintRowValues(p.F_struc,x);
 end
 if any(p.K.f)
     detailed.f = -abs(r(1:p.K.f));

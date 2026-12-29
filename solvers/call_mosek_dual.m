@@ -16,6 +16,22 @@ end
 
 sol = mosekContinuousSolution(res);
 problem = MosekYALMIPError(res,sol);
+if problem == 2 && ~isempty(model.F_struc) && any(model.F_struc(:,1))
+    % MOSEK's primal infeasibility certificate concerns the dual of the
+    % submitted model. Check feasibility of the submitted constraints
+    % before reporting an unbounded objective. Here blc = buc = -c.
+    feas = prob;
+    feas.blc(:) = 0;
+    feas.buc(:) = 0;
+    [~,check,elapsed] = doCall(feas,param,model.options);
+    solvertime = solvertime + elapsed;
+    res.feasibilityStatus = MosekYALMIPError(check,mosekContinuousSolution(check));
+    if res.feasibilityStatus == 1
+        problem = 1;
+    elseif res.feasibilityStatus ~= 0
+        problem = 12;
+    end
+end
 D_struc = [];
 if ~isfield(sol,'y') || numel(sol.y)~=numel(model.c) || ismember(problem,[-11 -12 -5 22])
     x = nan(length(model.c),1);

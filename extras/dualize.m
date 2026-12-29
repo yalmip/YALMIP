@@ -880,36 +880,34 @@ for j = 1:n_cones
         Fdual = Fdual + lmi(cone(S));
     end
 end
+% For an LP column absent from the equalities, the dual condition
+% reduces to Clp(i) >= 0. For a free column it is Cfree(i) == 0.
+constantSlack = 0;
 if n_lp > 0
     keep = any(Alp,2);
     if ~all(keep)
-        % Fix for unused primal cones
-        preset=find(~keep);
-        xfix = x(preset);
-        assign(xfix(:),Clp(preset(:)));
-    end
-    keep = find(keep);
-    if ~isempty(keep)
-        z = Clp(keep)-Alp(keep,:)*y;
-        if isa(z,'double')
-            assign(x(:),z(:));
-        else
-            Fdual = Fdual + lmi(z);
-            if ~isequal(keep,(1:length(x))')
-                x = x(keep);
-            end
-            X{end+1} = x(:); % We have worked with a row for performance reasons
+        constantSlack = min([constantSlack;Clp(~keep)]);
+        if auto && constantSlack >= 0
+            % x is the cone coordinate, including any translation.
+            xfix = x(~keep);
+            assign(xfix(:),zeros(numel(xfix),1));
         end
+        x = x(keep);
+    end
+    if any(keep)
+        Fdual = Fdual + lmi(Clp(keep)-Alp(keep,:)*y);
+        X{end+1} = x(:);
     end
 end
 if n_free > 0
-    CfreeAfreey = Cfree-Afree*y;
-    if isa(CfreeAfreey,'double')
-        if nnz(CfreeAfreey)>0
-            error('Trivially unbounded!');
-        end
-    else
-        Fdual = Fdual + (0 == CfreeAfreey);
+    keep = any(Afree,2);
+    if ~all(keep)
+        constantSlack = min([constantSlack;-abs(Cfree(~keep))]);
+        t = t(keep);
+        n_free = nnz(keep);
+    end
+    if n_free > 0
+        Fdual = Fdual + (0 == Cfree(keep)-Afree(keep,:)*y);
     end
 end
 
@@ -921,6 +919,14 @@ if auto
     if n_free>0
         yalmip('associatedual',getlmiid(Fdual(end)),t);
     end
+end
+
+if constantSlack < 0
+    % Keep the violated constant dual constraint as an explicit slack
+    % so a manual dual solve can also diagnose infeasibility. Normalize
+    % the negative constant to avoid losing the sign to tolerances.
+    s = sdpvar(1);
+    Fdual = [Fdual, s >= 0, s == sign(constantSlack)];
 end
 
 if LogDetTerm
