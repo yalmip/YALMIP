@@ -29,6 +29,27 @@ verifyPair(tc,[cone(x,t),t==2],-x(1),ops,0,0);
 verifyEqual(tc,value(x(1)),2,'AbsTol',1e-6);
 end
 
+function testSOCFreeVariableRepresentations(tc)
+x = sdpvar(2,1);
+t = sdpvar(1);
+for useCone = [0 1]
+    ops = sdpsettings('solver','sedumi','verbose',0,'sedumi.free',useCone, ...
+        'savesolveroutput',1,'savesolverinput',1);
+    F = [cone(x,t),t==-1];
+    d = optimize(F,t,ops);
+    verifyStatus(tc,d,1);
+    [Fd,hd] = dualize(F,t,0,[],[],ops);
+    d = optimize(Fd,-hd,ops);
+    verifyStatus(tc,d,2);
+    % The explicit dual must have a feasible point as well as a ray.
+    verifyEqual(tc,d.solveroutput.feasibilityinfo.dinf,0);
+    if isfield(d.solveroutput,'initialinfo')
+        verifyEqual(tc,d.solverinput.pars.free,0);
+        verifyEqual(tc,d.solveroutput.info.numerr,0);
+    end
+end
+end
+
 function testSDPStatus(tc)
 X = sdpvar(2);
 ops = sdpsettings('solver','sedumi','verbose',0);

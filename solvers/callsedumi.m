@@ -42,8 +42,32 @@ if options.showprogress;showprogress(['Calling ' model.solver.tag],options.showp
 
 warnState = warning;
 solvertime = tic;
+initialinfo = [];
 try
     [x_s,y_s,info] = sedumi(-F_struc(:,2:end),-c,F_struc(:,1),K,pars);
+    % SeDuMi can stall when free variables are embedded in a second
+    % Lorentz cone. A negative feasibility ratio alone cannot distinguish
+    % infeasibility from unboundedness. Retry the same model with free
+    % variables split into positive and negative parts.
+    if K.f>0 && any(K.q) && (~isfield(pars,'free') || pars.free) && ...
+            isfield(info,'dinf') && (info.numerr>0 || ...
+            (~info.pinf && ~info.dinf && info.feasratio<0))
+        split = pars;
+        split.free = 0;
+        try
+            [xs,ys,alternate] = sedumi(-F_struc(:,2:end),-c,F_struc(:,1),K,split);
+            if isfield(alternate,'dinf') && alternate.numerr==0 && ...
+                    (alternate.pinf || alternate.dinf || alternate.feasratio>=0.98)
+                initialinfo = info;
+                info = alternate;
+                x_s = xs;
+                y_s = ys;
+                pars = split;
+            end
+        catch
+            % A failed retry must not trigger the artificial bounds below.
+        end
+    end
 catch
     if strfind(lasterr,'Out of memory')
         error(lasterr)
@@ -97,6 +121,11 @@ if info.pinf==1 && ~isfield(info,'dinf')
     Primal = nan(numel(c),1);
 else
     problem = sedumiStatus(info,options,c,y_s);
+    if K.f>0 && any(K.q) && ~info.pinf && ~info.dinf && info.feasratio<0
+        % Neither an objective magnitude nor a ratio near -1 specifies
+        % which side is infeasible if both formulations are inconclusive.
+        problem = 4;
+    end
 end
 
 % SeDuMi's pinf certifies infeasibility of the dual of the submitted
@@ -140,6 +169,9 @@ if options.savesolveroutput
     solveroutput.x = x_s;
     solveroutput.y = y_s;
     solveroutput.info = info;
+    if ~isempty(initialinfo)
+        solveroutput.initialinfo = initialinfo;
+    end
     if ~isempty(feasibilityinfo)
         solveroutput.feasibilityinfo = feasibilityinfo;
     end
